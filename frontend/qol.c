@@ -1001,10 +1001,10 @@ int qol_event(const SDL_Event *ev, long frame)
             return (paused & P_PROMPT) != 0;
         if (paused & P_PROMPT) {
             SDL_Scancode sc = ev->key.keysym.scancode;
-            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_Y || sc == SDL_SCANCODE_X)
+            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_Y || sc == SDL_SCANCODE_Z)
                 prompt_answer(1);
             else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_N ||
-                     sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_Z)
+                     sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X)
                 prompt_answer(0);
             return !(sc == SDL_SCANCODE_Q && (ev->key.keysym.mod & KMOD_CTRL));
         }
