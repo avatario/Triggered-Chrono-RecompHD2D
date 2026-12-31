@@ -215,7 +215,7 @@ vec4 overlayTexel(vec2 p)
 // (falls, glass): x: 0 it doesn't, 2 half and half, 3 added, 4 taken away;
 // y: its characters.
 uniform usampler2D uBackMap;
-uniform ivec2 uMix;
+uniform ivec3 uMix;             // z: the third layer is not there (a fight's windows have it)
 uniform bvec2 uVeil;             // the third layer is mixed with the front one; with the back one
 vec4 behind()
 {
@@ -655,6 +655,10 @@ void main()
     vec4 back = behind();
     if (back.a > 0.5)
         col = uMix.x == 2 ? 0.5 * (col + back.rgb) : uMix.x == 3 ? min(col + back.rgb, 1.0) : max(col - back.rgb, 0.0);
+#ifndef WORLD_MAP
+    else if (uMix.z != 0 && uMix.x == 3 && !obj && vRound.x > 2.35 && ((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 30)) == 0u)
+        col = min(col + vec3(0.42, 0.47, 0.50), 1.0);   // the water it would have put on a fall
+#endif
     // Sprites are lit pixel by pixel, each all over as in its middle: their
     // steps stay as hard as they were drawn.
     vec2 du = dFdx(vUV), dv = dFdy(vUV), to = floor(vUV) + 0.5 - vUV;

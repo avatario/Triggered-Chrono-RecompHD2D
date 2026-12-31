@@ -136,6 +136,104 @@ static void find_steep(int W, int H)
     }
 }
 
+/* Each corner between the floors settles to its neighbours, a face's height
+   apart where a face is between them. */
+static void settle(int W, int H, int passes)
+{
+    for (int pass = 0; pass < passes; pass++)
+        for (int y = 0; y <= H; y++)
+            for (int x = 0; x <= W; x++) {
+                if (ter_fix[y][x])
+                    continue;
+                float v = 0, w = 0;
+                for (int d = -1; d <= 1; d += 2) {   /* up and down the picture */
+                    int t = d < 0 ? y - 1 : y;       /* the tile row between */
+                    if (y + d < 0 || y + d > H)
+                        continue;
+                    int face = 0;
+                    for (int i = -1; i <= 0; i++)
+                        if (x + i >= 0 && x + i < W && t < H)
+                            face += ter_art[t][x + i] == A_ROCK || ter_art[t][x + i] == A_FALL;
+                    float k = face ? 1.0f : 0.5f;
+                    v += k * (ter_h[y + d][x] - 4.0f * (float)(face * d));   /* (north: higher) */
+                    w += k;
+                }
+                for (int d = -1; d <= 1; d += 2)
+                    if (x + d >= 0 && x + d <= W) {
+                        v += 1.2f * ter_h[y][x + d];   /* (much: nothing drawn is bent sideways) */
+                        w += 1.2f;
+                    }
+                ter_h[y][x] += 1.5f * (v / w - ter_h[y][x]);
+            }
+}
+
+/* Each fall is one straight sheet, as high in a row on one side as on the
+   other: water drawn straight falls straight. One with ledges in it keeps
+   them, row by row. */
+static void straight_falls(int W, int H)
+{
+    static uint8_t seen[T][T], mine[T + 1][T + 1];
+    static uint16_t q[T * T];
+    static float row[T + 1], cnt[T + 1];
+    memset(seen, 0, sizeof seen);
+    for (int i = 0; i < W * H; i++) {
+        int n = 0, top = 0;
+        if (seen[i / W][i % W] || ter_art[i / W][i % W] != A_FALL)
+            continue;
+        q[top++] = (uint16_t)(i / W * T + i % W);
+        seen[i / W][i % W] = 1;
+        while (n < top) {
+            int x = q[n] % T, y = q[n] / T;
+            n++;
+            for (int k = 0; k < 4; k++) {
+                int u = x + (k == 0) - (k == 1), v = y + (k == 2) - (k == 3);
+                if (u < 0 || v < 0 || u >= W || v >= H || seen[v][u] || ter_art[v][u] != A_FALL)
+                    continue;
+                seen[v][u] = 1;
+                q[top++] = (uint16_t)(v * T + u);
+            }
+        }
+        if (top < 6)
+            continue;
+        memset(mine, 0, sizeof mine);
+        memset(row, 0, sizeof row);
+        memset(cnt, 0, sizeof cnt);
+        int y0 = H, y1 = 0;
+        for (int k = 0; k < top; k++)
+            for (int c = 0; c < 4; c++) {
+                int u = q[k] % T + (c & 1), v = q[k] / T + (c >> 1);
+                if (mine[v][u])
+                    continue;
+                mine[v][u] = 1;
+                row[v] += ter_h[v][u];
+                cnt[v] += 1;
+                y0 = v < y0 ? v : y0;
+                y1 = v > y1 ? v : y1;
+            }
+        float sw = 0, sy = 0, sh = 0, syy = 0, syh = 0, off = 0;
+        for (int y = y0; y <= y1; y++) {
+            row[y] /= cnt[y];   /* (connected: every row has some) */
+            sw += 1;
+            sy += (float)y;
+            sh += row[y];
+            syy += (float)y * (float)y;
+            syh += (float)y * row[y];
+        }
+        float d = sw * syy - sy * sy, b = d > 0 ? (sw * syh - sy * sh) / d : 0, a = (sh - b * sy) / sw;
+        for (int y = y0; y <= y1; y++)
+            off = fmaxf(off, fabsf(row[y] - a - b * (float)y));
+        for (int y = y0 + 1; y <= y1; y++)   /* (water does not climb) */
+            row[y] = fminf(row[y], row[y - 1]);
+        int even = off < 10 && b <= 0 && b >= -8;
+        for (int v = y0; v <= y1; v++)
+            for (int u = 0; u <= W; u++)
+                if (mine[v][u] && ter_fix[v][u] != 1) {
+                    ter_fix[v][u] = 2;
+                    ter_h[v][u] = even ? a + b * (float)v : row[v];
+                }
+    }
+}
+
 static int find_terrain(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h, rock = 0, n_reg = 0;
@@ -183,6 +281,23 @@ static int find_terrain(const ct_scene *s)
             n_reg--;
         }
     }
+    /* What a thing stands on or is painted on is the floor it is by. */
+    static uint8_t thing[T][T];
+    memset(thing, 0, sizeof thing);
+    for (int pass = 0; pass < 3; pass++)
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int by[4] = {x ? ter_reg[y][x - 1] : 0, x + 1 < W ? ter_reg[y][x + 1] : 0,
+                             y ? ter_reg[y - 1][x] : 0, y + 1 < H ? ter_reg[y + 1][x] : 0};
+                if (ter_reg[y][x] || ter_art[y][x] != A_NONE || s->cells[(y / 2) * CT_SCENE_MAX_CELLS + x / 2].raw == 0x1E)
+                    continue;
+                for (int a = 0; a < 4; a++)
+                    for (int b = a + 1; b < 4; b++)
+                        if (by[a] && by[a] == by[b] && !ter_reg[y][x]) {
+                            ter_reg[y][x] = (int16_t)by[a];
+                            thing[y][x] = 1;
+                        }
+            }
     n_tpair = 0;
     for (int x = 0; x < W; x++)
         for (int y = 0; y + 1 < H; y++) {
@@ -216,6 +331,22 @@ static int find_terrain(const ct_scene *s)
             if (e < W && ter_reg[y][e] && ter_reg[y][e] != a)
                 ter_note(a, ter_reg[y][e], -1, 1);
         }
+    /* A way over water, a bridge: the floors at its ends are as high. */
+    for (int up = 0; up < 2; up++)
+        for (int i = 0; i < (up ? W : H); i++)
+            for (int j = 0, from = 0, wet = 0; j < (up ? H : W); j++) {
+                int x = up ? i : j, y = up ? j : i, raw = s->cells[(y / 2) * CT_SCENE_MAX_CELLS + x / 2].raw;
+                if (raw) {
+                    from = wet = 0;
+                } else if (ter_art[y][x] == A_WATER) {
+                    wet++;
+                } else if (ter_reg[y][x]) {
+                    if (from && wet >= 4 && from != ter_reg[y][x])
+                        ter_note(from, ter_reg[y][x], 0, 12);
+                    from = ter_reg[y][x];
+                    wet = 0;
+                }
+            }
     static float lev[MAX_TREG], sum[MAX_TREG], wt[MAX_TREG];
     static float drop[MAX_TPAIR], weigh[MAX_TPAIR];
     memset(lev, 0, sizeof lev);
@@ -254,38 +385,20 @@ static int find_terrain(const ct_scene *s)
             for (int k = 0; ter_reg[y][x] && k < 4; k++) {
                 float *h = &ter_h[y + (k >> 1)][x + (k & 1)], v = lev[ter_reg[y][x]];
                 uint8_t *f = &ter_fix[y + (k >> 1)][x + (k & 1)];
-                *h = *f && *h > v ? *h : v;
-                *f = 1;
+                int wet = ter_art[y][x] == A_WATER || thing[y][x];   /* (these lie level, whatever is by them) */
+                *h = !*f || (wet && *f == 3) ? (*f && *h < v ? *h : v) : wet ? v : *f == 3 || *h > v ? *h : v;
+                *f = wet || *f == 3 ? 3 : 1;
             }
     for (int y = H; y >= 0; y--)   /* to start from: up the faces */
         for (int x = 0; x <= W; x++)
             if (!ter_fix[y][x])
                 ter_h[y][x] = y < H ? ter_h[y + 1][x] : 0;
-    for (int pass = 0; pass < 260; pass++)
-        for (int y = 0; y <= H; y++)
-            for (int x = 0; x <= W; x++) {
-                if (ter_fix[y][x])
-                    continue;
-                float v = 0, w = 0;
-                for (int d = -1; d <= 1; d += 2) {   /* up and down the picture */
-                    int t = d < 0 ? y - 1 : y;       /* the tile row between */
-                    if (y + d < 0 || y + d > H)
-                        continue;
-                    int face = 0;
-                    for (int i = -1; i <= 0; i++)
-                        if (x + i >= 0 && x + i < W && t < H)
-                            face += ter_art[t][x + i] == A_ROCK || ter_art[t][x + i] == A_FALL;
-                    float k = face ? 1.0f : 0.5f;
-                    v += k * (ter_h[y + d][x] - 4.0f * (float)(face * d));   /* (north: higher) */
-                    w += k;
-                }
-                for (int d = -1; d <= 1; d += 2)
-                    if (x + d >= 0 && x + d <= W) {
-                        v += 0.3f * ter_h[y][x + d];
-                        w += 0.3f;
-                    }
-                ter_h[y][x] += 1.5f * (v / w - ter_h[y][x]);
-            }
+    for (int y = 0; y <= H; y++)
+        for (int x = 0; x <= W; x++)
+            ter_fix[y][x] = ter_fix[y][x] != 0;
+    settle(W, H, 260);
+    straight_falls(W, H);
+    settle(W, H, 120);   /* the rock beside them follows */
     /* Nothing leans over what is before it. */
     for (int y = H - 1; y >= 0; y--)
         for (int x = 0; x <= W; x++)
@@ -318,7 +431,7 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
     const ct_scene_layer *L = layer_of(c->s, l);
     int W = 2 * c->s->map_w, H = 2 * c->s->map_h;
     uint16_t e = L->tiles[py * CT_SCENE_STRIDE + px];
-    int a = px == x && py == y ? ter_art[y][x] : A_GROUND;
+    int a = (px == x && py == y) || sky_low[y][x] ? ter_art[y][x] : A_GROUND;
     float c4[4][3], lift = l ? goes_over(c->s, px, py) ? 0.12f : 0.0f : 0.06f;
     for (int j = 0; j < 4; j++) {
         float h = ter_h[y + (j >> 1)][x + (j & 1)] + lift;
@@ -330,26 +443,37 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
     if (l && own != CT_SHAPE_FALL && own != CT_SHAPE_WATER)   /* the rock at its edge */
         a = A_ROCK;
     int wet = a == A_WATER || a == A_FALL;
+    /* Over the back of a ledge the skin is long: the tile again and again
+       there, at its own size, never drawn out. */
+    float fall = 0.5f * (ter_h[y + 1][x] + ter_h[y + 1][x + 1] - ter_h[y][x] - ter_h[y][x + 1]);
+    int times = !wet && fall > 10 ? (int)(sqrtf(fall * fall + (8 + fall) * (8 + fall)) / 8.0f + 0.5f) : 1;
     if (!l && px == x && py == y && !goes_over(c->s, x, y))
         flags |= S3D_MIXED;
     flags |= l ? S3D_BACK : 0;
-    if (s3d_emit_corners(c->m, c4, pack(L, e, wet ? S3D_N_WATER : S3D_N_TERRAIN, flags), (e & 0x4000) != 0, (e & 0x8000) != 0))
-        return;
-    s3d_vertex *q = &c->m->v[c->m->nv - 4];
-    for (int j = 0; j < 4; j++) {
-        int u = x + (j & 1), v = y + (j >> 1);
-        if (wet) {   /* 2: level, to 3: it falls */
-            q[j].side = 2.0f + ter_steep[v][u];
-            q[j].up = 0;
-            continue;
+    for (int t = 0; t < times; t++) {
+        float part[4][3], f0 = (float)t / (float)times, f1 = (float)(t + 1) / (float)times;
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 3; i++)
+                part[j][i] = c4[j & 1][i] + (c4[2 + (j & 1)][i] - c4[j & 1][i]) * (j < 2 ? f0 : f1);
+        if (s3d_emit_corners(c->m, part, pack(L, e, wet ? S3D_N_WATER : S3D_N_TERRAIN, times > 1 ? flags & ~(uint32_t)S3D_MIXED : flags),
+                             (e & 0x4000) != 0, (e & 0x8000) != 0))
+            return;
+        s3d_vertex *q = &c->m->v[c->m->nv - 4];
+        for (int j = 0; j < 4; j++) {
+            int u = x + (j & 1), v = y + (j >> 1);
+            if (wet) {   /* 2: level, to 3: it falls */
+                q[j].side = 2.0f + ter_steep[v][u];
+                q[j].up = 0;
+                continue;
+            }
+            int u0 = u > 0 ? u - 1 : u, u1 = u < W ? u + 1 : u, v0 = v > 0 ? v - 1 : v, v1 = v < H ? v + 1 : v;
+            float hx = (ter_h[v][u1] - ter_h[v][u0]) / (8.0f * (float)(u1 - u0));
+            float hy = (ter_h[v1][u] - ter_h[v0][u]) / (8.0f * (float)(v1 - v0));
+            /* across (1, hx, hx), down the picture (0, hy, 1 + hy) */
+            float n[3] = {hy * hx - hx * (1 + hy), 1 + hy, -hy};
+            float r = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            q[j].side = r > 0.01f ? n[0] / r : 0;
+            q[j].up = (r > 0.01f ? n[2] / r : 0) + 4.0f;   /* (4: said) */
         }
-        int u0 = u > 0 ? u - 1 : u, u1 = u < W ? u + 1 : u, v0 = v > 0 ? v - 1 : v, v1 = v < H ? v + 1 : v;
-        float hx = (ter_h[v][u1] - ter_h[v][u0]) / (8.0f * (float)(u1 - u0));
-        float hy = (ter_h[v1][u] - ter_h[v0][u]) / (8.0f * (float)(v1 - v0));
-        /* across (1, hx, hx), down the picture (0, hy, 1 + hy) */
-        float n[3] = {hy * hx - hx * (1 + hy), 1 + hy, -hy};
-        float r = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        q[j].side = r > 0.01f ? n[0] / r : 0;
-        q[j].up = (r > 0.01f ? n[2] / r : 0) + 4.0f;   /* (4: said) */
     }
 }

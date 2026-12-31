@@ -276,6 +276,16 @@ Where these are wrong:
   the walls between them are high. Stairs marked `S` get treads and fronts from the
   picture's dark rows; banisters marked `/` slope along them; characters, lights and the
   camera follow the floor. Diagonal stairs that lead off the map stay flat.
+- Where a sheet marks rock faces `x`, falls `v` and water `~`, the map is a landscape
+  (`scene3d_terrain.h`): one skin over the tiles' corners. Ledges get their heights from
+  how long the faces between them are; faces and falls are laid between. Boulders and
+  chests go up as one piece; a sky along the far edge is one sheet the sea runs on to.
+- Water (`scene3d_water.h`, `uFlow`): what no fall drains stands (swell, caustics); towards
+  a fall it runs, bends over the edge as steep as the ground there, and falls (`flowLit`).
+  Foam churns at a fall's foot and laps at shores, also the world map's; spray and mist are
+  `s3d_fx_spray`. Near its banks all of it goes over into the plain art.
+- Where the console adds the back layer to the front one (`uMix`, from its color math), the
+  shader does too; the third layer goes only on the layers it is mixed with (`uVeil`).
 - The walk planes (bridges, balconies: the cells' `plane`) are flat. The
   game's two walk levels aren't separated, so an upper floor is at floor level behind
   the wall that should hold it up.

@@ -679,6 +679,7 @@ static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
 /* The floor's height at each tile's south and north edge (scene3d_levels.h). */
 static float lv_lo[T][T], lv_hi[T][T];
 static int have_levels, have_terrain;
+static uint8_t sky_low[T][T];   /* where the sky was drawn and the ground goes on to it */
 static float ground_at(const ct_scene *s, float x, float y);
 static uint8_t rails[2][T][T];   /* banisters: 1, or the number of one beside stairs + 1 */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
@@ -1816,7 +1817,7 @@ static void build_shaped(build_ctx *c)
                         top_h[y + p->h / 8][x] = p->h;
                 }
             }
-            if (ground || (!spots[0][y][x].kind && !spots[1][y][x].kind))
+            if (ground || (!spots[0][y][x].kind && !spots[1][y][x].kind && !(have_terrain && sky_low[y][x])))
                 continue;
             /* Under trees grass, where the map has any. */
             if (grass_x >= 0 && (leaves[0][y][x] || leaves[1][y][x])) {
@@ -1830,6 +1831,23 @@ static void build_shaped(build_ctx *c)
                             emit_tile(c, l, gx, gy, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                         grass_laid[y][x] = 1;
+                    }
+            }
+            /* The sea goes on to the sky: as it is before it, mirrored. */
+            for (int k = 0; have_terrain && sky_low[y][x] && !ground && k < 2 * W; k++) {
+                int f = k & 1 ? x + (k + 1) / 2 : x - k / 2, r = y + 1;
+                if (f < 0 || f >= W)
+                    continue;
+                while (r < H && sky_low[r][f])
+                    r++;
+                r += r - y - 1;
+                if (r >= H || ter_art[r][f] != A_WATER)
+                    continue;
+                ter_art[y][x] = A_WATER;
+                for (int l = 1; l >= 0; l--)
+                    if (spots[l][r][f].kind == '_') {
+                        emit_skin(c, l, f, r, x, y, ground ? 0 : S3D_OPAQUE);
+                        ground = 1;
                     }
             }
             /* The floor under it: the nearest to the north, else to the south. */

@@ -267,6 +267,7 @@ static void lift_things(int W, int H)
     static uint8_t done[2][T][T];
     static uint16_t q[2 * T * T];
     memset(done, 0, sizeof done);
+    memset(sky_low, 0, sizeof sky_low);
     for (int l = 0; l < 2; l++)
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {
@@ -299,6 +300,29 @@ static void lift_things(int W, int H)
                     }
                 }
                 int16_t by = (int16_t)(up / (float)c);
+                /* A sky, all along the map's far edge: one sheet, behind
+                   everything that covers its lower part. */
+                int x0 = W, x1 = -1, y0 = H, back = 1 << 14;
+                for (int k = 0; k < top; k++) {
+                    const spot *o = &spots[q[k] >> 14][q[k] >> 7 & 127][q[k] & 127];
+                    int cx = q[k] & 127, cy = q[k] >> 7 & 127;
+                    if (o->kind != 'f' || o->loose)
+                        continue;
+                    x0 = cx < x0 ? cx : x0;
+                    x1 = cx > x1 ? cx : x1;
+                    y0 = cy < y0 ? cy : y0;
+                    back = o->z < back ? o->z : back;
+                }
+                if (y0 == 0 && x1 - x0 + 1 >= W - 4)
+                    for (int k = 0; k < top; k++) {
+                        spot *o = &spots[q[k] >> 14][q[k] >> 7 & 127][q[k] & 127];
+                        if (o->kind != 'f' || o->loose)
+                            continue;
+                        o->h = (int16_t)(o->h - (o->z - back));
+                        o->z = (int16_t)back;
+                        if (o->h < -4)   /* (under the sea now, which goes on to it) */
+                            o->kind = 0, sky_low[q[k] >> 7 & 127][q[k] & 127] = 1;
+                    }
                 for (int k = 0; k < top; k++) {
                     spot *o = &spots[q[k] >> 14][q[k] >> 7 & 127][q[k] & 127];
                     o->h = (int16_t)(o->h + by);

@@ -175,6 +175,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glUniform1f, (GLint loc, GLfloat v))                                              \
     X(void, glUniform2f, (GLint loc, GLfloat a, GLfloat b))                                   \
     X(void, glUniform2i, (GLint loc, GLint a, GLint b))                                       \
+    X(void, glUniform3i, (GLint loc, GLint a, GLint b, GLint c))                              \
     X(void, glUniform3f, (GLint loc, GLfloat a, GLfloat b, GLfloat c))                        \
     X(void, glUniform4f, (GLint loc, GLfloat a, GLfloat b, GLfloat c, GLfloat d))             \
     X(void, glUniform3fv, (GLint loc, GLsizei n, const GLfloat *v))                           \
@@ -2095,6 +2096,8 @@ static void math_update(const ct_scene *sc)
             if (!q->flags || (q->flags & SCHED_PROV_OBJ) || ly > 1 || (q->chr >= 0x1F00 && q->chr < 0x2000) ||
                 (q->chr >= 0x4FC0 && q->chr < 0x5000))
                 continue;   /* a sprite, a window */
+            if (!ly && (mix_mode || fog_mode) && s3d_is_water(sc->camera_x + x, sc->camera_y + y))
+                continue;   /* water the console always mixes: the 3D view does that itself */
             uint16_t c = math_mem->cgram[q->cidx];
             const uint8_t *b = &math_shown[(y * W + x) * 4];
             for (int k = 0; k < 3; k++) {
@@ -3081,7 +3084,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         bind_tex(14, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniform1i(U(P, "uFlow"), 14);
         p_glUniform2i(U(P, "uVeil"), veil[0], veil[1]);
-        p_glUniform2i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base);
+        p_glUniform3i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base, !(fog_mode && fog_on));
     }
     if (pass < 0) {
         bind_tex(7, g.s3.t_overlay);

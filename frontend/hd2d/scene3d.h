@@ -182,6 +182,7 @@ void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, floa
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 /* What the last built map's water does (scene3d_water.h): 128 x 128 x 4. */
 const uint8_t *s3d_water_map(void);
+int s3d_is_water(int x, int y);   /* at map px (x, y): water, or a fall */
 
 /* The bright windows the last s3d_build_map found in the walls (a front's
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */

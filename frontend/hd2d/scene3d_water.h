@@ -99,6 +99,11 @@ static void find_water(const ct_scene *s)
         }
 }
 
+int s3d_is_water(int x, int y)
+{
+    return x >= 0 && y >= 0 && x < 8 * T && y < 8 * T && water_kind[y / 8][x / 8] != W_DRY;
+}
+
 const uint8_t *s3d_water_map(void)
 {
     return &water_map[0][0][0];
