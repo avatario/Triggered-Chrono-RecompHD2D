@@ -473,14 +473,14 @@ void main()
         rel = mix(vec3(shade), rel, 0.4);   // sprites: mostly their own shading
     vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.6 : 1.0));
     if (uLamps > 0) {
-        lit += (col + 0.045) * lampsAt(vWorld, n, obj) * 1.7 * uRoom.z;   // (dark ground too)
+        lit += (col + 0.045) * lampsAt(vWorld, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
         if (!obj)   // the flame itself
             for (int k = 0; k < 12; k++) {
                 if (k >= uLamps)
                     break;
                 vec2 q = vec2(vWorld.x - uLampPos[k].x, vWorld.z - vWorld.y - uLampPos[k].z + uLampPos[k].y + 6.0);
                 float m = max(col.r, max(col.g, col.b));
-                lit = max(lit, col * 1.45 * uRoom.z * smoothstep(0.55, 0.85, m) * (1.0 - smoothstep(8.0, 14.0, length(q))) *
+                lit = max(lit, col * 1.12 * uRoom.z * smoothstep(0.55, 0.85, m) * (1.0 - smoothstep(8.0, 14.0, length(q))) *
                                    max(uLampCol[k].r, max(uLampCol[k].g, uLampCol[k].b)));
             }
     }
@@ -501,7 +501,7 @@ void main()
     float hot = obj ? 0.0 : smoothstep(0.55, 0.7, col.r) * (1.0 - smoothstep(0.4, 0.46, col.g / max(col.r, 0.01))) *
                             (1.0 - smoothstep(0.05, 0.09, col.b));
     if (hot > 0.0)
-        lit = mix(lit, col * (1.35 + 0.35 * noise2(floor(vWorld.xz) / 14.0 + vec2(0.3, 0.2) * uSky.y) +
+        lit = mix(lit, col * (1.02 + 0.2 * noise2(floor(vWorld.xz) / 14.0 + vec2(0.3, 0.2) * uSky.y) +
                               0.1 * sin(uSky.y * 1.3)), hot * uSky.w);
     // The sun through the windows, where it falls.
     if (uWins > 0) {
@@ -517,6 +517,14 @@ void main()
     vec2 past = max(max(-sp, sp - 1.0), 0.0);
     pl *= 1.0 - smoothstep(0.0, 0.15, max(past.x, past.y));
     lit += col * pl * uMisc.x;
+
+    // The art stays the art: light makes a pixel no brighter than white
+    // paint would be there, eased, and all of its color the same, so the
+    // picture's own steps and hues never wash out.
+    float full = max(col.r, max(col.g, col.b)), top = max(lit.r, max(lit.g, lit.b));
+    float lim = max(full * 1.08, min(0.42 + 0.95 * full, 0.92)), knee = max(0.65 * lim, full);
+    if (top > knee)
+        lit *= (knee + (lim - knee) * (1.0 - exp((knee - top) / (lim - knee)))) / top;
 
     float dist = length(vWorld - uEye);
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));

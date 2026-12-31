@@ -109,7 +109,7 @@ void main()
         vec3 to = uLampPos[k] - uEye;
         float b = dot(to, e), off = sqrt(max(dot(to, to) - b * b, 0.0)), D = sqrt(off * off + 49.0);
         float I = (atan((len - b) / D) + atan(b / D)) / D;
-        sum += uLampCol[k] * I * 0.62 * (1.0 - smoothstep(0.25, 0.8, off / uLampEtc[k].x));
+        sum += uLampCol[k] * I * 0.3 * (1.0 - smoothstep(0.25, 0.8, off / uLampEtc[k].x));
     }
     if (z > 0.9999)   // past the map: nothing to see light by
         sum = vec3(0.0);

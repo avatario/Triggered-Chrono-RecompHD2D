@@ -2186,7 +2186,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     bind_tex(8, t_top ? t_top : g.t_mat);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
-    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : 0.27f * lamp_amt * a,
+    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f)) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
     if (!world)
@@ -2745,7 +2745,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
 
     /* The light in the air, added on (the depth in its alpha stays). */
     float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (dim_sky ? 0.3f : 1.0f) : 0.0f;
-    float in_ = !world && n_beams ? 0.95f * g.s3.rays * a : 0.0f;
+    float in_ = !world && n_beams ? 0.75f * g.s3.rays * a : 0.0f;
     if (out_ > 0.0f || in_ > 0.0f || (n_lit && !world)) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         p_glUseProgram(g.prog[P3_RAYS]);
