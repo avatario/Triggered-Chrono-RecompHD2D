@@ -1206,9 +1206,50 @@ static void tree_point(float x, float y, float o[3])
     o[2] = bz;
 }
 
+/* How far south leaves may come: what the picture has in front of them, a
+   stall's roof say, stays in front. */
+static int16_t leaf_z[T][T];
+static void limit_leaves(int W, int H)
+{
+    for (int x = 0; x < W; x++)
+        for (int y = H - 1, z = 32000; y >= 0; y--) {
+            int leaf = leaves[0][y][x] || leaves[1][y][x], thing = 0;
+            for (int l = 0; l < 2; l++) {
+                const spot *p = &spots[l][y][x];
+                if (!p->kind || p->kind == '_' || p->loose || leaves[l][y][x] || p->kind == 'R' || p->kind == 'I')
+                    continue;
+                int back = p->kind == 'f' ? p->z : is_top(p->kind) && p->kind != 's' && p->kind != 'r' ? 8 * y + p->h : p->z - 8;
+                z = !thing || back < z ? back : z;
+                thing = 1;
+            }
+            if (!thing && !leaf)
+                z = 32000;
+            leaf_z[y][x] = (int16_t)(leaf ? z : 32000);
+        }
+}
+
+static void hold_leaves(int W, int H, float X, float Y, float q[3])
+{
+    int lim = 32000;
+    for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 3; i++) {
+            int x = ((int)X + 8 * i - 8) >> 3, y = ((int)Y - j) >> 3;
+            if (x >= 0 && y >= 0 && x < W && y < H && leaf_z[y][x] < lim)
+                lim = leaf_z[y][x];
+        }
+    float z = (float)lim - 1.5f;
+    if (q[2] > z) {   /* back along the line of sight */
+        z = z < Y ? Y : z;
+        q[2] = z;
+        q[1] = z - Y;
+    }
+}
+
 static void emit_trees(build_ctx *c)
 {
     const float d = 4;
+    if (have_trees)
+        limit_leaves(2 * c->s->map_w, 2 * c->s->map_h);
     for (int l = 1; have_trees && l >= 0; l--)
         for (int y = 0; y < 2 * c->s->map_h; y++)
             for (int x = 0; x < 2 * c->s->map_w; x++) {
@@ -1221,6 +1262,7 @@ static void emit_trees(build_ctx *c)
                         float Y = 8.0f * (float)y + py + (float)(j >> 1) * d;
                         if (leaves[l][y][x] == 1) {
                             tree_point(X, Y, q[j]);
+                            hold_leaves(2 * c->s->map_w, 2 * c->s->map_h, X, Y, q[j]);
                             q[j][1] += l ? 0.0f : 0.15f;
                         } else {   /* trunks: a wavy dark wall, back under the leaves */
                             q[j][0] = X;
