@@ -24,7 +24,7 @@
 enum { HD2D_OFF, HD2D_SUBTLE, HD2D_FULL, HD2D_DECK, HD2D_3D, HD2D_DECK3D, HD2D_PRESETS };
 enum { HD2D_DEBUG_NONE, HD2D_DEBUG_CLASSES, HD2D_DEBUG_DEPTH, HD2D_DEBUG_BLUR, HD2D_DEBUG_SPLIT,
        HD2D_DEBUG_BEHIND, HD2D_DEBUGS };
-enum { HD2D_ASPECT_4_3, HD2D_ASPECT_PIXEL, HD2D_ASPECT_STRETCH, HD2D_ASPECTS };
+enum { HD2D_ASPECT_4_3, HD2D_ASPECT_PIXEL, HD2D_ASPECT_STRETCH, HD2D_ASPECT_WIDE, HD2D_ASPECTS };
 
 /* The 3D diorama's quality (HD2D_3D, HD2D_DECK3D; docs/HD2D.md):
    - render scale: the 3D scene is drawn at this share of the picture's
@@ -66,6 +66,8 @@ int hd2d_preset(void);
 const char *hd2d_preset_name(int preset);
 void hd2d_set_debug(int view);
 int hd2d_debug(void);
+/* HD2D_ASPECT_WIDE: the 3D diorama fills the output, showing more of the
+   map at the sides; what has no 3D scene (battles, menus) stays 8:7. */
 void hd2d_set_aspect(int aspect);
 int hd2d_aspect(void);
 

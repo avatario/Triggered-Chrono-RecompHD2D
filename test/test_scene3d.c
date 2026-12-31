@@ -147,6 +147,24 @@ static void test_sprites(void)
     s3d_build_sprites(&s, &p, &m);
     CHECK(fabsf(m.v[0].y - top_drawn - 2.0f * p.stretch) < 0.01f, "lift by drawn pixels: %g, %g",
           top_drawn, m.v[0].y);
+
+    /* Cut off by the console's screen: its parts, not its OAM entries,
+       at the same place, the feet's lowest drawn row on the floor. */
+    static uint16_t chr[CT_SCENE_MAX_OBJECTS * CT_SCENE_PART_WORDS], pal[CT_SCENE_MAX_OBJECTS * 16];
+    s.part_chr = chr;
+    s.part_pal = pal;
+    s.object[0].n_parts = 1;
+    s.object[0].part[0].dx = -8;
+    s.object[0].part[0].dy = -14;
+    s.object[0].part[0].prio = 2;
+    chr[2 * 16 + 7] = 0x00FF;   /* bottom left tile, last row: 2 px below the foot */
+    quads = s3d_build_sprites(&s, &p, &m);
+    CHECK(quads == 4 + 1, "whole object: %d quads", quads);
+    CHECK((m.v[0].tile & S3D_PART) && (m.v[0].tile & S3D_ENTRY_MASK) == 0, "whole object: tile");
+    CHECK(has_vertex(&m, 140, 16, 274.0f + 63 * 0.004f), "whole object: top-left");
+    CHECK(has_vertex(&m, 156, 0, 274.0f + 63 * 0.004f), "whole object: foot");
+    s.object[0].n_parts = 0;
+    s3d_mesh_free(&m);
 }
 
 /* ---- the world map ---- */

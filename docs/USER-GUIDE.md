@@ -105,7 +105,7 @@ flatpak run io.github.jerbanpls.CtRecomp --hd2d
 | `--scale N` | Window size, as a multiple of the console's 256×224 picture (default 3). Without it, the size you last left the window at is used |
 | `--interp-only` | Don't build or load the game module; run everything in the interpreter |
 | `--preset off\|subtle\|hd2d\|deck` | Starting HD-2D look (with `--hd2d`); `deck` is a lighter HD-2D, the default on a Steam Deck |
-| `--aspect 4:3\|pixel\|stretch` | Picture shape (with `--hd2d`) |
+| `--aspect 4:3\|pixel\|stretch\|wide` | Picture shape (with `--hd2d`) |
 | `--log-gpu` | Print the HD-2D renderer's frame time every 60 frames |
 | `--pacing auto\|timer\|vsync` | How frames are paced: the engine's 60.0988 Hz timer (`timer`, and `auto`, the default), or the display's vsync on a 60 Hz screen (`vsync`, see [HANDHELD.md](HANDHELD.md#looks-frame-rate-and-battery)) |
 | `--log-pacing` | Print frame-time statistics every 60 frames (every exit prints them for the whole run) |

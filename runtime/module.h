@@ -49,6 +49,8 @@
 #define CT_SCENE_WORLD_STRIDE 256
 #define CT_SCENE_MAX_OBJECTS 64
 #define CT_SCENE_MAX_PIECES  32
+#define CT_SCENE_MAX_PARTS   12   /* 16x16 parts of an object drawn whole (object.part) */
+#define CT_SCENE_PART_WORDS  (CT_SCENE_MAX_PARTS * 4 * 16)   /* part_chr words per object */
 
 enum {                       /* ct_scene.mode */
     CT_SCENE_OTHER = 0,      /* not a map view (battle, menu, world map, title...): draw it flat */
@@ -104,6 +106,15 @@ typedef struct {
     uint8_t facing;          /* 0 up, 1 down, 2 left, 3 right, 0xFF unknown */
     uint8_t n_pieces;
     uint8_t piece[CT_SCENE_MAX_PIECES];   /* the OAM entries (0-127) drawing it */
+    /* The object's whole picture, for one the console's screen cuts off or
+       doesn't show: used in place of its OAM entries when n_parts > 0. Part
+       j is 16x16 at (dx, dy) from the foot point; its four 8x8 tiles (TL TR
+       BL BR) are ct_scene.part_chr tiles 4j.. of this object. */
+    uint8_t n_parts;
+    struct {
+        int8_t dx, dy;
+        uint8_t prio;        /* as an OAM entry's priority, 0-3 */
+    } part[CT_SCENE_MAX_PARTS];
 } ct_scene_object;
 
 typedef struct {
@@ -120,6 +131,8 @@ typedef struct {
     const ct_scene_cell *cells;           /* map_w x map_h, row stride CT_SCENE_MAX_CELLS
                                              (world: CT_SCENE_WORLD_STRIDE) */
     ct_scene_object object[CT_SCENE_MAX_OBJECTS];
+    const uint16_t *part_chr;    /* CT_SCENE_PART_WORDS per object: 4 bpp tiles, as in VRAM */
+    const uint16_t *part_pal;    /* 16 BGR555 colors per object */
     /* Filled by the engine (ct_scene_capture): the console's state at the
        frame edge, which the module's description refers to. */
     const uint16_t *vram;    /* 32768 words */

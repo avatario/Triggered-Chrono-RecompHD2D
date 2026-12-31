@@ -32,6 +32,10 @@ enum {
     OBJ_COUNT = 0x12000,         /* $7F2000 */
     OBJ_TYPE = 0x1100, OBJ_X = 0x1800, OBJ_Y = 0x1880, OBJ_FACING = 0x1600,
     OBJ_ACTIVE = 0x0F00, OBJ_SLOT_TILE = 0x0D00,
+    OBJ_PRIO = 0x0C00,           /* OAM priority bits: top half, + 1 bottom half */
+    OBJ_ANIM_ID = 0x1680, OBJ_ANIM_STEP = 0x1681, OBJ_ANIM_TIMER = 0x1601, OBJ_ANIM_MODE = 0x1780,
+    OBJ_PALETTE = 0x1400, OBJ_PAL_SLOT = 0x0F81,
+    OBJ_DRAWN = 0x1A81,          /* 0 or bit 7: hidden by its script */
 };
 /* The field loop's NMI handler (JML $C0EA63) is installed while it runs;
    battles, menus, the world map and the title install their own. */
@@ -151,6 +155,84 @@ static void join_pieces(ct_scene *out)
     }
 }
 
+/* The animation of objects the game leaves still because they are far
+   from its screen, stepped here as Obj_AnimTickAndQueue ($C0C98A) would. */
+static struct { uint8_t anim, mode, step, timer; } far_anim[64];
+
+static int far_step(const uint8_t *w, unsigned i)
+{
+    unsigned o = 2 * i, anim = w[OBJ_ANIM_ID + o], mode = w[OBJ_ANIM_MODE + o];
+    if (w[OBJ_ACTIVE + o] & 0x80) {   /* the game steps it: follow */
+        far_anim[i].anim = (uint8_t)anim;
+        far_anim[i].mode = (uint8_t)mode;
+        far_anim[i].step = w[OBJ_ANIM_STEP + o] == 0xFF ? 0 : w[OBJ_ANIM_STEP + o];
+        far_anim[i].timer = w[OBJ_ANIM_TIMER + o];
+        return -1;
+    }
+    if (far_anim[i].anim != anim || far_anim[i].mode != mode) {
+        far_anim[i].anim = (uint8_t)anim;
+        far_anim[i].mode = (uint8_t)mode;
+        far_anim[i].step = 0;
+        int t = ct_sprite_step_time((int)i, 0);
+        far_anim[i].timer = (uint8_t)(t > 0 ? t : 0);
+    } else if (far_anim[i].timer > 1) {
+        far_anim[i].timer--;
+    } else {
+        int t = ct_sprite_step_time((int)i, far_anim[i].step + 1);
+        if (t < 0)
+            return -1;
+        far_anim[i].step = t ? (uint8_t)(far_anim[i].step + 1) : 0;
+        if (!t)
+            t = ct_sprite_step_time((int)i, 0);
+        far_anim[i].timer = (uint8_t)t;
+    }
+    return far_anim[i].step;
+}
+
+/* The objects the console's screen cuts off or doesn't show (its OAM has
+   only what is on it): their whole pictures, from the source graphics.
+   The 3D view shows more of the map than the console. */
+static void whole_objects(const uint8_t *w, ct_scene *out)
+{
+    static uint16_t chr[CT_SCENE_MAX_OBJECTS * CT_SCENE_PART_WORDS];
+    static uint16_t pal[CT_SCENE_MAX_OBJECTS * 16];
+    out->part_chr = chr;
+    out->part_pal = pal;
+    for (int k = 0; k < out->n_objects; k++) {
+        ct_scene_object *ob = &out->object[k];
+        unsigned i = (unsigned)slot_of[k], o = 2 * i;
+        int step = far_step(w, i);
+        if (!w[OBJ_DRAWN + o] || (w[OBJ_DRAWN + o] & 0x80))
+            continue;
+        ct_sprite_info in;
+        if (ct_sprite_describe_step((int)i, step, &in))
+            continue;
+        int x = in.x - in.origin_x - out->camera_x, y = in.y - in.origin_y - out->camera_y;
+        if (x >= 0 && y >= 0 && x + in.w <= 256 && y + in.h <= 224)
+            continue;   /* all on the console's screen: its OAM entries */
+        for (int j = 0; j < in.n_pieces && j < CT_SCENE_MAX_PARTS; j++) {
+            unsigned pr = w[OBJ_PRIO + o + !in.piece[j].top] >> 4 & 3;
+            ob->part[j].dx = (int8_t)in.piece[j].dx;
+            ob->part[j].dy = (int8_t)in.piece[j].dy;
+            ob->part[j].prio = (uint8_t)(pr ? pr : 2);   /* never set: not shown yet */
+            for (int t = 0; t < 4; t++)
+                ct_sprite_tile((int)i, in.piece[j].tile[t],
+                               &chr[k * CT_SCENE_PART_WORDS + (4 * j + t) * 16]);
+            ob->n_parts = (uint8_t)(j + 1);
+        }
+        /* Its colors as they are on the console now, if a palette there
+           holds them (they fade, or are tinted), else as in the ROM. */
+        int row = -1;
+        for (unsigned q = 0; q < 128 && row < 0; q += 2)
+            if ((w[OBJ_ACTIVE + q] & 0x80) && !(w[OBJ_TYPE + q] & 0x80) &&
+                u16at(w, OBJ_PALETTE + q) == u16at(w, OBJ_PALETTE + o))
+                row = w[OBJ_PAL_SLOT + q] >> 1 & 7;
+        for (int c = 0; c < 16; c++)
+            pal[k * 16 + c] = row >= 0 && out->cgram ? out->cgram[128 + 16 * row + c]
+                                                     : in.palette[c];
+    }
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
@@ -241,6 +323,7 @@ int ct_game_scene(ct_scene *out)
         }
     if (out->oam)
         join_pieces(out);
+    whole_objects(w, out);
     return 0;
 }
 

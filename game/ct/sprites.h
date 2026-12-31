@@ -51,6 +51,15 @@ int ct_sprite_current_frame(int obj, int *from_oam);
 /* Describe object obj's current frame (pieces, palette, key). 0, or -1 if
    the slot is empty, has no frame, or uses a format this can't draw. */
 int ct_sprite_describe(int obj, ct_sprite_info *info);
+/* The same at a step of the caller's own of its animation (< 0: the
+   game's), for an object the game isn't animating (off screen). */
+int ct_sprite_describe_step(int obj, int step, ct_sprite_info *info);
+/* How long, in frames, the step of the object's animation shows; 0: past
+   its end. -1 where the game doesn't step it (a fixed frame, a one-off). */
+int ct_sprite_step_time(int obj, int step);
+/* One of the object's source tiles (a word of ct_sprite_piece.tile) as 16
+   VRAM words, flips applied. */
+void ct_sprite_tile(int obj, uint16_t word, uint16_t out[16]);
 
 /* Draw it: color indices (0 transparent), info->w x info->h, row stride
    info->w, into idx (at least max bytes). 0, or -1 as ct_sprite_describe

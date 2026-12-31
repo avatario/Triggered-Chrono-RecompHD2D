@@ -33,7 +33,9 @@
 #define S3D_PACKED      (1u << 26)   /* asset packs: bits 0-17 are an atlas entry (a whole
                                         picture: uv 0-8 spans it), not a VRAM tile */
 #define S3D_ENTRY_MASK  0x3FFFFu
-/* Bits 27-31 are free, for asset packs: a pack's sampling hook (the
+#define S3D_PART        (1u << 27)   /* bits 0-17 are a tile of ct_scene.part_chr, in its
+                                        object's own colors (part_pal), not a VRAM tile */
+/* Bits 28-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
    per tile, palette) or by a flag of its own set from s3d_set_cell_hook. */
@@ -136,6 +138,7 @@ typedef struct {
     float eye[3], at[3], right[3], up[3], fwd[3];
     float focal, near;
     int w, h;
+    int ui_x, ui_w;   /* where the console's picture goes in it (captions); 0, 0: all of it */
 } s3d_view;
 
 /* This frame's world sprites, as billboards facing the camera: each

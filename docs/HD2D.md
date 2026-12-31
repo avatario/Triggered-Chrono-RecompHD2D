@@ -24,7 +24,7 @@ build/ct_sdl --hd2d --fullscreen    # or press F11; automatic under gamescope
 | --- | --- |
 | F1 | Cycle the preset: `off`, `subtle`, `hd2d` (default), `deck`, `hd2d3d` (the 3D diorama, below), `deck3d` (the 3D diorama for the Steam Deck) |
 | F2 | Cycle the debug view: layer classes, depth, blur amount, split compare (original pixels on the left), background plane, off |
-| F3 | Cycle the aspect: 4:3 (default), 8:7 pixel aspect, stretch |
+| F3 | Cycle the aspect: 4:3 (default), 8:7 pixel aspect, stretch, wide (the 3D view fills the screen; the rest stays 8:7) |
 | F11 | Toggle fullscreen |
 | F5 | Reload the asset packs ([ASSET-PACKS.md](ASSET-PACKS.md)) |
 | R3 / L3 (controller) | Same as F1 / F3, for handhelds without function keys |
@@ -39,7 +39,7 @@ command-line options override them.
 | `--render-scale 50-100\|auto` | The 3D diorama's render scale, in percent ([below](#render-scale-sharpening-and-ambient-occlusion)) |
 | `--sharpen 0-1\|auto` | Its sharpening |
 | `--ao 0-1\|auto` | Its ambient occlusion strength |
-| `--aspect 4:3\|pixel\|stretch` | Choose the picture shape |
+| `--aspect 4:3\|pixel\|stretch\|wide` | Choose the picture shape |
 | `--debug-view N` | Start in debug view N (0 off, 1 classes, 2 depth, 3 blur, 4 split compare, 5 background plane) |
 | `--log-gpu` | Print the renderer's frame time every 60 frames (stalls the GPU to measure) |
 | `--shot F:PATH` | At frame F, render offscreen and save a PNG (repeatable) |

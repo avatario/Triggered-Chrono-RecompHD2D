@@ -500,15 +500,20 @@ static int map_covers(const ct_scene *s, int mx, int my)
 /* Whether entry e's 8x8 tile at screen (x, y) is out of sight on the
    console: priorities 0 and 1 draw under BG1 and BG2, so where the map
    covers the whole tile nothing of it shows (a mask behind Crono's bed). */
-static int under_map(const ct_scene *s, int e, int x, int y)
+static int under_map_at(const ct_scene *s, int prio, int x, int y)
 {
-    if ((s->oam[2 * e + 1] >> 12 & 3) > 1)
+    if (prio > 1)
         return 0;
     for (int v = 0; v < 8; v++)
         for (int u = 0; u < 8; u++)
             if (!map_covers(s, s->camera_x + x + u, s->camera_y + y + v))
                 return 0;
     return 1;
+}
+
+static int under_map(const ct_scene *s, int e, int x, int y)
+{
+    return under_map_at(s, s->oam[2 * e + 1] >> 12 & 3, x, y);
 }
 
 /* The screen row below OAM entry e's lowest drawn pixel, or -100000 when it
@@ -563,6 +568,47 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
                      addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
                          (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
                      hf, vf);
+        }
+}
+
+/* The row below the lowest pixel object k's parts draw, from its foot
+   point; -100000: none. */
+static int parts_bottom(const ct_scene *s, int k)
+{
+    const ct_scene_object *o = &s->object[k];
+    int bottom = -100000;
+    for (int j = 0; j < o->n_parts; j++)
+        for (int r = 15; r >= 0; r--) {
+            const uint16_t *t = &s->part_chr[k * CT_SCENE_PART_WORDS +
+                                             (4 * j + (r >> 3) * 2) * 16 + (r & 7)];
+            if (t[0] | t[8] | t[16] | t[24]) {
+                if (o->part[j].dy + r + 1 > bottom)
+                    bottom = o->part[j].dy + r + 1;
+                break;
+            }
+        }
+    return bottom;
+}
+
+/* Object k from its parts (ct_scene_object.part), as emit_piece does its
+   OAM entries. */
+static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, float base_y,
+                       float lift, float stretch)
+{
+    const ct_scene_object *o = &s->object[k];
+    const float U[3] = {1, 0, 0}, V[3] = {0, -stretch, 0};
+    for (int j = 0; j < o->n_parts; j++)
+        for (int t = 0; t < 4; t++) {
+            int dx = o->part[j].dx + (t & 1) * 8, dy = o->part[j].dy + (t >> 1) * 8;
+            if (under_map_at(s, o->part[j].prio, o->x + dx - s->camera_x,
+                             o->y + dy - s->camera_y))
+                continue;
+            float tl[3] = {(float)(o->x + dx), base_y + (lift - (float)dy) * stretch,
+                           foot_z + (float)(63 - j) * 0.004f};
+            s3d_emit(m, tl, U, V,
+                     (uint32_t)((k * CT_SCENE_MAX_PARTS + j) * 4 + t) | S3D_PART | S3D_OBJ |
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
+                     0, 0);
         }
 }
 
@@ -650,21 +696,27 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     uint8_t owned[128] = {0};
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
-        if (!o->n_pieces)
+        int parts = o->n_parts && s->part_chr;
+        if (!o->n_pieces && !parts)
             continue;
         int foot_sy = (int)(o->y - s->camera_y);
         /* The sprite's lowest drawn row stands on the floor, never under it. */
         int bottom = -100000;
-        for (int j = 0; j < o->n_pieces; j++) {
+        if (parts && (bottom = parts_bottom(s, k)) != -100000)
+            bottom += foot_sy;
+        for (int j = 0; !parts && j < o->n_pieces; j++) {
             int b = drawn_bottom(s, o->piece[j] & 127);
             if (b > bottom)
                 bottom = b;
         }
-        for (int j = 0; bottom == -100000 && j < o->n_pieces; j++) {   /* nothing drawn: its box */
+        for (int j = 0; !parts && bottom == -100000 && j < o->n_pieces; j++) {   /* nothing drawn: its box */
             int x, y, size;
             if (oam_visible(s, o->piece[j] & 127, &x, &y, &size))
                 bottom = y + size;
         }
+        if (parts)
+            for (int j = 0; j < o->n_pieces; j++)
+                owned[o->piece[j] & 127] = 1;
         if (bottom == -100000)
             continue;
         float lift = bottom > foot_sy ? (float)(bottom - foot_sy) : 0.0f;
@@ -682,6 +734,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             int pr = (s->oam[2 * (o->piece[j] & 127) + 1] >> 12) & 3;
             prio = pr > prio ? pr : prio;
         }
+        for (int j = 0; parts && j < o->n_parts; j++)
+            prio = o->part[j].prio > prio ? o->part[j].prio : prio;
         if (ctx_ok && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
             (prio == 3 || !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))) {
@@ -689,6 +743,10 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             float up = b - cy < h ? (float)((b + 1) * 16 + 2 - o->y) : (float)(h * 16);
             foot_z += up;
             base_y = up;
+        }
+        if (parts) {
+            emit_parts(s, m, k, foot_z, base_y, lift, p->stretch);
+            continue;
         }
         s3d_sprite_image im;
         if (sprite_hook && sprite_hook(sprite_hook_user, s, k, &im)) {

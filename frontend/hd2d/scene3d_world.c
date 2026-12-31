@@ -598,12 +598,12 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
     /* The rest (captions, cursors): flat over the picture where the console
        drew them, close to the camera. */
     float near_d = v->near * 1.5f;
-    float kx = (float)v->w / 256.0f, ky = (float)v->h / 224.0f;
+    float kx = (float)(v->ui_w ? v->ui_w : v->w) / 256.0f, ky = (float)v->h / 224.0f;
     for (int e = 0; e < 128; e++) {
         int x, y, size;
         if (owned[e] || !oam_entry(s, e, &x, &y, &size))
             continue;
-        emit_entry(s, m, v, e, near_d - (float)(127 - e) * 0.001f, 0.0f, 0.0f, kx, ky,
+        emit_entry(s, m, v, e, near_d - (float)(127 - e) * 0.001f, (float)v->ui_x, 0.0f, kx, ky,
                    S3D_OVERHEAD);
     }
     return m->ni / 6;

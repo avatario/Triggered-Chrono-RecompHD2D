@@ -537,6 +537,9 @@ int hd2d_wants_behind(void) { return presets[cur_preset].effects || g.pack_entri
 
 static GLuint make_tex(int w, int h, GLint ifmt, GLenum fmt, GLenum type, GLint filter);
 
+/* Rows of the VRAM texture one object's parts take. */
+enum { PART_ROWS = CT_SCENE_PART_WORDS / 256 };
+
 /* port: asset packs (hd2d.h). The 3D lookup: (VRAM address / 8, palette
    + 8 for sprites) -> atlas entry + 1. */
 enum { PACK_LUT_W = 4096, PACK_LUT_H = 16 };
@@ -1126,10 +1129,17 @@ void hd2d_shutdown(void)
     g.ready = 0;
 }
 
-/* The picture's rectangle inside the output, top-left origin. */
+/* The picture's rectangle inside the output, top-left origin. In the wide
+   view (wide_now) that is all of it, and the console's own picture, for
+   the text boxes, a rectangle ui_w wide in its middle. */
+static int wide_now, ui_x, ui_w;
+static const double pixel_aspect = (SCHED_WIDTH * 8.0 / 7.0) / SCHED_HEIGHT;
+
 static void picture_rect(int ow, int oh, int *x, int *y, int *w, int *h)
 {
-    double aspect = aspect_mode == HD2D_ASPECT_PIXEL ? (SCHED_WIDTH * 8.0 / 7.0) / SCHED_HEIGHT
+    double aspect = wide_now && (double)ow / oh > pixel_aspect ? (double)ow / oh
+                    : aspect_mode == HD2D_ASPECT_PIXEL || aspect_mode == HD2D_ASPECT_WIDE
+                        ? pixel_aspect
                     : aspect_mode == HD2D_ASPECT_STRETCH ? (double)ow / oh
                                                          : 4.0 / 3.0;
     *h = oh;
@@ -1140,6 +1150,9 @@ static void picture_rect(int ow, int oh, int *x, int *y, int *w, int *h)
     }
     *x = (ow - *w) / 2;
     *y = (oh - *h) / 2;
+    ui_w = wide_now ? (int)lround(*h * pixel_aspect) : *w;
+    ui_w = ui_w > *w ? *w : ui_w;
+    ui_x = (*w - ui_w) / 2;
 }
 
 static int resize(int ow, int oh, int pw, int ph)
@@ -1462,8 +1475,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         int on = text_ov.rgba && g.t_text && !debug_view;
         p_glUniform1i(U(pf, "uText"), 15);
         bind_tex(15, on ? g.t_text : g.t_mat);
-        p_glUniform4f(U(pf, "uTextRect"), px + text_ov.x * pw / SCHED_WIDTH,
-                      py + text_ov.y * ph / SCHED_HEIGHT, text_ov.cw * pw / SCHED_WIDTH,
+        p_glUniform4f(U(pf, "uTextRect"), px + ui_x + text_ov.x * ui_w / SCHED_WIDTH,
+                      py + text_ov.y * ph / SCHED_HEIGHT, text_ov.cw * ui_w / SCHED_WIDTH,
                       text_ov.ch * ph / SCHED_HEIGHT);
         p_glUniform1i(U(pf, "uTextOn"), on);
     }
@@ -1615,8 +1628,8 @@ static int s3d_init(void)
         }
     }
     free(pic);
-    g.s3.t_vram = make_tex(256, 128, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, GL_NEAREST);
-    g.s3.t_cgram = make_tex(256, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    g.s3.t_vram = make_tex(256, 128 + CT_SCENE_MAX_OBJECTS * PART_ROWS, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, GL_NEAREST);
+    g.s3.t_cgram = make_tex(256, 1 + CT_SCENE_MAX_OBJECTS / 16, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     /* The world map's (units 6 and 7, bound for every 3D draw). */
     g.s3.t_world_nrm = make_tex(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -1858,6 +1871,13 @@ static void s3d_update(const ct_scene *sc)
     bind_tex(0, g.s3.t_vram);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 128, GL_RED_INTEGER, GL_UNSIGNED_SHORT,
                       sc->vram);
+    /* the parts of objects drawn whole, below it (scene3d.frag S3D_PART) */
+    int whole = sc->mode == CT_SCENE_FIELD && sc->part_chr && sc->part_pal;
+    for (int k = 0; whole && k < sc->n_objects; k++)
+        if (sc->object[k].n_parts)
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 128 + k * PART_ROWS, 256, PART_ROWS,
+                              GL_RED_INTEGER, GL_UNSIGNED_SHORT,
+                              sc->part_chr + k * CT_SCENE_PART_WORDS);
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
@@ -1868,6 +1888,18 @@ static void s3d_update(const ct_scene *sc)
     }
     bind_tex(0, g.s3.t_cgram);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, pal);
+    for (int k = 0; whole && k < sc->n_objects; k++) {
+        if (!sc->object[k].n_parts)
+            continue;
+        for (int i = 0; i < 16; i++) {
+            uint16_t c = sc->part_pal[k * 16 + i];
+            pal[i * 4 + 0] = (uint8_t)((c & 31) * 255 / 31);
+            pal[i * 4 + 1] = (uint8_t)((c >> 5 & 31) * 255 / 31);
+            pal[i * 4 + 2] = (uint8_t)((c >> 10 & 31) * 255 / 31);
+        }
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, (k & 15) * 16, 1 + k / 16, 16, 1, GL_RGBA,
+                          GL_UNSIGNED_BYTE, pal);
+    }
 
     uint32_t eh = s3d_empty_hash(sc);
     if (!g.s3.have_map || sc->map_generation != g.s3.map_gen || eh != g.s3.empty_hash ||
@@ -1958,7 +1990,8 @@ static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at
                            const float *up, float fovy, float dist, int pw, int ph)
 {
     s3d_view v = {.focal = 0.5f * (float)ph / tanf(fovy * 0.5f), .near = dist * 0.15f,
-                  .w = pw, .h = ph};
+                  .w = pw, .h = ph,   /* (pw x ph: the render size) */
+                  .ui_x = ui_x * pw / g.pic_w, .ui_w = ui_w * pw / g.pic_w};
     for (int k = 0; k < 3; k++) {
         v.eye[k] = eye[k];
         v.at[k] = at[k];
@@ -2054,11 +2087,11 @@ static void s3d_ao_kernel(float *k, int n)
    and CGRAM; a tile where they mostly differ is marked, and where marked
    tiles make a box, every console pixel in it is laid flat over the 3D
    picture, as the UI is. */
+static int box_set;   /* g.s3.t_box holds marks (the 2D path sets them too) */
 static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t *layers,
                          int ui_z)
 {
     static uint8_t mask[SCHED_WIDTH * SCHED_HEIGHT];
-    static int was_set;
     memset(mask, 0, sizeof mask);
     int any = 0;
     uint8_t mk[29][33];   /* marked tiles, from the camera's top-left one */
@@ -2146,12 +2179,12 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
     }
     for (int k = 0; boxes && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
         any |= mask[k] |= boxes[k];
-    if (any || was_set) {
+    if (any || box_set) {
         bind_tex(0, g.s3.t_box);
         p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
                           GL_UNSIGNED_BYTE, mask);
     }
-    was_set = any;
+    box_set = any;
 }
 
 static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int ui_z,
@@ -2186,7 +2219,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     tilt_deg = tilt_deg < 0 ? 0 : tilt_deg > 80 ? 80 : tilt_deg;
     float tilt = tilt_deg * 3.14159265f / 180.0f, fovy = g.s3.fov * 3.14159265f / 180.0f;
     float aspect = (float)pw / (float)ph;   /* the picture's, at any render scale */
-    float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * aspect);
+    /* wide: as far off as for the console's shape, so the height stays */
+    float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * (wide_now ? (float)ui_w / (float)ph : aspect));
     float at[3] = {(float)sc->camera_x + 128.0f, 0.0f, (float)sc->camera_y + 120.0f};
     if (world && sc->player < sc->n_objects) {
         at[0] = (float)sc->object[sc->player].x;
@@ -2243,7 +2277,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
        camera, and casts shadows back and to the right. */
     float L[3] = {-0.5f, 0.75f, 0.45f};
     v3_norm(L);
-    float R = 300.0f / zoom, far_ = 1200.0f;
+    float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
     float leye[3] = {at[0] + L[0] * far_ * 0.5f, at[1] + L[1] * far_ * 0.5f,
                      at[2] + L[2] * far_ * 0.5f - 60.0f};
     float lat[3] = {at[0], 0.0f, at[2] - 60.0f};
@@ -2437,6 +2471,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     bind_tex(0, g.t_color);
     bind_tex(1, g.t_layer);
     bind_tex(2, g.s3.t_box);
+    p_glViewport(ui_x, 0, ui_w, ph);
     p_glDrawArrays(GL_TRIANGLES, 0, 3);
     return 0;
 }
@@ -2456,11 +2491,24 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         t0 = SDL_GetPerformanceCounter();
     }
     uint64_t tc = SDL_GetPerformanceCounter();
+    const settings *s = &presets[cur_preset];
+    /* The 3D diorama where the preset has it and the game says this is a
+       map view; else the 2D path; both while crossfading. Fading out with
+       no scene left (a battle starting), the last 3D frame stays. */
+    const ct_scene *sc = g.s3.scene;
+    int want3 = s->scene3d && g.s3.ok && sc &&
+                (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) && sc->vram &&
+                !(st && st->mode == 7) &&
+                /* the map's layers (BG1, BG2) on neither screen: the
+                   console shows something else over a loaded map (a
+                   black screen with text), so the 3D view would show a
+                   map nobody sees */
+                !(st && !((st->main_enabled | st->sub_enabled) & 3));
+    wide_now = aspect_mode == HD2D_ASPECT_WIDE && want3;
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);
     if (resize(ow, oh, pw, ph))
         return;
-    const settings *s = &presets[cur_preset];
     g.frame++;
 
     int ui_z;
@@ -2531,20 +2579,10 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     bind_tex(0, g.t_color);
     bind_tex(1, g.t_layer);
 
-    /* The 3D diorama where the preset has it and the game says this is a
-       map view; else the 2D path; both while crossfading. Fading out with
-       no scene left (a battle starting), the last 3D frame stays. */
-    const ct_scene *sc = g.s3.scene;
-    int want3 = s->scene3d && g.s3.ok && sc &&
-                (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) && sc->vram &&
-                !(st && st->mode == 7) &&
-                /* the map's layers (BG1, BG2) on neither screen: the
-                   console shows something else over a loaded map (a
-                   black screen with text), so the 3D view would show a
-                   map nobody sees */
-                !(st && !((st->main_enabled | st->sub_enabled) & 3));
     if (!s->scene3d || (!want3 && (g.s3.pic_w != pw || g.s3.pic_h != ph)))
         g.s3.amt = 0.0f;
+    else if (aspect_mode == HD2D_ASPECT_WIDE)
+        g.s3.amt = want3 ? 1.0f : 0.0f;   /* two shapes of picture: no crossfade */
     else
         g.s3.amt = want3 ? fminf(g.s3.amt + S3D_FADE_STEP, 1.0f)
                          : fmaxf(g.s3.amt - S3D_FADE_STEP, 0.0f);
@@ -2555,6 +2593,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             bind_tex(5, g.s3.t_box);
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
                               GL_UNSIGNED_BYTE, boxes);
+            box_set = 1;
             bind_tex(0, g.t_color);
         }
         light_pass(s, ui_z, scene_amt);

@@ -27,6 +27,7 @@ enum {
     OBJ_PALETTE = 0x1400,         /* colors 1-12: address in bank $E4 */
     OBJ_ANIM_SIZE = 0x1480,       /* bytes per facing in the animation table */
     OBJ_ANIM = 0x1500,            /* animation table: address in bank $E4 */
+    OBJ_ANIM_TIME = 0x1580,       /* step durations: address in bank $E4 */
     OBJ_FACING = 0x1600,
     OBJ_ANIM_ID = 0x1680, OBJ_ANIM_STEP = 0x1681,
     OBJ_ANIM_MODE = 0x1780, OBJ_ANIM_ALT = 0x1781,
@@ -62,7 +63,7 @@ static int slot_ok(int obj)
 /* The frame the animation state selects (Sub_CB3A, $C0CB3A): bank $E4,
    OBJ_ANIM + facing * OBJ_ANIM_SIZE + 4 * animation + step; $FF ends the
    animation (the game goes back to step 0). Mode 2 plays OBJ_ANIM_ALT. */
-static int anim_frame(unsigned o)
+static int anim_frame(unsigned o, int own_step)
 {
     unsigned mode = w8(OBJ_ANIM_MODE + o);
     if (mode == 3)
@@ -70,7 +71,7 @@ static int anim_frame(unsigned o)
     unsigned face = w8(OBJ_FACING + o) & 3;
     uint32_t base = 0xE40000u | ((w16(OBJ_ANIM + o) + face * w16(OBJ_ANIM_SIZE + o)) & 0xFFFF);
     unsigned anim = mode == 2 ? w8(OBJ_ANIM_ALT + o) : w8(OBJ_ANIM_ID + o);
-    unsigned step = w8(OBJ_ANIM_STEP + o);
+    unsigned step = own_step >= 0 ? (unsigned)own_step : w8(OBJ_ANIM_STEP + o);
     if (step == 0xFF)
         step = 0;   /* set when an animation wraps: step 0 shows until the next tick */
     uint32_t row = 0xE40000u | ((base + 4 * anim) & 0xFFFF);
@@ -95,14 +96,29 @@ int ct_sprite_current_frame(int obj, int *from_oam)
             *from_oam = 1;
         return (int)w8(OBJ_FRAME + o);
     }
-    return anim_frame(o);
+    return anim_frame(o, -1);
+}
+
+int ct_sprite_step_time(int obj, int step)
+{
+    unsigned o = 2 * (unsigned)obj;
+    if (!slot_ok(obj) || w8(OBJ_ANIM_MODE + o) > 1)
+        return -1;
+    return (int)at(0xE40000u | ((w16(OBJ_ANIM_TIME + o) + 4 * w8(OBJ_ANIM_ID + o) +
+                                 (unsigned)step) & 0xFFFF));
 }
 
 int ct_sprite_describe(int obj, ct_sprite_info *s)
 {
+    return ct_sprite_describe_step(obj, -1, s);
+}
+
+int ct_sprite_describe_step(int obj, int step, ct_sprite_info *s)
+{
     memset(s, 0, sizeof *s);
-    int from_oam;
-    int frame = ct_sprite_current_frame(obj, &from_oam);
+    int from_oam = 0;
+    int frame = step >= 0 && slot_ok(obj) ? anim_frame(2 * (unsigned)obj, step)
+                                          : ct_sprite_current_frame(obj, &from_oam);
     if (frame < 0)
         return -1;
     unsigned o = 2 * (unsigned)obj;
@@ -194,6 +210,22 @@ static void draw_tile(uint32_t src, uint16_t word, uint8_t *dst, int stride)
             if (c)
                 dst[r * stride + x] = (uint8_t)c;
         }
+    }
+}
+
+void ct_sprite_tile(int obj, uint16_t word, uint16_t out[16])
+{
+    unsigned o = 2 * (unsigned)obj;
+    uint32_t src = (uint32_t)w8(OBJ_GFX_BANK + o) << 16 | w16(OBJ_GFX + o);
+    uint32_t a = (src & 0xFF0000u) | ((src + 32u * (word & 0x7FF)) & 0xFFFF);
+    for (unsigned k = 0; k < 16; k++) {
+        unsigned v = at(a + 2 * k) | at(a + 2 * k + 1) << 8;
+        if (word & 0x4000) {   /* each byte's bits reversed */
+            v = (v & 0x5555) << 1 | (v >> 1 & 0x5555);
+            v = (v & 0x3333) << 2 | (v >> 2 & 0x3333);
+            v = (v & 0x0F0F) << 4 | (v >> 4 & 0x0F0F);
+        }
+        out[k] = (uint16_t)v;
     }
 }
 

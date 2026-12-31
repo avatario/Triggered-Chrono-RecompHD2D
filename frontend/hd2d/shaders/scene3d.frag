@@ -30,8 +30,8 @@
 #ifdef GL_ES
 precision highp sampler2DShadow;
 #endif
-uniform usampler2D uVram;        // 256 x 128 words
-uniform sampler2D uCgram;        // 256 x 1, RGB
+uniform usampler2D uVram;        // 256 x 128 words, then the parts of objects drawn whole
+uniform sampler2D uCgram;        // 256 x 1, RGB, then those objects' colors, 16 each
 in vec2 vUV;
 in vec3 vWorld;
 in vec4 vShadow;
@@ -42,6 +42,13 @@ uint vramAt(uint a) { return texelFetch(uVram, ivec2(int(a & 255u), int(a >> 8u)
 // The tile's color index (0-15) at pixel p of it.
 int colorIndex(uint tile, ivec2 p)
 {
+    if ((tile & (1u << 27)) != 0u) {   // S3D_PART: a tile of an object drawn whole
+        uint at = 0x8000u + (tile & 0x3FFFFu) * 16u + uint(p.y);
+        uint a0 = vramAt(at), a1 = vramAt(at + 8u);
+        int s = 7 - p.x;
+        return int((a0 >> uint(s)) & 1u) | int((a0 >> uint(s + 8)) & 1u) << 1 |
+               int((a1 >> uint(s)) & 1u) << 2 | int((a1 >> uint(s + 8)) & 1u) << 3;
+    }
     uint addr = tile & 0x7FFFu;
     uint w0 = vramAt((addr + uint(p.y)) & 0x7FFFu);
     int sh = 7 - p.x;
@@ -92,7 +99,7 @@ vec4 tileTexel(uint tile, vec2 uv)
 #endif
     }
 #ifndef SHADOW_PASS
-    if (uPack != 0) {
+    if (uPack != 0 && (tile & (1u << 27)) == 0u) {
         int row = int((tile >> 15u) & 7u) + ((tile & (1u << 19)) != 0u ? 8 : 0);
         uint e = texelFetch(uPackLut, ivec2(int((tile & 0x7FFFu) >> 3u), row), 0).r;
         if (e != 0u) {
@@ -120,6 +127,10 @@ vec4 tileTexel(uint tile, vec2 uv)
 #ifdef SHADOW_PASS
     return vec4(1.0);
 #else
+    if ((tile & (1u << 27)) != 0u) {
+        int k = int(tile & 0x3FFFFu) / 48;
+        return vec4(texelFetch(uCgram, ivec2((k & 15) * 16 + c, 1 + k / 16), 0).rgb, 1.0);
+    }
     bool obj = (tile & (1u << 19)) != 0u;
     int pal = int((tile >> 15u) & 7u);
     int idx = c == 0 ? 0 : (obj ? 128 : 0) + pal * ((tile & (1u << 18)) != 0u ? 4 : 16) + c;
@@ -317,6 +328,9 @@ void main()
     // Point lights where the console drew this pixel (screen row = z - height).
     vec2 sp = vec2(vWorld.x - uCam.x, vWorld.z - vWorld.y - uCam.y) / vec2(256.0, 224.0);
     vec3 pl = texture(uLightMap, sp).rgb;
+    // (nothing known past the console's screen: fade out there)
+    vec2 past = max(max(-sp, sp - 1.0), 0.0);
+    pl *= 1.0 - smoothstep(0.0, 0.15, max(past.x, past.y));
     lit += col * pl * uMisc.x;
 
     float dist = length(vWorld - uEye);

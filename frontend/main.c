@@ -597,7 +597,7 @@ static touch_rect picture_rect(int w, int h)
         return r;
     }
     int a = hd2d_aspect();
-    return touch_picture_aspect(w, h, a == HD2D_ASPECT_PIXEL ? (SCHED_WIDTH * 8.0 / 7.0) / SCHED_HEIGHT
+    return touch_picture_aspect(w, h, a == HD2D_ASPECT_PIXEL || a == HD2D_ASPECT_WIDE ? (SCHED_WIDTH * 8.0 / 7.0) / SCHED_HEIGHT
                                       : a == HD2D_ASPECT_STRETCH ? 0.0 : 4.0 / 3.0);
 }
 
@@ -727,6 +727,9 @@ static const uint8_t *boxes_now(void)
     int n = 0;
     if (!q)
         return NULL;   /* no picture yet: the resume question */
+    const ct_scene *sc = scene_capture_now();
+    if (sc && sc->mode == CT_SCENE_WORLD)
+        return NULL;   /* the world map: its ground uses those tiles, and it has no boxes */
     for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
         n += mask[k] = (q[k].layer & 7) == 0 && q[k].chr >> 8 == 0x1F;
     if (n < 256) {
@@ -734,7 +737,6 @@ static const uint8_t *boxes_now(void)
            their windows on BG2, from other tiles. No scene there: the
            whole screen is one flat page, or the tilt would pull the
            windows out from under their text. */
-        const ct_scene *sc = scene_capture_now();
         int m = 0;
         if (sc && sc->mode != CT_SCENE_OTHER)
             return NULL;
@@ -1055,7 +1057,7 @@ static int hd2d_key(SDL_Scancode sc)
         hd2d_set_aspect((hd2d_aspect() + 1) % HD2D_ASPECTS);
         settings_save();
         static const char *const msg[HD2D_ASPECTS] = {"Aspect: 4:3", "Aspect: pixel 8:7",
-                                                      "Aspect: stretch"};
+                                                      "Aspect: stretch", "Aspect: wide"};
         osd_show(msg[hd2d_aspect()]);
     } else {
         return 0;
@@ -1260,7 +1262,7 @@ static void set_preset(void *u, int v)
     if (frontend_ready && hd2d_mode)
         sched_set_behind(hd2d_wants_behind());
 }
-static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch"};
+static const char *const aspect_labels[HD2D_ASPECTS] = {"4:3", "Pixel 8:7", "Stretch", "Wide (3D fills the screen)"};
 static int get_aspect(void *u) { (void)u; return hd2d_aspect(); }
 static void set_aspect(void *u, int v) { (void)u; hd2d_set_aspect(v); }
 static int get_cam_tilt(void *u)
@@ -3124,7 +3126,7 @@ static void usage(FILE *out)
             "[--require-no-underrun] [--hd2d] [--no-hd2d]\n         "
             "[--preset off|subtle|hd2d|deck|hd2d3d|deck3d] [--render-scale 50-100|auto]\n         "
             "[--sharpen 0-1|auto] [--ao 0-1|auto]\n         "
-            "[--aspect 4:3|pixel|stretch] [--debug-view N] [--fullscreen]\n         "
+            "[--aspect 4:3|pixel|stretch|wide] [--debug-view N] [--fullscreen]\n         "
             "[--log-gpu] [--shot F:PATH]... [--shot-size WxH] [--module FILE]\n         "
             "[--rom FILE] [--touch] [--touch-hide SECS] [--touch-test FILE]\n         "
             "[--save FILE] [--no-save] [--dump-sram FILE]\n         "
@@ -3147,7 +3149,7 @@ static void usage(FILE *out)
           "  A / S             Y / X\n"
           "  F11               fullscreen on / off\n"
           "  F1                HD-2D look: original, subtle, HD-2D, Steam Deck, 3D\n"
-          "  F2                HD-2D debug view      F3  aspect: 4:3, pixel 8:7, stretch\n"
+          "  F2                HD-2D debug view      F3  aspect: 4:3, pixel 8:7, stretch, wide\n"
           "  F4                co-op on / off (two players: a second controller is pad 2)\n"
           "  F5                reload the asset packs (--pack)\n"
           "  F6 / F9           quick save / quick load   F8   screenshot\n"
@@ -3405,6 +3407,7 @@ int main(int argc, char **argv)
             const char *v = argv[++k];
             hd2d_set_aspect(!strcmp(v, "pixel") ? HD2D_ASPECT_PIXEL
                             : !strcmp(v, "stretch") ? HD2D_ASPECT_STRETCH
+                            : !strcmp(v, "wide") ? HD2D_ASPECT_WIDE
                                                     : HD2D_ASPECT_4_3);
         } else if (!strcmp(argv[k], "--debug-view") && k + 1 < argc) {
             hd2d_set_debug(atoi(argv[++k]));
