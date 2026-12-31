@@ -187,6 +187,7 @@
 #include "bus.h"
 #include "device.h"   /* port: Steam Game Mode, Steam Deck */
 #include "glyphs.h"   /* port: button glyphs in messages */
+#include "steamkeys.h"   /* port: no keys from Steam's desktop layout */
 #include "hid_deck.h" /* port: Deck-format hidraw pads SDL misses (InputPlumber) */
 #include "osd_text.h"
 #include "module.h"   /* port: --module */
@@ -2236,6 +2237,8 @@ static void poll_input(long f)
                 cursor_shown = 1;
             }
         }
+        if (ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED)
+            steamkeys_update(steam_hidapi);
         if (ev.type == SDL_CONTROLLERBUTTONDOWN) {   /* port: glyphs of the pad used */
             SDL_GameController *c = SDL_GameControllerFromInstanceID(ev.cbutton.which);
             last_pad_press = f;
@@ -3732,6 +3735,8 @@ int main(int argc, char **argv)
         set_exit_reason("SDL_Init failed");
         return 1;
     }
+    steamkeys_init();
+    steamkeys_update(steam_hidapi);
     hid_deck_set_log(log_input);   /* port: InputPlumber's Deck pad (hid_deck.h) */
     hid_deck_update();
     no_pad_hint = scripted || dump;

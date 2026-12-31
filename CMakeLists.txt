@@ -216,7 +216,7 @@ set_source_files_properties(frontend/hdtext_ttf.c PROPERTIES COMPILE_OPTIONS "-w
 target_link_libraries(ct_hdtext PUBLIC m)
 if(SDL2_FOUND)
     # port: the on-screen touch controller (touch.h) and its GL drawer.
-    add_library(ct_input STATIC frontend/prefpath.c frontend/input.c frontend/touch.c frontend/touch_gl.c
+    add_library(ct_input STATIC frontend/prefpath.c frontend/steamkeys.c frontend/input.c frontend/touch.c frontend/touch_gl.c
         frontend/device.c   # port: device.c: Steam Game Mode, Steam Deck (HANDHELD.md)
         frontend/hid_deck.c # port: Deck-format hidraw pads SDL misses (InputPlumber)
         frontend/rumble_out.c # port: simulated rumble on the controllers
