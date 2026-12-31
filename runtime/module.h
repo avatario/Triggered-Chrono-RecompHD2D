@@ -126,8 +126,9 @@ typedef struct {
        CT_SCENE_WORLD_STRIDE; the overlay (layer 2): overlay_w x
        overlay_h, the same stride. */
     const uint16_t *tiles;
-    /* Optional (ABI 10, CT_SCENE_FIELD, layers 0 and 1): what each tile
-       shows, one CT_SHAPE_* letter per tile, as `tiles`. NULL: unknown. */
+    /* Optional (ABI 10, layers 0 and 1): what each tile shows, one letter
+       per tile, as `tiles`: CT_SHAPE_* on the field; on the world map H
+       houses, C a castle, D a dome, T a tree, . nothing. NULL: unknown. */
     const char *shapes;
 } ct_scene_layer;
 

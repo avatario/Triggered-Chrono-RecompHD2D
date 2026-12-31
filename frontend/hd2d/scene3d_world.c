@@ -31,6 +31,7 @@
 #include "scene3d.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 int s3d_cell_hooked(const ct_scene *s, int x, int y, s3d_mesh *m);   /* scene3d.c */
@@ -240,7 +241,10 @@ static void classify(const ct_scene *s)
                     }
                 int green = f->g > f->r + 0.016f && f->g > f->b + 0.016f;
                 int red = f->r >= f->g && f->r > f->b + 0.05f;
-                if (green)
+                int lava = f->r > 0.6f && f->g < 0.4f * f->r && f->b < 0.05f;
+                if (lava)
+                    k = S3D_W_FLAT;
+                else if (green)
                     k = S3D_W_FOREST;
                 else if (near && !(red && f->lum < 0.42f))
                     k = S3D_W_SHORE;
@@ -370,6 +374,391 @@ static uint32_t pack(const ct_scene_layer *L, uint16_t e, int normal, uint32_t f
            (e & 0x2000 ? S3D_OVERHEAD : 0) | flags;
 }
 
+/* ---- what stands on it ----
+   The overlay layer (BG1) draws towns, castles, domes and trees in front of
+   transparent pixels, seen from the south and above: a point h up at depth
+   z is drawn at row y = z - h. So a height for each of their pixels gives
+   back the solid they are a picture of, and that picture its colors. The
+   module says which tiles (layer[0].shapes): H, C, D, T.
+
+   H, C: a pixel is a roof's by its color (their walls are stone and
+   plaster), and the rows between a roof and what is drawn below it are its
+   wall; walls stand, roofs lean back, the rest is a terrace a few px up.
+   D: a mound over its picture's width. T: a cone. */
+enum { PXW = WS * 8, TERRACE = 4 };
+static uint8_t pkind[PXW * PXW], proof[PXW * PXW], pown[PXW * PXW];
+static int16_t ph[PXW * PXW];    /* a picture pixel's height */
+static int16_t col[PXW * PXW];   /* the solid over (x, z): its height, -1 none */
+static uint8_t lean[PXW * PXW];  /* its top is a slope's */
+static int have_models;
+
+static uint8_t shape_at(const ct_scene *s, int x, int y)
+{
+    uint8_t c = 0;
+    for (int l = 0; l < 2 && (!c || c == '.'); l++)
+        if (s->layer[l].present && s->layer[l].shapes)
+            c = (uint8_t)s->layer[l].shapes[y * WS + x];
+    return c == 'H' || c == 'C' || c == 'D' || c == 'T' ? c : 0;
+}
+
+/* The layer that tile is in: the overlay, or the ground's own. */
+static const ct_scene_layer *model_layer(const ct_scene *s, int x, int y)
+{
+    const char *f = s->layer[0].shapes;
+    return layer_of(s, f && f[y * WS + x] != '.' ? 0 : 1);
+}
+
+static int roof_color(uint16_t c)
+{
+    int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
+    return (b >= r + 4 && b >= g) || (g >= r + 6 && g > b) || (r >= 9 && 10 * r >= 19 * g && r - b >= 6);
+}
+
+/* Grass drawn in with a castle: a leaf green no roof has. */
+static int grass_color(uint16_t c)
+{
+    int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
+    return g >= r + 5 && g > b && 4 * b >= g && 2 * r >= g - 5 && g <= 18;
+}
+
+/* The connected pixels of one mask, breadth first, into list. */
+static int32_t list[PXW * PXW];
+static int flood(const uint8_t *mask, uint8_t *seen, int at, int first)
+{
+    int W = gw * 8, H = gh * 8, n = first, top = first;
+    list[top++] = at;
+    seen[at] = 1;
+    while (n < top) {
+        int x = list[n] % PXW, y = list[n] / PXW;
+        n++;
+        for (int k = 0; k < 9; k++) {
+            int nx = x + k % 3 - 1, ny = y + k / 3 - 1, a = ny * PXW + nx;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen[a] || mask[a] != mask[at])
+                continue;
+            seen[a] = 1;
+            list[top++] = a;
+        }
+    }
+    return top;
+}
+
+static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+static void set_col(int x, int z, int h, int slope)
+{
+    if (z < 0 || z >= gh * 8 || h <= col[z * PXW + x])
+        return;
+    col[z * PXW + x] = (int16_t)h;
+    lean[z * PXW + x] = (uint8_t)slope;
+}
+
+/* A town or a castle: the pixels list[0..n). */
+static void model_houses(int n, int castle)
+{
+    static uint8_t seen[PXW * PXW];
+    static uint8_t eave[PXW * PXW];
+    int H = gh * 8, lo = castle ? 4 : 3, cap = castle ? 24 : 9;
+    static int32_t own[PXW * PXW];
+    memcpy(own, list, (size_t)n * sizeof *own);
+    for (int k = 0; k < n; k++)
+        seen[own[k]] = 0;
+    for (int k = 0; k < n; k++) {
+        if (!proof[own[k]] || seen[own[k]])
+            continue;
+        /* One roof: its eaves as high as the walls under it, mostly. */
+        int m = flood(proof, seen, own[k], 0), runs[256], nr = 0;
+        for (int j = 0; j < m && nr < 256; j++) {
+            int a = list[j] + PXW, len = 0;
+            if (a >= H * PXW || (proof[a] && pkind[a]))
+                continue;
+            while (a < H * PXW && pkind[a] && !proof[a] && len < 40)
+                a += PXW, len++;
+            if (len)
+                runs[nr++] = len;
+        }
+        qsort(runs, (size_t)nr, sizeof *runs, cmp_int);
+        int e = nr ? runs[nr / 2] : lo;
+        e = e < lo ? lo : e > cap ? cap : e;
+        for (int j = 0; j < m; j++) {
+            eave[list[j]] = (uint8_t)e;
+            if (m < 6)
+                proof[list[j]] = 0;   /* a window, a door */
+        }
+    }
+    /* Column by column, up from the bottom. */
+    for (int k = 0; k < n; k++) {
+        int a = own[k];
+        if (a + PXW < H * PXW && pkind[a + PXW] == pkind[a])
+            continue;   /* not the lowest */
+        int up = 0, h = 0, roof = 0;   /* roof: twice the rise so far */
+        int base = TERRACE;
+        for (; a >= 0 && pkind[a] == pkind[own[k]]; a -= PXW, up++) {
+            if (proof[a]) {
+                h = base + eave[a] + (roof++ >> 1);
+                ph[a] = (int16_t)h;
+                pown[a] = 1;
+                continue;
+            }
+            roof = 0;
+            int d = 1, b = a - PXW;   /* rows up to the roof over it */
+            while (b >= 0 && pkind[b] == pkind[a] && !proof[b] && d <= cap)
+                b -= PXW, d++;
+            int under = b >= 0 && pkind[b] == pkind[a] && proof[b];
+            h = under && d <= eave[b] ? base + eave[b] - d : base;
+            if (up < base)
+                h = up;
+            ph[a] = (int16_t)h;
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        int a = own[k], x = a % PXW, z = a / PXW + ph[a];
+        set_col(x, z, ph[a], pown[a]);
+    }
+    /* The terrace goes on behind what hides it. */
+    for (int k = 0; k < n; k++) {
+        int a = own[k], x = a % PXW;
+        if (a + PXW < H * PXW && pkind[a + PXW] == pkind[a])
+            continue;
+        int zl = a / PXW, b = a;
+        while (b - PXW >= 0 && pkind[b - PXW] == pkind[a])
+            b -= PXW;
+        for (int z = b / PXW + ph[b]; z <= zl; z++)
+            set_col(x, z, TERRACE, 0);
+    }
+}
+
+/* A dome or a tree, as round as it is wide: the pixels list[0..n). */
+static void model_round(int n, int tree)
+{
+    int x0 = PXW, x1 = 0, y0 = PXW, y1 = 0;
+    static int16_t lft[PXW], rgt[PXW];
+    for (int k = 0; k < n; k++) {
+        int x = list[k] % PXW, y = list[k] / PXW;
+        x0 = x < x0 ? x : x0;
+        x1 = x > x1 ? x : x1;
+        y0 = y < y0 ? y : y0;
+        y1 = y > y1 ? y : y1;
+    }
+    for (int y = y0; y <= y1; y++)
+        lft[y] = PXW, rgt[y] = -1;
+    for (int k = 0; k < n; k++) {
+        int x = list[k] % PXW, y = list[k] / PXW;
+        lft[y] = x < lft[y] ? (int16_t)x : lft[y];
+        rgt[y] = x > rgt[y] ? (int16_t)x : rgt[y];
+    }
+    static int16_t low[PXW], high[PXW];   /* per column */
+    for (int x = x0; x <= x1; x++)
+        low[x] = -1, high[x] = PXW;
+    for (int k = 0; k < n; k++) {
+        int x = list[k] % PXW, y = list[k] / PXW;
+        low[x] = y > low[x] ? (int16_t)y : low[x];
+        high[x] = y < high[x] ? (int16_t)y : high[x];
+    }
+    int wood = tree && (x1 - x0 > 20 || y1 - y0 > 24);   /* many, drawn as one */
+    float R = 0.5f * (float)(x1 - x0 + 1);
+    float squash = tree ? 0.7f : 0.45f;
+    float zc = (float)y1 - squash * R;
+    if (zc < (float)y0)
+        zc = (float)y0;
+    for (int k = 0; k < n; k++) {
+        int x = list[k] % PXW, y = list[k] / PXW;
+        float r = 0.5f * (float)(rgt[y] - lft[y] + 1), dx = (float)x - 0.5f * (float)(rgt[y] + lft[y]);
+        float in = r * r - dx * dx, b = in > 0 ? squash * sqrtf(in) : 0;
+        int h;
+        if (tree && !wood) {
+            h = (int)floorf(zc + b - (float)y + 0.5f);
+        } else {   /* up its front, then over the top */
+            float up = (float)(low[x] - y), all = (float)(low[x] - high[x] + 1);
+            h = (int)floorf(wood ? (up < 6 ? up : 6) : 0.62f * all * sinf(up / all * 1.5f) + 0.5f);
+        }
+        ph[list[k]] = (int16_t)(h < 0 ? 0 : h);
+        pown[list[k]] = 1;
+        int z = y + ph[list[k]];
+        set_col(x, z, ph[list[k]], 1);
+        int back = (int)floorf(2 * zc - (float)z + 0.5f);
+        if (tree && !wood)
+            set_col(x, back, ph[list[k]], 1);
+    }
+    /* Solid between: as high as the lower of its neighbours along z. */
+    for (int x = x0; x <= x1; x++) {
+        int last = -1;
+        for (int z = y0; z <= y1 + 1 && z < gh * 8; z++) {
+            if (col[z * PXW + x] < 0)
+                continue;
+            for (int q = last + 1; last >= 0 && q < z; q++) {
+                int a = col[last * PXW + x], b = col[z * PXW + x];
+                set_col(x, q, a < b ? a : b, 1);
+            }
+            last = z;
+        }
+    }
+}
+
+/* The ground's most common tiles that aren't water, by their place in a
+   metatile: under what stands there. */
+static uint16_t plain[2][2];
+static void find_plain(const ct_scene *s)
+{
+    static uint16_t n[4][1024];
+    const ct_scene_layer *B = layer_of(s, 1);
+    memset(n, 0, sizeof n);
+    for (int y = 0; B && y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            uint16_t e = entry(B, x, y);
+            int q = (y & 1) * 2 + (x & 1);
+            if (s->cells[y * WS + x].cls != CT_CELL_FLOOR)
+                continue;
+            static uint16_t best[4];
+            if (++n[q][e & 1023] == 1 && !best[q])
+                best[q] = e;
+            if (n[q][e & 1023] >= n[q][best[q] & 1023]) {
+                best[q] = e;
+                plain[y & 1][x & 1] = e;
+            }
+        }
+}
+
+static void find_models(const ct_scene *s)
+{
+    find_plain(s);
+    static uint8_t seen[PXW * PXW];
+    const ct_scene_layer *F = layer_of(s, 0);
+    have_models = 0;
+    if (!F || !F->shapes || F->bpp != 4)
+        return;
+    memset(pkind, 0, sizeof pkind);
+    memset(proof, 0, sizeof proof);
+    memset(pown, 0, sizeof pown);
+    memset(seen, 0, sizeof seen);
+    memset(lean, 0, sizeof lean);
+    for (int k = 0; k < PXW * PXW; k++)
+        col[k] = -1;
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            uint8_t c = shape_at(s, x, y);
+            if (!c)
+                continue;
+            have_models = 1;
+            const ct_scene_layer *F = model_layer(s, x, y);
+            if (!F)
+                continue;
+            uint16_t e = entry(F, x, y);
+            for (int k = 0; k < 64; k++) {
+                int p = pixel(s, F, e, k & 7, k >> 3), a = (y * 8 + (k >> 3)) * PXW + x * 8 + (k & 7);
+                if (!p)
+                    continue;
+                uint16_t color = s->cgram[(F->pal_base + (e >> 10 & 7) * 16 + p) & 255];
+                pkind[a] = c;
+                if (c == 'C' && grass_color(color)) {   /* on the ground */
+                    pkind[a] = 'G';
+                    set_col(x * 8 + (k & 7), y * 8 + (k >> 3), 0, 0);
+                    continue;
+                }
+                proof[a] = (c == 'H' || c == 'C') &&
+                           roof_color(color);
+            }
+        }
+    for (int y = 0; have_models && y < gh * 8; y++)
+        for (int x = 0; x < gw * 8; x++) {
+            int a = y * PXW + x;
+            if (!pkind[a] || pkind[a] == 'G' || seen[a])
+                continue;
+            int n = flood(pkind, seen, a, 0);
+            if (pkind[a] == 'H' || pkind[a] == 'C')
+                model_houses(n, pkind[a] == 'C');
+            else
+                model_round(n, pkind[a] == 'T');
+        }
+}
+
+/* The picture's pixel a face shows: (x, y), or the nearest of the model's
+   in that column (its sides and its back aren't in the picture). */
+static int source(int x, int y)
+{
+    for (int k = 0; k < 24; k++) {
+        if (y + k < gh * 8 && y + k >= 0 && pkind[(y + k) * PXW + x])
+            return y + k;
+        if (y - k >= 0 && y - k < gh * 8 && pkind[(y - k) * PXW + x])
+            return y - k;
+    }
+    return -1;
+}
+
+/* A face w pixels wide showing pixels (x.., y) of the overlay. */
+static int emit_px(const ct_scene *s, s3d_mesh *m, float c[4][3], int x, int y, int w, int normal)
+{
+    const ct_scene_layer *F = model_layer(s, x >> 3, y >> 3);
+    uint16_t e = entry(F, x >> 3, y >> 3);
+    int hf = e >> 14 & 1, vf = e >> 15 & 1;
+    if (s3d_emit_corners(m, c, pack(F, e, normal, S3D_RAISED), 0, 0))
+        return 1;
+    float u0 = (float)(x & 7) + 0.02f, u1 = (float)((x & 7) + w) - 0.02f;
+    float v0 = (float)(y & 7) + 0.02f, v1 = (float)((y & 7) + 1) - 0.02f;
+    s3d_vertex *q = &m->v[m->nv - 4];
+    for (int k = 0; k < 4; k++) {
+        float u = k & 1 ? u1 : u0, v = k >> 1 ? v1 : v0;
+        q[k].u = hf ? 8 - u : u;
+        q[k].v = vf ? 8 - v : v;
+    }
+    return 0;
+}
+
+static int col_at(int x, int z)
+{
+    return x < 0 || z < 0 || x >= gw * 8 || z >= gh * 8 ? -1 : col[z * PXW + x];
+}
+
+static int emit_models(const ct_scene *s, s3d_mesh *m)
+{
+    int W = gw * 8, H = gh * 8, bad = 0;
+    enum { DOWN = -6 };   /* into the water, where they stand at the shore */
+    for (int z = 0; z < H; z++)
+        for (int x = 0; x < W; x++) {
+            int h = col[z * PXW + x];
+            if (h < 0)
+                continue;
+            int slope = lean[z * PXW + x];
+            /* The top, and as many like it beside it as one tile shows. */
+            int y = source(x, z - h);
+            if (y < 0)
+                continue;
+            int first = x > 0 && (x & 7) && col[z * PXW + x - 1] == h &&
+                        lean[z * PXW + x - 1] == slope && source(x - 1, z - h) == y;
+            if (!first) {
+                int w = 1;
+                while (((x + w) & 7) && col_at(x + w, z) == h && lean[z * PXW + x + w] == slope &&
+                       source(x + w, z - h) == y)
+                    w++;
+                float X = (float)x, X1 = (float)(x + w), Y = (float)h, Z = (float)z;
+                float c[4][3] = {{X, Y, Z}, {X1, Y, Z}, {X, Y, Z + 1}, {X1, Y, Z + 1}};
+                bad |= emit_px(s, m, c, x, y, w, slope ? S3D_N_SPRITE : S3D_N_UP);
+            }
+            if (!h)
+                continue;
+            /* Its sides, a pixel of height at a time. */
+            for (int side = 0; side < 4; side++) {
+                static const int DX[4] = {0, 1, -1, 0}, DZ[4] = {1, 0, 0, -1};
+                static const int N[4] = {S3D_N_SOUTH, S3D_N_EAST, S3D_N_WEST, S3D_N_NORTH};
+                int to = col_at(x + DX[side], z + DZ[side]);
+                for (int q = h - 1; q >= (to < 0 ? DOWN : to); q--) {
+                    int v = source(x, z - q);
+                    if (v < 0)
+                        break;
+                    float X = (float)x, Z = (float)z, a = (float)q, b = (float)(q + 1);
+                    float c[4][4][3] = {
+                        {{X, b, Z + 1}, {X + 1, b, Z + 1}, {X, a, Z + 1}, {X + 1, a, Z + 1}},
+                        {{X + 1, b, Z + 1}, {X + 1, b, Z}, {X + 1, a, Z + 1}, {X + 1, a, Z}},
+                        {{X, b, Z}, {X, b, Z + 1}, {X, a, Z}, {X, a, Z + 1}},
+                        {{X + 1, b, Z}, {X, b, Z}, {X + 1, a, Z}, {X, a, Z}}};
+                    if (q < 0 && side)
+                        break;
+                    bad |= emit_px(s, m, c[side], x, v, 1, slope && side == 0 ? S3D_N_SPRITE : N[side]);
+                }
+            }
+        }
+    return bad;
+}
+
 static int emit_cell(const ct_scene *s, s3d_mesh *m, int x, int y)
 {
     float c[4][3];
@@ -389,10 +778,12 @@ static int emit_cell(const ct_scene *s, s3d_mesh *m, int x, int y)
     int bad = 0;
     if (B) {
         uint16_t e = entry(B, x, y);
+        if (have_models && B->shapes && B->shapes[y * WS + x] != '.')
+            e = plain[y & 1][x & 1];   /* what is drawn there stands: grass under it */
         bad |= s3d_emit_corners(m, c, pack(B, e, normal, raised | S3D_OPAQUE), e & 0x4000,
                                 e & 0x8000);
     }
-    if (F) {
+    if (F && !(have_models && shape_at(s, x, y))) {
         uint16_t e = entry(F, x, y);
         /* On the same corners, right after the back layer's quad: the
            renderer draws the world map with a depth test that lets the
@@ -405,6 +796,7 @@ static int emit_cell(const ct_scene *s, s3d_mesh *m, int x, int y)
     }
     return bad;
 }
+
 
 /* One mark per group of touching event cells (an entrance several cells
    wide is one place). */
@@ -458,6 +850,11 @@ int s3d_build_world(const ct_scene *s, s3d_mesh *m)
     gh = s->map_h;
     gwrap = s->wrap != 0;
     classify(s);
+    find_models(s);
+    for (int y = 0; y < gh; y++)   /* what stands there does so on flat ground */
+        for (int x = 0; x < gw; x++)
+            if (have_models && shape_at(s, x, y) && wcls[y][x] != S3D_W_WATER)
+                wcls[y][x] = S3D_W_FLAT;
     heights();
     find_marks(s);
     int bad = 0;
@@ -475,6 +872,8 @@ int s3d_build_world(const ct_scene *s, s3d_mesh *m)
         if (pass == 0)
             m->ni_floor = m->ni;
     }
+    if (have_models)
+        bad |= emit_models(s, m);
     return bad ? -1 : m->ni / 6;
 }
 

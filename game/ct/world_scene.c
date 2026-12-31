@@ -57,7 +57,12 @@ static const struct { uint16_t map; uint8_t layer, index, cls; } relief[] = {
     {0x1F0, 1, 209, CT_CELL_FLAT}, {0x1F0, 1, 210, CT_CELL_FLAT}, {0x1F0, 1, 211, CT_CELL_FLAT},
 };
 
+static const struct { uint16_t map; uint8_t index; char q[5]; } stands[] = {
+#include "world_shapes.inc"
+};
+
 static uint16_t tiles[CT_SCENE_LAYERS][CT_SCENE_WORLD_STRIDE * TH];
+static char shapes[2][CT_SCENE_WORLD_STRIDE * TH];
 static ct_scene_cell cells[CT_SCENE_WORLD_STRIDE * TH];
 static uint64_t last_hash;
 static uint32_t generation;
@@ -85,6 +90,11 @@ static void build(const uint8_t *w, unsigned map)
     memset(tiles[0], 0, sizeof tiles[0]);
     memset(tiles[1], 0, sizeof tiles[1]);
     memset(cells, 0, sizeof cells);
+    memset(shapes, '.', sizeof shapes);
+    const char *shape_of[256] = {0};
+    for (size_t k = 0; k < sizeof stands / sizeof *stands; k++)
+        if (stands[k].map == map)
+            shape_of[stands[k].index] = stands[k].q;
     for (unsigned my = 0; my < MH; my++)
         for (unsigned mx = 0; mx < MW; mx++) {
             unsigned fg = w[MAP_FG + my * MW + mx], bg = w[MAP_BG + my * MW + mx];
@@ -94,7 +104,12 @@ static void build(const uint8_t *w, unsigned map)
                 uint16_t ef = fg ? (uint16_t)u16at(w, DEFS_FG + fg * 8 + 2 * q) : 0;
                 uint16_t eb = (uint16_t)u16at(w, DEFS_BG + bg * 8 + 2 * q);
                 tiles[0][at] = ef;
+                if (fg && shape_of[fg])
+                    shapes[0][at] = shape_of[fg][q];
                 tiles[1][at] = eb;
+                /* The castle's front walls ($1F0, $1F1) are in the ground's layer. */
+                if (map <= 0x1F1 && !fg && bg >= 176 && bg <= 180)
+                    shapes[1][at] = 'C';
                 /* Terrain: from the ground metatile, a nibble per tile. */
                 unsigned b = w[PROPS + bg * 2 + (y & 1)], n = x & 1 ? b & 15 : b >> 4;
                 ct_scene_cell *c = &cells[at];
@@ -197,6 +212,7 @@ int ct_world_scene(ct_scene *out)
             .chr_base = l < 2 ? CHR_BG12 : CHR_BG3,
             .pal_base = 0,
             .tiles = tiles[l],
+            .shapes = l < 2 ? shapes[l] : NULL,
         };
 
     /* The party: the OAM entries at its sprite's place (W5: the leader's

@@ -417,7 +417,18 @@ Where the guess is wrong, the module corrects it by metatile: `relief[]` in
 `game/ct/world_scene.c` maps (world map id, layer, metatile index) to a kind, like a
 3dSen profile; `worldmap_probe.py` keeps a copy for the `scene_decode` test. It holds
 Guardia Castle on `$1F0` (grey-brown stone that read as mountain, green-lit walls as
-forest), which now lies flat.
+forest); its ground is flat, and it stands on it as a model (below).
+
+**What stands on it.** The overlay layer draws towns, castles, domes and single trees in
+front of transparent pixels, so their outlines are exact, and the module says which tiles
+are what (`layer[].shapes`, from `game/ct/world_shapes.inc`: `H` houses, `C` castles, `D`
+domes and huts, `T` trees; every era). They are drawn from the south and above: a point h
+px up at depth z is on row z - h. `find_models` gives each of their pixels a height (stone
+under a roof is its wall and stands, roofs lean back, the rest is a terrace 4 px up; a dome
+bulges, a tree is a cone), which makes a solid over (x, z), and `emit_models` draws that
+solid's tops and sides with the picture's own pixels, a side that isn't in the picture with
+the nearest one that is. The front of Guardia Castle's walls is in the ground's own layer:
+those tiles stand too, on the map's most common ground.
 
 **Mesh.** One quad per tile and layer, on the four corner heights, so a tile drapes over
 the slope instead of stretching; BG1's quad uses the same corners and wins the depth test
