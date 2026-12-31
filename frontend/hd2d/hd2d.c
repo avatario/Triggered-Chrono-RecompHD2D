@@ -2421,6 +2421,7 @@ static void s3d_update(const ct_scene *sc)
        sprites taller by their ratio keep the proportions they were drawn
        with (walls keep the map's grid instead). */
     float st = tilt > 0.1f ? cosf(tilt) / sinf(tilt) : 1.4f;
+    p.tilt = tilt;
     p.stretch = g.s3.stretch > 0 ? g.s3.stretch : st < 1.0f ? 1.0f : st > 1.4f ? 1.4f : st;
 
     bind_tex(0, g.s3.t_vram);
@@ -2618,7 +2619,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
-    int around = !world && s3d_void_color(sc, &vc);
+    int around = !world && s3d_around_color(sc, &vc);
     p_glUniform3f(U(P, "uVoid"), (float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f,
                   (float)(vc >> 10 & 31) / 31.0f);
     p_glUniform4f(U(P, "uAround"), powf((float)(vc & 31) / 31.0f, 1.1f) * 0.9f,
@@ -3037,7 +3038,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     const float *fog = mood_now.haze;   /* with distance */
     float void_[3] = {0.07f, 0.075f, 0.09f};   /* around the map */
     uint16_t vc;
-    if (!world && s3d_void_color(sc, &vc)) {   /* the map's own, where it has one */
+    if (!world && s3d_around_color(sc, &vc)) {   /* the map's own, where it has one */
         for (int k = 0; k < 3; k++)
             void_[k] = powf((float)(vc >> (5 * k) & 31) / 31.0f, 1.1f) * 0.9f;
     }

@@ -78,6 +78,7 @@ typedef struct {
                         look shorter from above than the floor does) */
     int fx;          /* effects made of 3D things (else their own pictures) */
     int guess;       /* build maps without shapes tile by tile too (else by cells) */
+    float tilt;      /* the camera's, from straight down (radians; 0: the usual) */
 } s3d_params;
 
 void s3d_mesh_free(s3d_mesh *m);
@@ -143,6 +144,7 @@ void s3d_set_sprite_hook(s3d_sprite_hook fn, void *user);
 /* The color the map itself puts around its rooms (its top-left corner, when
    that is one plain tile). Returns 0 when there is none. */
 int s3d_void_color(const ct_scene *s, uint16_t *color);
+int s3d_around_color(const ct_scene *s, uint16_t *color);   /* the same, or as the void in it is */
 
 /* The rooms a map keeps side by side in its void: label[128 * y + x] is
    tile (x, y)'s, 1.., 0 for the void and for what has no floor in it (it

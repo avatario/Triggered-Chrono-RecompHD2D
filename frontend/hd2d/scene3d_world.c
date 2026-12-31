@@ -954,6 +954,53 @@ static void figure_entry(const ct_scene *s, int e)
 
 /* One OAM entry's 8x8 pieces as a camera-facing rectangle at depth d:
    console pixel (cx, cy) goes to target pixel (ox + cx * kx, oy + cy * ky). */
+/* How much nearer the 8x8 tile of a sprite whose corner is at (sx, sy) on the
+   target, d away, has to be for no town or castle to cut into it: they are
+   solids here, and the party walks over their picture. Where the console has
+   them over the sprite (at (x, y) on its screen), it stays behind them. */
+static float clear_of_models(const ct_scene *s, const s3d_view *v, int prio, int x, int y, float d, float sx,
+                             float sy, float kk)
+{
+    enum { FAR = 56 };
+    int W = gw * 8, H = gh * 8, under = 0;
+    if (!have_models || !W || !H)
+        return 0;
+    for (int k = 0; k < 64; k++) {
+        int mx = (s->camera_x + x + (k & 7)) % W, my = (s->camera_y + y + 1 + (k >> 3)) % H;
+        mx += mx < 0 ? W : 0;
+        my += my < 0 ? H : 0;
+        for (int l = 0; l < 2; l++) {
+            const ct_scene_layer *L = layer_of(s, l);
+            uint16_t e = L ? entry(L, mx >> 3, my >> 3) : 0;
+            if (L && prio < (e & 0x2000 ? 3 : 2) && pixel(s, L, e, mx & 7, my & 7)) {
+                under++;
+                break;
+            }
+        }
+    }
+    if (under > 32)
+        return 0;
+    float need = 0;
+    for (int k = 0; k < 9; k++) {
+        float a[3], b[3], px = sx + (float)(k % 3 * 4) * kk, py = sy + (float)(k / 3 * 4) * kk;
+        unproject(v, px, py, d, a);
+        unproject(v, px, py, d - FAR, b);
+        for (int t = 0; t < FAR; t++) {
+            float q[3];
+            for (int i = 0; i < 3; i++)
+                q[i] = a[i] + (b[i] - a[i]) * (float)t / FAR;
+            int mx = (int)floorf(q[0]), mz = (int)floorf(q[2]);
+            if (s->wrap) {
+                mx = (mx % W + W) % W;
+                mz = (mz % H + H) % H;
+            }
+            if (q[1] > -6 && (float)col_at(mx, mz) > q[1] && (float)t + 2 > need)
+                need = (float)t + 2;
+        }
+    }
+    return need;
+}
+
 static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e, float d,
                        float ox, float oy, float kx, float ky, uint32_t flags)
 {
@@ -972,11 +1019,13 @@ static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e,
                   x1 = floorf(ox + (float)(x + tx * 8 + 8) * kx + 0.5f),
                   y0 = floorf(oy + (float)(y + ty * 8) * ky + 0.5f),
                   y1 = floorf(oy + (float)(y + ty * 8 + 8) * ky + 0.5f);
-            float c[4][3];
-            unproject(v, x0, y0, d, c[0]);
-            unproject(v, x1, y0, d, c[1]);
-            unproject(v, x0, y1, d, c[2]);
-            unproject(v, x1, y1, d, c[3]);
+            float c[4][3], at = d;
+            if (flags & S3D_RAISED)
+                at -= clear_of_models(s, v, w1 >> 12 & 3, x + tx * 8, y + ty * 8, d, x0, y0, kx);
+            unproject(v, x0, y0, at, c[0]);
+            unproject(v, x1, y0, at, c[1]);
+            unproject(v, x0, y1, at, c[2]);
+            unproject(v, x1, y1, at, c[3]);
             s3d_emit_corners(m, c,
                              addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
                                  (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | flags,

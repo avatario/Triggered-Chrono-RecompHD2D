@@ -565,7 +565,7 @@ int ct_game_scene(ct_scene *out)
     out->mood = mood_of(ts);
     /* By the third layer's set. */
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
-    out->vapor = set3 == 0x0B ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
+    out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
     out->water = memchr(wet, ts, sizeof wet) != NULL;

@@ -17,6 +17,7 @@ static uint8_t ter_art[T][T];
 static int16_t ter_reg[T][T];
 static float ter_h[T + 1][T + 1];
 static uint8_t ter_fix[T + 1][T + 1];
+static uint8_t ter_void[T][T];            /* nothing there: the dark between caves */
 static float ter_steep[T + 1][T + 1];   /* how much the water there falls, 0-1 */
 #define MAX_TREG 1200
 #define MAX_TPAIR 6000
@@ -138,6 +139,97 @@ static void find_steep(int W, int H)
 
 /* Each corner between the floors settles to its neighbours, a face's height
    apart where a face is between them. */
+static int is_void(int x, int y, int W, int H)
+{
+    return x < 0 || y < 0 || x >= W || y >= H || ter_void[y][x];
+}
+
+static int void_tile(const ct_scene *s, int x, int y)
+{
+    if (s->sky)   /* (no caves) */
+        return 0;
+    uint16_t b = s->cgram[0];
+    int dark = (b & 31) + (b >> 5 & 31) + (b >> 10 & 31) < 24;   /* (nothing drawn: what is behind it all) */
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = layer_of(s, l);
+        uint16_t e = L ? L->tiles[y * CT_SCENE_STRIDE + x] : 0;
+        if (!L || tile_empty(s, L, e))
+            continue;
+        if (!plain_under(s, L, e, 24))
+            return 0;
+        const ct_scene_layer *B = layer_of(s, 1);
+        if (l || !B || (e & 0x2000u) || !(B->tiles[y * CT_SCENE_STRIDE + x] & 0x2000u))
+            return 1;   /* (whatever is behind it) */
+        dark = 1;
+    }
+    return dark;
+}
+
+/* Only where there is much of it: a hollow in a rock is dark, too. */
+static void find_void(const ct_scene *s, int W, int H)
+{
+    static uint16_t q[T * T];
+    static uint8_t seen[T][T];
+    memset(seen, 0, sizeof seen);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            ter_void[y][x] = (uint8_t)void_tile(s, x, y);
+    for (int i = 0; i < W * H; i++) {
+        int n = 0, top = 0;
+        if (!ter_void[i / W][i % W] || seen[i / W][i % W])
+            continue;
+        seen[i / W][i % W] = 1;
+        q[top++] = (uint16_t)(i / W * T + i % W);
+        while (n < top) {
+            int x = q[n] % T, y = q[n] / T;
+            n++;
+            for (int d = 0; d < 4; d++) {
+                int u = x + (d == 0) - (d == 1), v = y + (d == 2) - (d == 3);
+                if (u < 0 || v < 0 || u >= W || v >= H || !ter_void[v][u] || seen[v][u])
+                    continue;
+                seen[v][u] = 1;
+                q[top++] = (uint16_t)(v * T + u);
+            }
+        }
+        for (n = 0; top < 48 && n < top; n++)
+            ter_void[q[n] / T][q[n] % T] = 0;
+    }
+}
+
+/* The color around the map: as its void is. */
+int s3d_around_color(const ct_scene *s, uint16_t *color)
+{
+    if (s3d_void_color(s, color))
+        return 1;
+    if (!have_terrain || s->mode != CT_SCENE_FIELD || !s->vram || !s->cgram)
+        return 0;
+    for (int y = 0; y < 2 * s->map_h; y++)
+        for (int x = 0; x < 2 * s->map_w; x++)
+            for (int l = 0; ter_void[y][x] && l < 2; l++) {
+                const ct_scene_layer *L = layer_of(s, l);
+                uint16_t e = L ? L->tiles[y * CT_SCENE_STRIDE + x] : 0;
+                if (!L || tile_empty(s, L, e))
+                    continue;
+                uint32_t a = tile_addr(L, e);
+                unsigned c = 0;
+                for (int p = 0; p < 4; p++)
+                    c |= (s->vram[(a + (p >> 1) * 8u) & S3D_ADDR_MASK] >> (8 * (p & 1)) & 1u) << p;
+                *color = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
+                return 1;
+            }
+    return 0;
+}
+
+/* Whether the void is within r tiles. */
+static int by_void(int x, int y, int r, int W, int H)
+{
+    for (int v = y - r; v <= y + r; v++)
+        for (int u = x - r; u <= x + r; u++)
+            if (u >= 0 && v >= 0 && u < W && v < H && ter_void[v][u])
+                return 1;
+    return 0;
+}
+
 static void settle(int W, int H, int passes)
 {
     for (int pass = 0; pass < passes; pass++)
@@ -150,6 +242,8 @@ static void settle(int W, int H, int passes)
                     int t = d < 0 ? y - 1 : y;       /* the tile row between */
                     if (y + d < 0 || y + d > H)
                         continue;
+                    if (is_void(x - 1, t, W, H) && is_void(x, t, W, H))   /* (nothing joins them) */
+                        continue;
                     int face = 0;
                     for (int i = -1; i <= 0; i++)
                         if (x + i >= 0 && x + i < W && t < H)
@@ -159,11 +253,12 @@ static void settle(int W, int H, int passes)
                     w += k;
                 }
                 for (int d = -1; d <= 1; d += 2)
-                    if (x + d >= 0 && x + d <= W) {
+                    if (x + d >= 0 && x + d <= W && !(is_void(d < 0 ? x - 1 : x, y - 1, W, H) && is_void(d < 0 ? x - 1 : x, y, W, H))) {
                         v += 1.2f * ter_h[y][x + d];   /* (much: nothing drawn is bent sideways) */
                         w += 1.2f;
                     }
-                ter_h[y][x] += 1.5f * (v / w - ter_h[y][x]);
+                if (w > 0)
+                    ter_h[y][x] += 1.5f * (v / w - ter_h[y][x]);
             }
 }
 
@@ -301,9 +396,10 @@ static int find_terrain(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h, rock = 0, n_reg = 0;
     have_terrain = 0;
+    find_void(s, W, H);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
-            ter_art[y][x] = (uint8_t)ter_class(s, x, y);
+            ter_art[y][x] = ter_void[y][x] ? A_NONE : (uint8_t)ter_class(s, x, y);
             ter_reg[y][x] = 0;
             rock += ter_art[y][x] == A_ROCK || ter_art[y][x] == A_FALL;
         }
@@ -600,6 +696,15 @@ static int plain_near(int art, int pal, int x, int y)
 /* Tile (px, py) of layer l laid on the skin where (x, y) is. */
 static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_t flags)
 {
+    if (ter_void[y][x])
+        return;
+    /* Two places with nothing between them but their rims are not joined. */
+    int rim = by_void(x, y, 1, 2 * c->s->map_w, 2 * c->s->map_h);
+    if (rim || by_void(x, y, 3, 2 * c->s->map_w, 2 * c->s->map_h)) {
+        float l0 = ter_h[y][x], r0 = ter_h[y][x + 1], l1 = ter_h[y + 1][x], r1 = ter_h[y + 1][x + 1];
+        if (fabsf(l0 - r0) > 14 || fabsf(l1 - r1) > 14 || l1 - l0 > 14 || r1 - r0 > 14)
+            return;
+    }
     const ct_scene_layer *L = layer_of(c->s, l);
     int W = 2 * c->s->map_w, H = 2 * c->s->map_h;
     uint16_t e = L->tiles[py * CT_SCENE_STRIDE + px];
@@ -615,7 +720,7 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
     if (l && own != CT_SHAPE_FALL && own != CT_SHAPE_WATER)   /* the rock at its edge */
         a = A_ROCK;
     int wet = a == A_WATER || a == A_FALL;
-    int pal = e >> 10 & 7, bare = wet || a == A_NONE || ter_climb[y][x] ? 0 : plain_near(a == A_ROCK ? A_ROCK : A_GROUND, pal, x, y) + 32 * plain_near(A_ROCK, pal, x, y);
+    int pal = e >> 10 & 7, bare = wet || a == A_NONE || ter_climb[y][x] || rim ? 0 : plain_near(a == A_ROCK ? A_ROCK : A_GROUND, pal, x, y) + 32 * plain_near(A_ROCK, pal, x, y);
     if (!l && px == x && py == y && !goes_over(c->s, x, y))
         flags |= S3D_MIXED;
     flags |= l ? S3D_BACK : 0;

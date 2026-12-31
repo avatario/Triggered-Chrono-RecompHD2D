@@ -712,7 +712,7 @@ static uint8_t posts[2][T][T];   /* the same: a post's front */
 static uint8_t leaves[2][T][T];  /* foliage (1) or the trunks under it (2) */
 
 /* A tile that is one very dark color all over: the void between rooms. */
-static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
+static int plain_under(const ct_scene *s, const ct_scene_layer *L, uint16_t e, int light)
 {
     uint32_t a = tile_addr(L, e);
     unsigned c = 0;
@@ -728,7 +728,12 @@ static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
                 return 0;
     }
     uint16_t v = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
-    return (v & 31) + (v >> 5 & 31) + (v >> 10 & 31) < 14;
+    return (v & 31) + (v >> 5 & 31) + (v >> 10 & 31) < light;
+}
+
+static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
+{
+    return plain_under(s, L, e, 14);
 }
 
 static int coverage(const ct_scene *s, int l, int x, int y);
@@ -2464,8 +2469,88 @@ float s3d_floor_at(const ct_scene *s, float x, float y)
     return ctx_ok && shaped ? ground_at(s, x, y) : 0.0f;
 }
 
+static int drawn_over(const ct_scene *s, int l, int x, int y, int prio)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    uint16_t e = L ? L->tiles[y * CT_SCENE_STRIDE + x] : 0;
+    return L && prio < 3 && (e & 0x2000) && !tile_empty(s, L, e);
+}
+
+/* How far object k has to come forward (it is only drawn as if nearer) so that
+   no ground cuts into it: what of a landscape lies between it and the camera
+   and is not drawn over it by the console, either. */
+static float clear_of_ground(const ct_scene *s, int k, int prio, const s3d_params *p)
+{
+    const ct_scene_object *o = &s->object[k];
+    float tilt = p->tilt > 0.2f ? p->tilt : 0.8f, up = cosf(tilt), to = sinf(tilt), need = 0;
+    int l = 6, r = 6, top = 24;   /* how wide and high it is */
+    for (int j = 0; j < o->n_pieces; j++) {
+        int x, y, size;
+        if (!oam_visible(s, o->piece[j] & 127, &x, &y, &size))
+            continue;
+        int a = o->x - (s->camera_x + x), t = (int)(o->y - s->camera_y) - y;
+        l = a > l ? a : l;
+        r = size - a > r ? size - a : r;
+        top = t > top ? t : top;
+    }
+    l = l > 40 ? 40 : l;
+    r = r > 40 ? 40 : r;
+    float base = terrain_at(s, (float)o->x, (float)o->y - 1), foot = (float)o->y + base,
+          high = p->stretch * (float)(top > 72 ? 72 : top);
+    for (int dx = -l; dx <= r; dx += 4)
+        for (int dy = -24; dy <= 72; dy += 4) {
+            int x = o->x + dx, y = o->y + dy, tx = x >> 3, ty = y >> 3;
+            if (x < 0 || y < 0 || tx >= 2 * s->map_w || ty >= 2 * s->map_h || ter_void[ty][tx])
+                continue;
+            float h = terrain_at(s, (float)x, (float)y), n = ((float)y + h - foot) / to, at = h - n * up - base;
+            if (n <= need || n > 120 || at < -2 || at > high)
+                continue;
+            if (!drawn_over(s, 0, tx, ty, prio) && !drawn_over(s, 1, tx, ty, prio))
+                need = n;
+        }
+    return need;
+}
+
+/* The most object k may come forward: not past what is made to be walked
+   behind (leaves, an arch, the edge of a roof): what the console draws over it. */
+static float behind_what(const ct_scene *s, int k, int prio, const s3d_params *p)
+{
+    const ct_scene_object *o = &s->object[k];
+    float to = sinf(p->tilt > 0.2f ? p->tilt : 0.8f), foot = (float)o->y + s3d_ground(s, k), most = 1e9f;
+    for (int dy = 2; dy < 40; dy += 6)
+        for (int dx = -6; dx <= 6; dx += 6) {
+            int x = (o->x + dx) >> 3, y = (o->y - dy) >> 3;
+            if (o->x + dx < 0 || o->y - dy < 0 || x >= 2 * s->map_w || y >= 2 * s->map_h)
+                continue;
+            for (int l = 0; l < 2; l++) {
+                const spot *q = &spots[l][y][x];
+                if (!q->kind || q->kind == '_' || q->loose || !drawn_over(s, l, x, y, prio))
+                    continue;
+                float up = have_terrain ? ground_at(s, (float)(8 * x + 4), (float)(8 * y + 4)) : 0;
+                float z = q->kind == 'f' || q->kind == 's' || q->kind == 'r' ? (float)q->z : (float)(8 * y + 8 + q->h) + up;
+                float d = (z - foot) / to - 1.5f;
+                if (d > 0 && d < most)
+                    most = d;
+            }
+        }
+    return most;
+}
+
+static int object_prio(const ct_scene *s, const ct_scene_object *o)
+{
+    int prio = 0;
+    for (int j = 0; j < o->n_pieces; j++) {
+        int pr = (s->oam[2 * (o->piece[j] & 127) + 1] >> 12) & 3;
+        prio = pr > prio ? pr : prio;
+    }
+    for (int j = 0; o->n_parts && s->part_chr && j < o->n_parts; j++)
+        prio = o->part[j].prio > prio ? o->part[j].prio : prio;
+    return prio;
+}
+
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
+    float clear[CT_SCENE_MAX_OBJECTS] = {0};
     n_stood = 0;
     s3d_edges_begin();
     m->nv = m->ni = m->ni_floor = 0;
@@ -2476,6 +2561,22 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     s3d_fx_begin(s);
     if (p->fx && ctx_ok && shaped && have_terrain)
         spray_falls(s);
+    int in_land = ctx_ok && shaped && have_terrain;
+    for (int k = 0; in_land && k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++)
+        if (s->object[k].n_pieces || (s->object[k].n_parts && s->part_chr))
+            clear[k] = clear_of_ground(s, k, object_prio(s, &s->object[k]), p);
+    /* Whoever stands before another stays before them. */
+    float back[CT_SCENE_MAX_OBJECTS];
+    memcpy(back, clear, sizeof back);
+    for (int k = 0; in_land && k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++)
+        for (int j = 0; j < s->n_objects && j < CT_SCENE_MAX_OBJECTS; j++) {
+            const ct_scene_object *a = &s->object[k], *b = &s->object[j];
+            if (back[j] > 0 && a->y >= b->y && abs(a->x - b->x) < 64) {
+                float d = back[j] - ((float)(a->y - b->y) + s3d_ground(s, k) - s3d_ground(s, j));
+                if (d > clear[k])
+                    clear[k] = d;
+            }
+        }
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
         int parts = o->n_parts && s->part_chr;
@@ -2512,13 +2613,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
            stands in front of the wall, or on top of it, raised so its
            screen row stays where the console had it. */
         float ground = ctx_ok && shaped ? s3d_ground(s, k) : 0.0f, foot_z = (float)o->y + ground, base_y = ground;
-        int cx = o->x / 16, cy = o->y / 16, prio = 0;
-        for (int j = 0; j < o->n_pieces; j++) {
-            int pr = (s->oam[2 * (o->piece[j] & 127) + 1] >> 12) & 3;
-            prio = pr > prio ? pr : prio;
-        }
-        for (int j = 0; parts && j < o->n_parts; j++)
-            prio = o->part[j].prio > prio ? o->part[j].prio : prio;
+        int cx = o->x / 16, cy = o->y / 16, prio = object_prio(s, o);
         int tent = ctx_ok && shaped ? tent_at(o->x, o->y) : -1;
         const spot *on = ctx_ok && shaped && tent < 0 ? spot_under(s, o->x, o->y - 1) : NULL;
         lying = on && on->kind == 'b' ? on->h : 0;
@@ -2564,6 +2659,12 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             }
         }
         near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
+        if (clear[k] > 0 && clear[k] + 3 > near_px)
+            near_px = clear[k] + 3;
+        if (near_px > 0 && ctx_ok && shaped && tent < 0) {
+            float most = behind_what(s, k, prio, p);
+            near_px = near_px > most ? most : near_px;
+        }
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
             (prio == 3 || s->cells[cy * CT_SCENE_MAX_CELLS + cx].raw == 0x1E ||
