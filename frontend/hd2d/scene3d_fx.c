@@ -2,10 +2,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The 3D view's effects (ct_scene_object.fx): what the console shows as a
- * few flat frames, made of things with depth instead. Bursts are little
- * cubes thrown out and falling; a time gate is a ball, a fire a volume,
- * both on one quad that the shader fills in (scene3d.frag, fxSurface).
- * They give light too (s3d_fx_lights). */
+ * few flat frames, made of things with depth instead. Bursts are sparks and
+ * puffs of fire thrown out and falling; a time gate is a ball, a fire a
+ * volume, each on one quad that the shader fills in. All of it is light in
+ * the air, laid over the lit picture (drops.frag). They give light too
+ * (s3d_fx_light). */
 #include <math.h>
 #include <string.h>
 #include "scene3d.h"
@@ -36,6 +37,13 @@ static const unsigned char ramps[4][5][3] = {
 };
 
 enum { DROP = 4, SPRAY, MIST, RING };   /* (no color ramp: water, s3d_fx_drops) */
+enum { K_DROP, K_CLOUD, K_RING, K_FIRE, K_SPARK, K_HALO, K_ORB, K_GATE, K_LAMP, K_PUFF };   /* drops.frag's */
+
+/* What burns or glows this frame, one quad each, about its middle: upright
+   ones stand, the rest face the camera. */
+#define MAX_GLOWING 1024
+static struct { float at[3], w, h, amt, seed, col[3]; unsigned char kind, upright; } glowing[MAX_GLOWING];
+static int n_glowing;
 
 static float rnd(void)   /* 0-1 */
 {
@@ -93,47 +101,48 @@ static void burst(float x, float y, float z, int n, float speed, float fall, flo
     }
 }
 
-static uint32_t fx_tile(int kind, unsigned what)
+static void put(int kind, float x, float y, float z, float w, float h, float amt, float seed, const float *col, int upright)
 {
-    return (what & 0x7FFFu) | (uint32_t)kind << S3D_PAL_SHIFT | S3D_OBJ |
-           (uint32_t)S3D_N_WATER << S3D_NORMAL_SHIFT;
+    if (n_glowing == MAX_GLOWING || amt <= 0.004f)
+        return;
+    glowing[n_glowing].at[0] = x;
+    glowing[n_glowing].at[1] = y;
+    glowing[n_glowing].at[2] = z;
+    glowing[n_glowing].w = w;
+    glowing[n_glowing].h = h;
+    glowing[n_glowing].amt = amt;
+    glowing[n_glowing].seed = seed;
+    memcpy(glowing[n_glowing].col, col, sizeof glowing[n_glowing].col);
+    glowing[n_glowing].kind = (unsigned char)kind;
+    glowing[n_glowing++].upright = (unsigned char)upright;
 }
 
-/* A quad from its top left corner and its two edges. */
-static void quad(s3d_mesh *m, const float *tl, const float *u, const float *v, uint32_t tile)
+/* A fire w x h on its foot, and the glow in the air about it. */
+static void fire(float x, float y, float z, float w, float h, float on, float seed, const float *col)
 {
-    const float U[3] = {u[0] / 8, u[1] / 8, u[2] / 8}, V[3] = {v[0] / 8, v[1] / 8, v[2] / 8};
-    s3d_emit(m, tl, U, V, tile, 0, 0);
+    float r = 0.75f * w + 0.45f * h + 5;
+    put(K_HALO, x, y + 0.42f * h, z + 1, r, r, (w < 7 ? 0.14f : 0.26f) * on, seed, col, 0);
+    put(K_FIRE, x, y + 0.5f * h - 0.5f, z, 0.62f * w + 0.6f, 0.58f * h, on, seed, col, 1);
 }
 
-/* A quad about a point, facing the camera's usual look down. */
-static void face(s3d_mesh *m, float x, float y, float z, float r, uint32_t tile)
+void s3d_fx_flame(const s3d_flame *f, float on, float stretch)
 {
-    const float up[2] = {0.766f, -0.643f};   /* y, z of the picture's up */
-    const float tl[3] = {x - r, y + up[0] * r, z + up[1] * r};
-    const float U[3] = {2 * r, 0, 0}, V[3] = {0, -2 * r * up[0], -2 * r * up[1]};
-    quad(m, tl, U, V, tile);
-}
-
-static void cube(s3d_mesh *m, const bit *b, float s, const unsigned char *c)
-{
-    float x = b->x - 0.5f * s, y = b->y - 0.5f * s, z = b->z - 0.5f * s;
-    for (int f = 0; f < 3; f++) {   /* top, front, the side towards the light */
-        static const float shade[3] = {1.0f, 0.86f, 0.7f};
-        unsigned col = 0;
-        for (int i = 0; i < 3; i++)
-            col |= (unsigned)((float)c[i] * shade[f] / 8.0f) << (5 * i);
-        const float tl[3] = {x, y + s, f == 0 ? z : z + s};
-        const float tl2[3] = {x, y + s, z};
-        const float U[3] = {f == 2 ? 0 : s, 0, f == 2 ? s : 0};
-        const float V[3] = {0, f == 0 ? 0 : -s, f == 0 ? s : 0};
-        quad(m, f == 2 ? tl2 : tl, U, V, fx_tile(S3D_FX_CUBE, col));
+    if (!f->there || on <= 0)
+        return;
+    if (f->kind == CT_LAMP_GLOW) {
+        float r = 0.5f * (f->w > f->h ? f->w : f->h);
+        if (r < 8)   /* (a big one's picture is better than a blot) */
+            put(K_LAMP, f->at[0], f->at[1], f->at[2] + 1.5f, 0.5f * f->w + 1.2f, 0.5f * f->h + 1.2f, on, f->seed, f->col, 0);
+        put(K_HALO, f->at[0], f->at[1], f->at[2] + 2, 2.2f * r + 5, 2.2f * r + 5, 0.32f * on, f->seed, f->col, 0);
+        return;
     }
+    int small = f->w < 7 && f->h < 10;
+    fire(f->at[0], f->at[1], f->at[2] + (small ? 1.0f : 3.0f), f->w < 3 ? 3 : f->w, (f->h < 5 ? 5 : f->h * 1.12f) * stretch, on, f->seed, f->col);
 }
 
 void s3d_fx_begin(const ct_scene *s)
 {
-    n_glow = 0;
+    n_glow = n_glowing = 0;
     if (s->map_id != on_map) {
         on_map = s->map_id;
         n_bits = 0;
@@ -142,7 +151,7 @@ void s3d_fx_begin(const ct_scene *s)
     }
 }
 
-int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d_mesh *m)
+int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
 {
     const ct_scene_object *o = &s->object[k];
     float x = (float)o->x;
@@ -157,14 +166,16 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
     static const unsigned char blue[3] = {96, 170, 255};
     switch (o->fx) {
     case CT_FX_ORB:   /* a time gate, waiting */
-        face(m, x, y + 11, z, 9, fx_tile(S3D_FX_ORB, 0));
+        put(K_HALO, x, y + 11, z + 1, 26, 26, 0.4f, 0, (const float[3]){0.3f, 0.6f, 1.0f}, 0);
+        put(K_ORB, x, y + 11, z + 1, 9.5f, 9.5f, 1, 0, (const float[3]){1, 1, 1}, 0);
         add_glow(x, y + 14, z + 4, blue, 0.75f, 72);
         return 1;
     case CT_FX_GATE: {   /* its upper half has all of it, as far as it is open */
         float open = (float)(s->iris < 31 ? s->iris : 31);
         if (open < 2)
             return 1;
-        face(m, x, y + 33, z + 8, open, fx_tile(S3D_FX_GATE, 0));
+        put(K_HALO, x, y + 33, z + 8, 1.9f * open, 1.9f * open, 0.45f * open / 31, 0, (const float[3]){0.3f, 0.6f, 1.0f}, 0);
+        put(K_GATE, x, y + 33, z + 8, open, open, 1, 0, (const float[3]){1, 1, 1}, 0);
         add_glow(x, y + 33, z + 16, blue, open / 31, 40 + 3.5f * open);
         if (open > 24 && rnd() < 0.5f) {   /* what it draws in */
             float a = rnd() * 6.2832f, r = 46;
@@ -178,9 +189,7 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
     case CT_FX_FIRE:
     case CT_FX_FLAME: {
         int big = o->fx == CT_FX_FIRE, w = big ? 26 : 12, h = big ? 38 : 19;
-        const float tl[3] = {x - 0.5f * (float)w, y + (float)h * stretch, z};
-        const float U[3] = {(float)w, 0, 0}, V[3] = {0, -(float)h * stretch, 0};
-        quad(m, tl, U, V, fx_tile(S3D_FX_FIRE, (unsigned)w | (unsigned)h << 5 | (unsigned)(k & 15) << 11));
+        fire(x, y, z, (float)w, (float)h * stretch, 1, (float)(k & 15) * 0.73f, (const float[3]){1.0f, 0.62f, 0.2f});
         add_glow(x, y + 0.45f * (float)h, z + 5, ramps[0][2], big ? 1.0f : 0.6f, big ? 120 : 64);
         if (rnd() < (big ? 0.22f : 0.07f))
             throw_bit(x + (rnd() - 0.5f) * 0.6f * (float)w, y + 0.6f * (float)h, z + (rnd() - 0.5f) * 8,
@@ -268,13 +277,13 @@ static void drop_quad(s3d_drop *q, const bit *b, const float *a, const float *c,
     for (int k = 0; k < 6; k++) {
         float u = at[k][0], v = at[k][1];
         q[k] = (s3d_drop){b->x + u * a[0] + v * c[0], b->y + u * a[1] + v * c[1], b->z + u * a[2] + v * c[2],
-                          u, v, amt, size, b->seed, (float)kind};
+                          u, v, amt, size, b->seed, (float)kind, 1, 1, 1};
     }
 }
 
 const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
 {
-    static s3d_drop q[6 * MAX_BITS];
+    static s3d_drop q[6 * (MAX_BITS + MAX_GLOWING)];
     int m = 0;
     /* rings on the water, then what is soft, then the drops */
     for (int kind = RING; kind >= DROP; kind--)
@@ -309,6 +318,26 @@ const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
                 a[i] = r * (dy * right[i] - dx * up[i]);
             }
             drop_quad(q + 6 * m++, b, a, c, 0.85f * (t > 0.8f ? (1 - t) / 0.2f : 1.0f), r, 0);
+        }
+    /* then what glows: what covers what is behind it before what only adds to it */
+    for (int adds = 0; adds < 2; adds++)
+        for (int k = 0; k < n_glowing; k++) {
+            int kind = glowing[k].kind;
+            if ((kind == K_SPARK || kind == K_HALO) != adds)
+                continue;
+            float a[3], c[3];
+            for (int i = 0; i < 3; i++) {
+                a[i] = glowing[k].w * right[i];
+                c[i] = glowing[k].h * (glowing[k].upright ? i == 1 : up[i]);
+            }
+            const bit at = {.x = glowing[k].at[0], .y = glowing[k].at[1], .z = glowing[k].at[2], .seed = glowing[k].seed};
+            drop_quad(q + 6 * m, &at, a, c, glowing[k].amt, glowing[k].h / glowing[k].w, kind);
+            for (int j = 0; j < 6; j++) {
+                q[6 * m + j].r = glowing[k].col[0];
+                q[6 * m + j].g = glowing[k].col[1];
+                q[6 * m + j].b = glowing[k].col[2];
+            }
+            m++;
         }
     *n = 6 * m;
     return q;
@@ -345,7 +374,7 @@ void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, floa
     shine[k].want = amt > shine[k].want ? amt : shine[k].want;
 }
 
-void s3d_fx_end(s3d_mesh *m)
+void s3d_fx_end(void)
 {
     for (int k = 0; k < 8; k++) {
         shine[k].amt += (shine[k].want - shine[k].amt) * (shine[k].want > shine[k].amt ? 0.4f : 0.14f);
@@ -383,10 +412,19 @@ void s3d_fx_end(s3d_mesh *m)
             b->vx *= 0.6f;
             b->vz *= 0.6f;
         }
-        float t = (float)b->age / (float)b->life, q = t * 4.99f;
         if (b->ramp >= DROP)
             continue;
-        cube(m, b, b->size * (t < 0.55f ? 1.0f : 1.0f - 0.85f * (t - 0.55f) / 0.45f), ramps[b->ramp][(int)q]);
+        float t = (float)b->age / (float)b->life, q = t * 3.99f, col[3];   /* its color runs down the ramp */
+        for (int i = 0; i < 3; i++) {
+            const unsigned char *c = &ramps[b->ramp][(int)q][i];
+            col[i] = ((float)c[0] + ((float)c[3] - (float)c[0]) * (q - floorf(q))) / 255.0f;
+        }
+        float out = t > 0.6f ? (1 - t) / 0.4f : 1.0f;
+        out *= b->age < 10 ? 0.12f + 0.088f * (float)b->age : 1.0f;   /* (still all in one place) */
+        if (b->size > 2.6f && b->ramp == 0)   /* a ball of fire, that opens as it goes */
+            put(K_PUFF, b->x, b->y, b->z, b->size * (1.3f + 1.2f * t), b->size * (1.3f + 1.2f * t), 0.5f * out, b->seed, col, 0);
+        else
+            put(K_SPARK, b->x, b->y, b->z, 1.0f + 1.5f * b->size, 1.0f + 1.5f * b->size, out * (0.8f + 0.2f * sinf(40 * t + 50 * b->seed)), b->seed, col, 0);
     }
     for (int k = 0; k < 8; k++)
         if (flash[k].age < flash[k].life) {

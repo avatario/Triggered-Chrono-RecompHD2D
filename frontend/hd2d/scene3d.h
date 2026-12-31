@@ -42,9 +42,6 @@
 #define S3D_BACK        (1u << 30)   /* (not S3D_OBJ) of the back layer */
 #define S3D_FX_COLOR    13
 #define S3D_ALONE       (1u << 31)   /* always lit: nothing darkens it, not its own other half */
-/* An effect's quad (S3D_N_WATER with S3D_OBJ, in a room): the palette bits
-   say which, the address bits a color or its size (scene3d_fx.c). */
-enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE };
 /* Bits 29-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
@@ -181,19 +178,37 @@ float s3d_art_level(const ct_scene *s);
    z on a floor y high, an ember off a flame now and then, end. Then the
    light they give, k from 0 until it returns 0. */
 void s3d_fx_begin(const ct_scene *s);
-int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d_mesh *m);
+int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch);
 void s3d_fx_ember(float x, float y, float z, float how_often);
 void s3d_fx_spray(float x, float y, float z, float high);
-void s3d_fx_end(s3d_mesh *m);
-/* The water in the air (drops.frag): two triangles each, towards a camera
+void s3d_fx_end(void);
+/* The water and the light in the air (drops.frag): two triangles each, towards a camera
    whose right and up these are. Until the next call. */
 typedef struct {
     float x, y, z, u, v;   /* u, v: -1 to 1 across it */
     float amt, size, seed, kind;
+    float r, g, b;
 } s3d_drop;
 const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n);
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
+/* The map's own flames and lamps (scene3d_flames.h): find them (a few at a
+   time; fresh: a new map), 1: s3d_flame_map changed. */
+typedef struct {
+    float at[3];             /* the foot of a flame, a lamp's middle */
+    float w, h, col[3], on, seed;
+    float px, py;            /* in the map's picture */
+    uint8_t kind, there, seen;   /* CT_LAMP_* */
+} s3d_flame;
+int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh);
+const s3d_flame *s3d_flame_at(int k);   /* NULL: no more */
+/* A map tile's flame pixels, CT_SCENE_STRIDE a row: what to show instead
+   (r, g, b), its first rows they are in (bits 24-27), their hue (28-29,
+   0: none), bit 30: nothing at all, what is behind shows; bit 31: the
+   layer. */
+const uint32_t *s3d_flame_map(void);
+/* Burn it, this frame. */
+void s3d_fx_flame(const s3d_flame *f, float on, float stretch);
 /* What the last built map's water does (scene3d_water.h): 128 x 128 x 4. */
 const uint8_t *s3d_water_map(void);
 /* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16

@@ -1772,6 +1772,7 @@ static void emit_fringe(build_ctx *c)
 
 #include "scene3d_water.h"
 #include "scene3d_vista.h"
+#include "scene3d_flames.h"
 
 static void build_shaped(build_ctx *c)
 {
@@ -2691,7 +2692,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         }
         if (o->fx > CT_FX_SHINE && p->fx &&
             ((!prio && o->fx != CT_FX_GATE) ||   /* behind it all: not to be seen */
-             s3d_fx_object(s, k, foot_z, base_y, p->stretch, m))) {
+             s3d_fx_object(s, k, foot_z, base_y, p->stretch))) {
             for (int j = 0; j < o->n_pieces; j++)
                 owned[o->piece[j] & 127] = 1;
             continue;
@@ -2746,6 +2747,6 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         float up = ctx_ok && shaped ? ground_at(s, (float)(s->camera_x + x + size / 2), (float)(s->camera_y + y + size - 1)) : 0.0f;
         emit_piece(s, m, e, (float)(s->camera_y + y + size) + up, up, y + size, 0.0f, p->stretch);
     }
-    s3d_fx_end(m);
+    s3d_fx_end();
     return oom ? -1 : m->ni / 6;
 }

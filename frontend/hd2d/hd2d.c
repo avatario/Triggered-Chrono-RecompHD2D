@@ -41,6 +41,7 @@
 #include "hd2d_shaders.h"   /* generated: tools/embed_text.py */
 #include "osd_text.h"   /* port: the message mask, with glyphs */
 #include "scene3d.h"
+#define FLAME_ROWS (CT_SCENE_STRIDE * CT_SCENE_STRIDE / 16)
 
 /* ---- the GL subset used here (values from the Khronos registry) ---- */
 typedef unsigned int GLenum, GLuint, GLbitfield;
@@ -1776,7 +1777,8 @@ static int s3d_init(void)
     g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
     int rows;
     s3d_plain_map(&rows);
-    g.s3.t_plain = make_tex(16, rows, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
+    /* (and the map's flames under them, scene3d_flames.h: 128 x 128, 16 a row) */
+    g.s3.t_plain = make_tex(16, rows + FLAME_ROWS, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
     g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
@@ -1828,8 +1830,9 @@ static int s3d_init(void)
     p_glGenBuffers(1, &g.s3.drops_vbo);
     p_glBindVertexArray(g.s3.drops_vao);
     p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
-    for (GLuint k = 0; k < 3; k++)
+    for (GLuint k = 0; k < 4; k++)
         p_glEnableVertexAttribArray(k);
+    p_glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, r));
     p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, x));
     p_glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, u));
     p_glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, amt));
@@ -2534,7 +2537,16 @@ static void s3d_update(const ct_scene *sc)
         for (int k = 0; k < n_lit && p.fx; k++)   /* last frame's flames */
             if (lamp_etc[k][1] > 0)
                 s3d_fx_ember(lamp_pos[k][0], lamp_pos[k][1], lamp_pos[k][2] - 3.0f, 0.03f);
+        if (s3d_flames_step(sc, &g.s3.map, fresh)) {
+            int rows;
+            s3d_plain_map(&rows);
+            bind_tex(0, g.s3.t_plain);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows, 16, FLAME_ROWS, GL_RED_INTEGER, GL_UNSIGNED_INT, s3d_flame_map());
+        }
         s3d_build_sprites(sc, &p, &g.s3.spr);
+        const s3d_flame *f;
+        for (int k = 0; p.fx && (f = s3d_flame_at(k)); k++)
+            s3d_fx_flame(f, f->on * room_at(f->px, f->py), p.stretch);
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
@@ -3126,6 +3138,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P, "uFlow"), 14);
         bind_tex(15, g.s3.t_plain);
         p_glUniform1i(U(P, "uPlain"), 15);
+        p_glUniform1f(U(P, "uFlames"), g.s3.fx > 0 ? 1.0f : 0.0f);
         p_glUniform2i(U(P, "uVeil"), veil[0], veil[1]);
         p_glUniform2i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base);
     }
@@ -3275,7 +3288,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         prof_mark("s3d_rays");
     }
 
-    /* The water in the air, over it all (its depth read, not written). */
+    /* The water and the light in the air, over it all (its depth read, not written). */
     if (!world && g.s3.fx > 0) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         int n;
@@ -3297,7 +3310,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo_lit);
             p_glViewport(0, 0, rw, rh);
             p_glEnable(GL_BLEND);
-            p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
             p_glBindVertexArray(g.s3.drops_vao);
             p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
             p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof *q * (size_t)n), q, GL_STREAM_DRAW);

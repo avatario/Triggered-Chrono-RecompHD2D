@@ -86,27 +86,39 @@ static const struct {
     uint8_t tileset;
     uint16_t meta;
     int8_t x, y;
-    uint8_t reach, flicker;
+    uint8_t reach, flicker, kind;
 } lamp_tiles[] = {
-    {0x02, 0x010, 8, 12, 80, 1},                                 /* an oil lamp in its niche */
-    {0x05, 0x133, 8, 14, 120, 1},                                /* a hearth */
-    {0x05, 0x19D, 8, 0, 80, 1},   {0x04, 0x16E, 8, 6, 80, 1},    /* a stove */
-    {0x04, 0x192, 8, 6, 100, 1},                                 /* torches */
-    {0x0C, 0x100, 8, 8, 100, 1},  {0x0C, 0x120, 8, 8, 100, 1},  {0x0C, 0x140, 8, 8, 100, 1},
-    {0x2C, 0x14A, 8, 6, 100, 1},  {0x2C, 0x156, 15, 8, 130, 1},
-    {0x1B, 0x007, 8, 12, 110, 1},
-    {0x0C, 0x109, 0, 8, 110, 1},                                 /* fires */
-    {0x03, 0x1BF, 8, 8, 140, 1},  {0x1B, 0x11B, 2, 3, 140, 1},
-    {0x21, 0x0EE, 14, 8, 110, 1}, {0x21, 0x0EF, 2, 8, 110, 1},  {0x21, 0x1C3, 8, 8, 100, 1},
-    {0x23, 0x172, 8, 8, 150, 1},
-    {0x23, 0x051, 8, 8, 150, 1},  {0x23, 0x0D4, 8, 9, 150, 1},   /* candle stands, wall torches */
-    {0x23, 0x085, 8, 4, 80, 1},                                  /* the fire in a statue */
-    {0x23, 0x165, 8, 10, 110, 1}, {0x23, 0x185, 8, 2, 110, 1},  {0x23, 0x177, 0, 4, 110, 1},
-    {0x0F, 0x15D, 8, 4, 120, 1},  {0x0F, 0x170, 8, 10, 90, 1},  {0x0F, 0x1AB, 0, 12, 80, 1},
-    {0x32, 0x051, 8, 9, 80, 1},                                  /* candles */
-    {0x21, 0x125, 14, 12, 44, 0},                                /* lit windows, lamps */
-    {0x0B, 0x0F5, 14, 8, 60, 0},
-    {0x2A, 0x166, 8, 12, 80, 0},  {0x1F, 0x1FE, 8, 4, 56, 0},
+#define FIRE 1, CT_LAMP_FIRE
+#define CANDLES 1, CT_LAMP_CANDLES
+#define GLOW 0, CT_LAMP_GLOW
+#define PIT 1, CT_LAMP_PIT
+#define LIGHT 0, CT_LAMP_LIGHT
+    {0x02, 0x010, 8, 12, 80, CANDLES},                           /* an oil lamp in its niche */
+    {0x05, 0x133, 8, 14, 120, FIRE},                             /* a hearth */
+    {0x05, 0x19D, 8, 0, 80, FIRE},   {0x04, 0x16E, 8, 6, 80, FIRE},   /* a stove */
+    {0x04, 0x192, 8, 6, 100, FIRE},                              /* torches */
+    {0x04, 0x002, 8, 8, 72, FIRE},   {0x04, 0x04E, 11, -4, 72, FIRE}, {0x04, 0x068, 3, -4, 72, FIRE},   /* blue fires */
+    {0x0C, 0x100, 8, 8, 100, FIRE},  {0x0C, 0x120, 8, 8, 100, FIRE},  {0x0C, 0x140, 8, 8, 100, FIRE},
+    {0x2C, 0x14A, 8, 6, 100, FIRE},  {0x2C, 0x156, 15, 8, 130, FIRE}, {0x2C, 0x146, 15, 8, 130, FIRE},
+    {0x1B, 0x007, 8, 12, 110, FIRE},
+    {0x0C, 0x109, 0, 8, 110, FIRE},                              /* fires */
+    {0x03, 0x1BF, 8, 8, 140, FIRE},  {0x1B, 0x11B, 2, 3, 140, FIRE},  {0x1B, 0x10B, 2, 8, 140, FIRE},
+    {0x21, 0x0EE, 14, 8, 80, FIRE},  {0x21, 0x0EF, 2, 8, 80, FIRE},  {0x21, 0x1C3, 8, 8, 100, FIRE},
+    {0x23, 0x172, 8, 8, 150, FIRE},
+    {0x23, 0x051, 8, 8, 150, CANDLES}, {0x23, 0x0D4, 8, 9, 150, CANDLES},   /* candle stands, wall torches */
+    {0x23, 0x085, 8, 4, 80, FIRE},                               /* the fire in a statue */
+    {0x23, 0x165, 8, 10, 110, FIRE}, {0x23, 0x185, 8, 2, 110, FIRE},  {0x23, 0x177, 0, 4, 110, FIRE},
+    {0x0F, 0x15A, 9, 9, 120, PIT},  {0x0F, 0x170, 8, 10, 90, FIRE},  {0x0F, 0x1AB, 0, 12, 80, FIRE},
+    {0x32, 0x051, 8, 9, 80, CANDLES},                            /* candles */
+    {0x21, 0x125, 14, 12, 44, LIGHT},                            /* lit windows, lamps */
+    {0x0B, 0x0F5, 14, 8, 60, GLOW},
+    {0x2A, 0x166, 8, 12, 40, GLOW},  {0x2A, 0x062, 8, 12, 40, GLOW},  {0x1F, 0x1FE, 8, 4, 56, GLOW},
+    {0x09, 0x0D6, 8, 8, 44, GLOW},
+#undef FIRE
+#undef CANDLES
+#undef GLOW
+#undef PIT
+#undef LIGHT
 };
 static ct_scene_lamp lamps[CT_SCENE_MAX_LAMPS];
 static unsigned n_lamps;
@@ -141,7 +153,7 @@ static void find_lamps(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
                         j++;
                     if (j == n_lamps && n_lamps < CT_SCENE_MAX_LAMPS)
                         lamps[n_lamps++] = (ct_scene_lamp){(int16_t)px, (int16_t)py, (uint8_t)l,
-                                                           lamp_tiles[k].reach, lamp_tiles[k].flicker};
+                                                           lamp_tiles[k].reach, lamp_tiles[k].flicker, lamp_tiles[k].kind};
                 }
             }
 }

@@ -175,7 +175,6 @@ enum { CT_FX_NONE, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, l
        CT_FX_FLAME, CT_FX_FIRE, CT_FX_BLAST, CT_FX_BLAST_BIG, CT_FX_ROCKET, CT_FX_ROCKET_GOLD,
        CT_FX_SPLASH };
 
-/* Something in the map's picture that gives light: a torch, a hearth, a lamp. */
 /* A map that is one picture of something tall, from its front, with the ground
    before it: the solids it is a picture of (layer 0), both sides of its middle
    alike, and its sky (layer 1). All in map px; depths from the line where the
@@ -203,11 +202,17 @@ typedef struct {
     const ct_scene_solid *part;
 } ct_scene_vista;
 
+/* Something in the map's picture that gives light: a torch, a hearth, a lamp. */
+enum { CT_LAMP_LIGHT,        /* its light only: the picture is right as it is */
+       CT_LAMP_FIRE, CT_LAMP_CANDLES,   /* a fire; small flames, each by itself */
+       CT_LAMP_GLOW,         /* a lamp: soft, with a glow about it */
+       CT_LAMP_PIT };        /* embers on the ground: a fire stands on them */
 typedef struct {
     int16_t x, y;            /* the flame's middle, map px */
     uint8_t layer;           /* whose tiles show it (its color is read off them) */
     uint8_t reach;           /* how far it lights, px */
     uint8_t flicker;         /* 1: a flame, 0: steady */
+    uint8_t kind;            /* CT_LAMP_*: what a view with depth puts in its picture's place */
 } ct_scene_lamp;
 #define CT_SCENE_MAX_LAMPS 128
 

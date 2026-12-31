@@ -209,10 +209,9 @@ the art hides one behind another; `quads` in `game/ct/shapes.c` names their quar
 
 **Effects.** Some objects are not things but effects, and the module says so
 (`ct_scene_object.fx`, by NPC sprite id). `scene3d_fx.c` replaces their
-pictures: time gates are turning balls, fires are volumes (both drawn by
-`fxSurface` in scene3d.frag, in a few flat colors on pixels of the console's
-size), and explosions, fireworks and splashes throw out small cubes that fall
-and burn out. They light what is around them. Sparkles and lightning keep
+pictures: time gates are turning balls, fires are volumes, explosions and
+fireworks throw out sparks and puffs of fire, splashes drops, all of it drawn
+by drops.frag. They light what is around them. Sparkles and lightning keep
 their pictures but shine in the dark. A big gate opens as far as the round
 window the console cuts in the scenery (`ct_scene.iris`), and an effect at
 priority 0 is behind everything, so it isn't shown. `CT_HD2D_3D=fx=0` gives
@@ -697,6 +696,13 @@ meet it. The net of light in the water lies on its bed (`bedLight`).
 **Strings of lamps.** Where the third layer is little lamps, a pixel each
 (`CT_VAPOR_LIGHTS`: the fair at night), each is drawn soft and its color falls
 on what is behind it, neighbors' together (`scene3d.frag`, the overlay pass).
+
+**Fires and lamps.** The flames in the map's own picture (`ct_scene.lamp`,
+its `kind`) are found by what glows there (`scene3d_flames.h`), taken out of
+the picture (`flameless`, `scene3d.frag`), and a fire with depth burns in
+their place. All that gives light in the air (fires, sparks, blasts, time
+gates, lamps, the glow about them) is drawn by `drops.frag`, over the lit
+picture, soft where it meets things (`put`, `scene3d_fx.c`).
 
 **Vistas.** A map that is one picture of something tall from its front
 (`ct_scene.vista`: the castle under the moon) stands up instead of lying on its

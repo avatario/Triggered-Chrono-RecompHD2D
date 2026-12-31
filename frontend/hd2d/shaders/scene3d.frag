@@ -583,56 +583,25 @@ float shadowAt(vec3 n, vec3 L)
 }
 
 #if !defined(WORLD_MAP) && !defined(MODEL)
-// Effects with depth (scene3d_fx.c), all in the console's few flat colors
-// and on pixels its size. a = 0: nothing there.
-vec3 gateColor(float v)
+// A flame in the map's picture: out, as what is about it (a fire with depth
+// burns there, drops.frag). Which tiles have one: scene3d_flames.h.
+uniform float uFlames;
+vec3 flameless(vec3 c)
 {
-    return v < 0.22 ? vec3(0.03, 0.03, 0.24) : v < 0.42 ? vec3(0.07, 0.16, 0.52) :
-           v < 0.6 ? vec3(0.13, 0.36, 0.78) : v < 0.76 ? vec3(0.36, 0.68, 0.95) :
-           v < 0.9 ? vec3(0.66, 0.9, 1.0) : vec3(0.98);
-}
-vec4 fxSurface(uint kind, uint what)
-{
-    float t = floor(uSky.y * 20.0) / 20.0;
-    if (kind == 0u)   // a cube's face
-        return vec4(vec3(float(what & 31u), float((what >> 5u) & 31u), float((what >> 10u) & 31u)) / 31.0, 1.0);
-    if (kind == 1u || kind == 2u) {   // a gate: a ball, its inside turning
-        float size = kind == 1u ? 18.0 : 62.0;
-        vec2 p = (floor(vUV / 8.0 * size) + 0.5) / size * 2.0 - 1.0;
-        float r2 = dot(p, p);
-        if (r2 > 1.0)
-            return vec4(0.0);
-        vec3 n = vec3(p.x, -p.y, sqrt(1.0 - r2));
-        if (kind == 1u) {   // dark, with a star in it that beats
-            float beat = 0.5 + 0.5 * sin(uSky.y * 6.0), core = 1.0 - sqrt(r2);
-            float rim = 0.5 + 0.5 * sin(atan(p.y, p.x) * 3.0 + uSky.y * 3.0 - sqrt(r2) * 7.0);
-            float star = max(core * core * (0.95 + 0.35 * beat),
-                             (0.09 + 0.05 * beat) / (0.06 + 14.0 * abs(p.x * p.y) + 0.4 * r2) * 0.32);
-            return vec4(gateColor(max(star, 0.12 + 0.24 * rim * sqrt(r2) + 0.25 * max(n.y * n.z, 0.0))), 1.0);
-        }
-        // its axis leans towards us; stripes wind from pole to pole
-        vec3 ax = normalize(vec3(0.28, 0.34, 0.9)), e1 = normalize(cross(vec3(0.0, 1.0, 0.0), ax)), e2 = cross(ax, e1);
-        float lat = acos(clamp(dot(n, ax), -1.0, 1.0)), lon = atan(dot(n, e2), dot(n, e1));
-        float wave = 0.5 + 0.5 * sin(lon * 4.0 + lat * 3.4 - uSky.y * 3.2 + 0.5 * sin(lat * 5.0 - uSky.y));
-        float v = wave * wave * (0.62 + 0.3 * n.z) + 0.12 * max(n.y, 0.0) + 0.3 * smoothstep(0.35, 0.0, lat);
-        return vec4(gateColor(v), 1.0);
-    }
-    // a fire: heat in a volume, the hottest of it along the way in
-    vec2 dims = vec2(float(what & 31u), float((what >> 5u) & 63u));
-    vec2 q = (floor(vUV / 8.0 * dims) + 0.5) / dims;
-    float x = q.x * 2.0 - 1.0, y = 1.0 - q.y, seed = float(what >> 11u) * 7.3, heat = 0.0;
-    for (int k = 0; k < 9; k++) {
-        float z = float(k) / 4.0 - 1.0;
-        float sway = noise2(vec2(y * 2.6 - t * 2.6 + seed, z * 1.4 + 3.0)) - 0.5;
-        float lick = noise2(vec2((x + sway * y) * 3.2 + seed, y * 3.4 - t * 4.2 + z * 2.0));
-        float wide = 0.82 * smoothstep(-0.12, 0.16, y) * pow(1.0 - y, 0.62);
-        heat = max(heat, 1.0 - length(vec2(x + sway * 1.1 * y, z * 0.9)) / max(wide, 0.02) - y * 0.12 +
-                             (lick - 0.55) * (0.5 + 1.3 * y));
-    }
-    if (heat < 0.06)
-        return vec4(0.0);
-    return vec4(heat < 0.2 ? vec3(0.62, 0.1, 0.04) : heat < 0.38 ? vec3(0.9, 0.24, 0.05) :
-                heat < 0.58 ? vec3(1.0, 0.5, 0.1) : heat < 0.8 ? vec3(1.0, 0.8, 0.28) : vec3(1.0, 0.96, 0.74), 1.0);
+    ivec2 p = ivec2(floor(vec2(vWorld.x, vWorld.z - vWorld.y)));
+    if (uFlames < 0.5 || any(lessThan(p, ivec2(0))) || any(greaterThan(p, ivec2(1023))))
+        return c;
+    ivec2 t = p >> 3;
+    uint f = texelFetch(uPlain, ivec2(t.x & 15, textureSize(uPlain, 0).y - 1024 + t.y * 8 + (t.x >> 4)), 0).r;
+    int hue = int(f >> 28u) & 3;
+    if (hue == 0 || (p.y & 7) >= int((f >> 24u) & 15u) || (f >> 31u) != ((vTile >> 30u) & 1u))
+        return c;
+    float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b));
+    bool hot = (lo > 0.6 && hi > 0.85) || (hue == 1 ? (c.r > 0.60 && c.r - c.b > 0.32) || (c.r > 0.36 && c.g < 0.3 * c.r && c.b < 0.3 * c.r) :
+                                           hue == 2 ? c.b > 0.45 && c.b - c.r > 0.22 : c.g > 0.28 && c.g - c.r > 0.13);
+    if (hot && (f & (1u << 30)) != 0u)
+        discard;
+    return hot ? vec3(f & 255u, (f >> 8u) & 255u, (f >> 16u) & 255u) / 255.0 * (0.82 + 0.3 * hash2(vec2(p))) : c;
 }
 #endif
 
@@ -644,17 +613,6 @@ void main()
         if (open < 0.02)
             discard;
     }
-#if !defined(WORLD_MAP) && !defined(MODEL)
-    if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u) {
-        vec4 c = fxSurface((vTile >> 15u) & 7u, vTile & 0x7FFFu);
-        if (c.a < 0.5)
-            discard;
-        float far_ = length(vWorld - uEye);
-        oLit = vec4(c.rgb * uDepth.z, clamp(0.5 + (far_ - uDepth.x) / uDepth.y, 0.0, 1.0));
-        oMat = vec4(0.0, 1.0, 4.0 / 8.0, 0.0);
-        return;
-    }
-#endif
 #ifdef WORLD_MAP
     if (uPassKind >= 2) {   // a room's: where the console has it over the floor
         // (the mesh again: a point h above the floor is drawn h px further up)
@@ -758,6 +716,10 @@ void main()
     int ni = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
 #else
     vec4 tex = tileTexel(vTile, vUV);
+#ifndef WORLD_MAP
+    if ((vTile & (1u << 19)) == 0u)
+        tex.rgb = flameless(tex.rgb);
+#endif
     if (tex.a < 0.5)
         discard;
     vec3 col = tex.rgb;
