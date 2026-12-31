@@ -103,6 +103,54 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
         }
 }
 
+/* A large sprite (Gato) draws with tiles outside its slot's first group,
+   in OAM entries next to its own: those belong to it too, or its parts
+   would stand at different depths. An entry no object owns joins the
+   object before or after its run of entries when both have the same
+   palette and priority and it touches one of the object's pieces. */
+static void join_pieces(ct_scene *out)
+{
+    int own[128], x[128], y[128], size[128];
+    for (int e = 0; e < 128; e++) {
+        unsigned w0 = out->oam[2 * e], hi = out->oam[0x100 + e / 8] >> (2 * (e % 8));
+        own[e] = -1;
+        size[e] = out->obj_size[(hi >> 1) & 1];
+        x[e] = (int)(w0 & 0xFF) - (hi & 1 ? 256 : 0);
+        y[e] = (int)(w0 >> 8);
+        if (y[e] >= 224)
+            y[e] = y[e] + size[e] > 256 ? y[e] - 256 : 1000;   /* wraps to the top, or hidden */
+    }
+    for (int k = 0; k < out->n_objects; k++)
+        for (int j = 0; j < out->object[k].n_pieces; j++)
+            own[out->object[k].piece[j]] = k;
+    for (int grew = 1; grew;) {
+        grew = 0;
+        for (int e = 0; e < 128; e++)
+            for (int d = -1; own[e] < 0 && y[e] < 1000 && d <= 1; d += 2) {
+                /* the first owned entry that way, over others of its kind */
+                int n = e + d;
+                while (n >= 0 && n <= 127 && own[n] < 0 && y[n] < 1000 &&
+                       !((out->oam[2 * e + 1] ^ out->oam[2 * n + 1]) & 0x3E00))
+                    n += d;
+                if (n < 0 || n > 127 || own[n] < 0 ||
+                    ((out->oam[2 * e + 1] ^ out->oam[2 * n + 1]) & 0x3E00))
+                    continue;
+                ct_scene_object *ob = &out->object[own[n]];
+                int touch = 0;
+                for (int j = 0; j < ob->n_pieces && !touch; j++) {
+                    int p = ob->piece[j];
+                    touch = x[e] <= x[p] + size[p] && x[e] + size[e] >= x[p] &&
+                            y[e] <= y[p] + size[p] && y[e] + size[e] >= y[p];
+                }
+                if (!touch || ob->n_pieces >= CT_SCENE_MAX_PIECES)
+                    continue;
+                ob->piece[ob->n_pieces++] = (uint8_t)e;
+                own[e] = own[n];
+                grew = 1;
+            }
+    }
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
@@ -191,6 +239,8 @@ int ct_game_scene(ct_scene *out)
             if (ob->n_pieces < CT_SCENE_MAX_PIECES)
                 ob->piece[ob->n_pieces++] = (uint8_t)e;
         }
+    if (out->oam)
+        join_pieces(out);
     return 0;
 }
 

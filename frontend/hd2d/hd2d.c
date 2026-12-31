@@ -421,6 +421,8 @@ float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_sharpen(void) { return user_sharpen; }
 static float user_blur = 1.0f;
+static const uint8_t *boxes;
+void hd2d_set_boxes(const uint8_t *mask) { boxes = mask; }
 void hd2d_set_blur(float v) { user_blur = clampf(v, 0.0f, 1.0f); }
 void hd2d_set_ao(float v) { user_ao = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_ao(void) { return user_ao; }
@@ -1354,6 +1356,9 @@ static void light_pass(const settings *s, int ui_z, float scene_amt)
     p_glUniform1i(U(P_LIGHT, "uLightMap"), 2);
     p_glUniform1i(U(P_LIGHT, "uBehind"), 3);
     p_glUniform1i(U(P_LIGHT, "uBLayer"), 4);
+    p_glUniform1i(U(P_LIGHT, "uBox"), 5);
+    p_glUniform1i(U(P_LIGHT, "uBoxOn"), boxes && g.s3.t_box);
+    bind_tex(5, g.s3.t_box ? g.s3.t_box : g.t_layer);
     bind_tex(2, g.emit[0].tex);
     p_glUniform3f(U(P_LIGHT, "uLightDir"), -0.5f, -0.65f, 0.58f);
     p_glUniform3f(U(P_LIGHT, "uKey"), 0.55f, 0.51f, 0.44f);
@@ -2139,6 +2144,8 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
             }
         }
     }
+    for (int k = 0; boxes && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        any |= mask[k] |= boxes[k];
     if (any || was_set) {
         bind_tex(0, g.s3.t_box);
         p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
@@ -2543,8 +2550,15 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                          : fmaxf(g.s3.amt - S3D_FADE_STEP, 0.0f);
     float amt3 = g.s3.amt;
 
-    if (amt3 < 1.0f)
+    if (amt3 < 1.0f) {
+        if (boxes && g.s3.t_box) {
+            bind_tex(5, g.s3.t_box);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RED_INTEGER,
+                              GL_UNSIGNED_BYTE, boxes);
+            bind_tex(0, g.t_color);
+        }
         light_pass(s, ui_z, scene_amt);
+    }
 
     /* The on-screen message (5 draws it). */
     float osd_alpha = 0.0f;

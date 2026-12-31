@@ -48,6 +48,11 @@ float hd2d_ao(void);
 void hd2d_set_ao_size(int div);
 /* The depth of field blur in every look, 0 (off) to 1 (the preset's). */
 void hd2d_set_blur(float amount);
+
+/* The next frame's text and menu boxes, SCHED_WIDTH x SCHED_HEIGHT, 1: a
+   pixel of one (NULL: none known). They are drawn over the finished
+   picture as the console drew them, sharp and unlit. Not copied. */
+void hd2d_set_boxes(const uint8_t *mask);
 int hd2d_ao_size(void);
 
 /* Load GL entry points (SDL_GL_GetProcAddress), compile the shaders, make

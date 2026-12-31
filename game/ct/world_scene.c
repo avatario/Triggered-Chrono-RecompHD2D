@@ -184,15 +184,19 @@ int ct_world_scene(ct_scene *out)
     ob->facing = w[LEADER_NODE + 0x28] <= 3 ? w[LEADER_NODE + 0x28] : 0xFF;
     if (!out->oam)
         return 0;
-    int ex[128], ey[128], vis[128];
+    int ex[128], ey[128], vis[128], cap[128];
     for (int e = 0; e < 128; e++) {
         unsigned w0 = out->oam[2 * e];
         ex[e] = (int)(w0 & 0xFF) | ((out->oam[0x100 + e / 8] >> (2 * (e % 8))) & 1) << 8;
         if (ex[e] >= 256)
             ex[e] -= 512;
         ey[e] = (int)(w0 >> 8);
+        /* The caption plate: tiles $180 up, on the bottom rows. The ferry
+           sails down there too, and must not be cut at that line. */
+        cap[e] = ey[e] >= CAPTION_Y && (out->oam[2 * e + 1] & 0x1FF) >= 0x180;
         vis[e] = ey[e] < 224 && ex[e] > -16;   /* all pieces 16 x 16 here (OBSEL $60) */
     }
+    int taken[128] = {0};
     int sx = 128 - PARTY_OAM_DX, sy = 112 - PARTY_OAM_DY;
     for (int e = 0; e < 128 && ob->n_pieces < CT_SCENE_MAX_PIECES; e++)
         /* The 16 x 16 piece, and any piece on top of it (a 32 px tall pose). */
@@ -202,10 +206,10 @@ int ct_world_scene(ct_scene *out)
         }
     /* The other sprites in the play area (the ferry, people): one object
        per group of touching pieces, standing at the group's bottom middle.
-       The era caption (y = 192, W5) and anything below the play area
-       belong to no object: the renderer lays them flat over the picture. */
+       The era caption (y = 192, W5)
+       belongs to no object: the renderer lays them flat over the picture. */
     for (int e = 0; e < 128 && out->n_objects < CT_SCENE_MAX_OBJECTS; e++) {
-        if (!vis[e] || ey[e] >= CAPTION_Y)
+        if (!vis[e] || cap[e])
             continue;
         ct_scene_object *o = &out->object[out->n_objects++];
         memset(o, 0, sizeof *o);
@@ -216,7 +220,11 @@ int ct_world_scene(ct_scene *out)
         for (int grew = 1; grew;) {
             grew = 0;
             for (int k = 0; k < 128 && o->n_pieces < CT_SCENE_MAX_PIECES; k++) {
-                if (!vis[k] || ey[k] >= CAPTION_Y)
+                /* (A piece just off the bottom counts: the group's foot must
+                   not move as it leaves the screen.) */
+                int below = ey[k] > 224 && ey[k] < 240 && ex[k] > -16 && !taken[k] &&
+                            !((out->oam[2 * k + 1] ^ out->oam[2 * e + 1]) & 0x0E00);
+                if ((!vis[k] && !below) || cap[k])
                     continue;
                 for (int j = 0; j < o->n_pieces; j++) {
                     int p = o->piece[j];
@@ -224,6 +232,7 @@ int ct_world_scene(ct_scene *out)
                         ey[k] + 16 >= ey[p]) {
                         o->piece[o->n_pieces++] = (uint8_t)k;
                         vis[k] = 0;
+                        taken[k] = 1;
                         x0 = ex[k] < x0 ? ex[k] : x0;
                         x1 = ex[k] + 16 > x1 ? ex[k] + 16 : x1;
                         y1 = ey[k] + 16 > y1 ? ey[k] + 16 : y1;

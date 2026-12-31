@@ -478,6 +478,39 @@ static int oam_visible(const ct_scene *s, int e, int *x, int *y, int *size)
     return *x > -*size && *x < 256;
 }
 
+/* Whether the map covers map pixel (mx, my): BG1 or BG2 draws there. */
+static int map_covers(const ct_scene *s, int mx, int my)
+{
+    if (mx < 0 || my < 0 || mx >= s->map_w * 16 || my >= s->map_h * 16)
+        return 0;
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = layer_of(s, l);
+        if (!L)
+            continue;
+        uint16_t t = L->tiles[(my >> 3) * CT_SCENE_STRIDE + (mx >> 3)];
+        int r = t & 0x8000 ? 7 - (my & 7) : my & 7, sh = t & 0x4000 ? mx & 7 : 7 - (mx & 7);
+        uint32_t a = tile_addr(L, t) + (uint32_t)r;
+        unsigned w = s->vram[a & S3D_ADDR_MASK] | s->vram[(a + 8) & S3D_ADDR_MASK];
+        if ((w | w >> 8) >> sh & 1)
+            return 1;
+    }
+    return 0;
+}
+
+/* Whether entry e's 8x8 tile at screen (x, y) is out of sight on the
+   console: priorities 0 and 1 draw under BG1 and BG2, so where the map
+   covers the whole tile nothing of it shows (a mask behind Crono's bed). */
+static int under_map(const ct_scene *s, int e, int x, int y)
+{
+    if ((s->oam[2 * e + 1] >> 12 & 3) > 1)
+        return 0;
+    for (int v = 0; v < 8; v++)
+        for (int u = 0; u < 8; u++)
+            if (!map_covers(s, s->camera_x + x + u, s->camera_y + y + v))
+                return 0;
+    return 1;
+}
+
 /* The screen row below OAM entry e's lowest drawn pixel, or -100000 when it
    draws none. Its tiles' empty rows don't count: poses of one walk cycle
    are cut into different tiles, and by those the sprite would jump. */
@@ -518,6 +551,8 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
     float push = (float)(127 - e) * 0.004f;
     for (int ty = 0; ty < n; ty++)
         for (int tx = 0; tx < n; tx++) {
+            if (under_map(s, e, x + tx * 8, y + ty * 8))
+                continue;
             int col = (hf ? n - 1 - tx : tx) * 8, row = (vf ? n - 1 - ty : ty) * 8;
             int used = ((((w1 & 0xFF) >> 4) + (row >> 3)) << 4) | (((w1 & 0xF) + (col >> 3)) & 0xF);
             uint32_t addr = (base + (uint32_t)used * 16) & S3D_ADDR_MASK;
@@ -529,6 +564,81 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
                          (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
                      hf, vf);
         }
+}
+
+/* How many of the 64 pixels at screen (x, y) entry e draws. */
+static int drawn_in(const ct_scene *s, int e, int x, int y)
+{
+    int ex, ey, size, n = 0;
+    if (!oam_visible(s, e, &ex, &ey, &size))
+        return 0;
+    uint16_t w1 = s->oam[2 * e + 1];
+    uint32_t base = s->obj_chr[(w1 >> 8) & 1];
+    for (int v = y - ey; v < y - ey + 8; v++)
+        for (int u = x - ex; u < x - ex + 8; u++) {
+            if (u < 0 || v < 0 || u >= size || v >= size)
+                continue;
+            int row = w1 & 0x8000 ? size - 1 - v : v, col = w1 & 0x4000 ? size - 1 - u : u;
+            int used = ((((w1 & 0xFF) >> 4) + (row >> 3)) << 4) | (((w1 & 0xF) + (col >> 3)) & 0xF);
+            uint32_t a = base + (uint32_t)used * 16 + (uint32_t)(row & 7);
+            unsigned w = s->vram[a & S3D_ADDR_MASK] | s->vram[(a + 8) & S3D_ADDR_MASK];
+            n += (w | w >> 8) >> (7 - (col & 7)) & 1;
+        }
+    return n;
+}
+
+/* The console's cover trick (Crono in bed): a sprite of priority 0 or 1
+   wins over sprites of later OAM entries, then draws under the map, so the
+   map shows where the later sprite would be. Here the map's tiles there
+   (the blanket) go in front of object o, in its plane. */
+static void emit_cover(const ct_scene *s, s3d_mesh *m, const ct_scene_object *o, float foot_z,
+                       float base_y, int foot_sy, float lift, float stretch)
+{
+    static uint8_t done[32][36];
+    int any = 0;
+    for (int e = 0; e < 128; e++) {
+        int x, y, size;
+        if ((s->oam[2 * e + 1] >> 12 & 3) > 1 || !oam_visible(s, e, &x, &y, &size))
+            continue;
+        int over = 0;
+        for (int j = 0; j < o->n_pieces && !over; j++) {
+            int p = o->piece[j] & 127, px, py, ps;
+            over = p > e && (s->oam[2 * p + 1] >> 12 & 3) > 1 && oam_visible(s, p, &px, &py, &ps) &&
+                   x < px + ps && px < x + size && y < py + ps && py < y + size;
+        }
+        if (!over)
+            continue;
+        if (!any)
+            memset(done, 0, sizeof done);
+        any = 1;
+        int tx0 = (s->camera_x + x) >> 3, ty0 = (s->camera_y + y) >> 3;
+        for (int ty = ty0; ty <= ty0 + size / 8; ty++)
+            for (int tx = tx0; tx <= tx0 + size / 8; tx++) {
+                int sx = tx * 8 - s->camera_x, sy = ty * 8 - s->camera_y, n = 0;
+                int r = (sy >> 3) + 2, c = (sx >> 3) + 2;
+                if (tx < 0 || ty < 0 || tx >= s->map_w * 2 || ty >= s->map_h * 2 || r < 0 ||
+                    c < 0 || r >= 32 || c >= 36 || done[r][c])
+                    continue;
+                for (int k = 0; k < 128; k++)
+                    if ((s->oam[2 * k + 1] >> 12 & 3) <= 1)
+                        n += drawn_in(s, k, sx, sy);
+                if (n < 32 || !under_map(s, e, sx, sy))
+                    continue;
+                done[r][c] = 1;
+                for (int li = 0; li < 2; li++) {
+                    const ct_scene_layer *L = layer_of(s, draw_layers[li]);
+                    uint16_t t = L ? L->tiles[ty * CT_SCENE_STRIDE + tx] : 0;
+                    if (!L || tile_empty(s, L, t))
+                        continue;
+                    float tl[3] = {(float)(s->camera_x + sx),
+                                   base_y + ((float)(foot_sy - sy) + lift) * stretch,
+                                   foot_z + 0.52f + 0.02f * (float)li};
+                    const float U[3] = {1, 0, 0}, V[3] = {0, -stretch, 0};
+                    s3d_emit(m, tl, U, V, pack(L, t, S3D_N_SPRITE, S3D_RAISED), t & 0x4000,
+                             t & 0x8000);
+                }
+            }
+    }
 }
 
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
@@ -549,6 +659,11 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             int b = drawn_bottom(s, o->piece[j] & 127);
             if (b > bottom)
                 bottom = b;
+        }
+        for (int j = 0; bottom == -100000 && j < o->n_pieces; j++) {   /* nothing drawn: its box */
+            int x, y, size;
+            if (oam_visible(s, o->piece[j] & 127, &x, &y, &size))
+                bottom = y + size;
         }
         if (bottom == -100000)
             continue;
@@ -594,6 +709,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
+        emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }
     /* The rest (effects, markers): each stands at its own bottom edge. */
     for (int e = 0; e < 128; e++) {

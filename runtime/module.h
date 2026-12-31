@@ -48,7 +48,7 @@
    which is also the row stride of its cells and tilemaps. */
 #define CT_SCENE_WORLD_STRIDE 256
 #define CT_SCENE_MAX_OBJECTS 64
-#define CT_SCENE_MAX_PIECES  16
+#define CT_SCENE_MAX_PIECES  32
 
 enum {                       /* ct_scene.mode */
     CT_SCENE_OTHER = 0,      /* not a map view (battle, menu, world map, title...): draw it flat */

@@ -379,7 +379,8 @@ static int running = 1, fast, log_input, log_audio, log_music;
    the per-game data folder, <pref path>/packs/NAME; a NAME with a slash
    in it is a directory of its own. */
 static const char *pack_dump;   /* --pack-dump NAME */
-static int want_prov(void) { return packs_active() || pack_dump || hdtext_ready(); }
+static int hd2d_mode;   /* below */
+static int want_prov(void) { return hd2d_mode || packs_active() || pack_dump || hdtext_ready(); }
 static const char *pack_sheets;   /* --pack-export-sheets NAME */
 static int pack_sheets_scale = 4;   /* --pack-export-scale N */
 #define MAX_PACK_NAMES 16
@@ -716,6 +717,50 @@ static const ct_scene *scene_now(void)
     return hd2d_wants_scene() ? scene_capture_now() : NULL;
 }
 
+/* The text and menu boxes on the screen, for hd2d_set_boxes: the game
+   draws every window (dialogue, battle, shops) on BG1 with the 16 x 16
+   tiles it keeps at VRAM words $1F00-$1FFF. */
+static const uint8_t *boxes_now(void)
+{
+    static uint8_t mask[SCHED_WIDTH * SCHED_HEIGHT];
+    const sched_prov_px *q = sched_prov();
+    int n = 0;
+    for (int k = 0; q && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        n += mask[k] = (q[k].layer & 7) == 0 && q[k].chr >> 8 == 0x1F;
+    if (n < 256)
+        return NULL;
+    /* A box is at least 8 rows high: less is a row of its tiles the game
+       left at the picture's edge. */
+    for (int y = 0, y0 = 0; y <= SCHED_HEIGHT; y++) {
+        if (y < SCHED_HEIGHT && memchr(mask + y * SCHED_WIDTH, 1, SCHED_WIDTH))
+            continue;
+        if (y - y0 < 8)
+            memset(mask + y0 * SCHED_WIDTH, 0, (size_t)(y - y0) * SCHED_WIDTH);
+        y0 = y + 1;
+    }
+    /* What is written on a box belongs to it, whatever its layer priority
+       is at the moment (it changes during some battle effects): a short
+       gap between box pixels of a row, or BG3 text up to the screen's
+       side. */
+    for (int y = 0; y < SCHED_HEIGHT; y++) {
+        uint8_t *m = mask + y * SCHED_WIDTH;
+        const sched_prov_px *r = q + y * SCHED_WIDTH;
+        int last = -1;
+        for (int x = 0; x <= SCHED_WIDTH; x++) {
+            if (x < SCHED_WIDTH && !m[x])
+                continue;
+            int side = last < 0 || x == SCHED_WIDTH;
+            if (last < 0 && x == SCHED_WIDTH)
+                break;   /* no box in this row */
+            if (x - last - 1 <= 64)
+                for (int k = last + 1; k < x; k++)
+                    m[k] = !side || (r[k].layer & 7) == 2;
+            last = x;
+        }
+    }
+    return mask;
+}
+
 /* One screenshot of a frame: HD-2D at shot_w x shot_h, else as is. */
 static int write_shot(const char *path, const uint8_t *bgrx, const uint8_t *layers,
                       const uint8_t *behind, const uint8_t *behind_layers,
@@ -725,6 +770,7 @@ static int write_shot(const char *path, const uint8_t *bgrx, const uint8_t *laye
     if (hd2d_mode) {
         uint8_t *buf = malloc((size_t)shot_w * shot_h * 4);
         hd2d_set_scene(st ? scene_now() : NULL);   /* none on the setup screens */
+        hd2d_set_boxes(st ? boxes_now() : NULL);
         hd2d_render(bgrx, layers, behind, behind_layers, st, shot_w, shot_h, 1);
         ok = buf && !hd2d_read(buf, shot_w, shot_h) &&
              (!touch_gl_ok || !touch_gl_shot(buf, shot_w, shot_h, picture_rect(shot_w, shot_h))) &&
@@ -766,6 +812,7 @@ static void present_hd2d(void)
     int w, h;
     SDL_GL_GetDrawableSize(win, &w, &h);
     hd2d_set_scene(scene_now());
+    hd2d_set_boxes(boxes_now());
     hd2d_render(hd_text_now.bgrx ? hd_text_now.bgrx : sched_frame(),
                 hd_text_now.layers ? hd_text_now.layers : sched_layers(), sched_behind(),
                 sched_behind_layers(), sched_ppu_state_get(), w, h, 0);

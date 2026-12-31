@@ -23,6 +23,8 @@ uniform usampler2D uLayer;
 uniform sampler2D uBehind;    // behind G-buffer: the runner-up's color (.bgr)
 uniform usampler2D uBLayer;   // and its layer byte
 uniform int uUiZ;             // z level treated as UI (HUD, text), -1: none
+uniform usampler2D uBox;      // 1: a text or menu box's pixel, UI whatever its layer
+uniform int uBoxOn;
 uniform vec4 uAmount;         // relief, shadow, ao, rim
 uniform vec4 uAmount2;        // haze, point lights, -, -
 uniform sampler2D uLightMap;  // blurred light sources (emit.frag), linear
@@ -90,6 +92,8 @@ void main()
     vec3 col = colorAt(p);
     uint lb = texelFetch(uLayer, p, 0).r;
     int c = classOf(lb);
+    if (uBoxOn == 1 && texelFetch(uBox, p, 0).r == 1u)
+        c = C_UI;
     float depth = depthOf(c);
     uint bl = texelFetch(uBLayer, p, 0).r;
     int bc = classOf(bl);

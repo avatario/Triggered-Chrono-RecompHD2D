@@ -136,6 +136,17 @@ static void test_sprites(void)
     CHECK((m.v[0].tile & S3D_OBJ) && ((m.v[0].tile >> S3D_NORMAL_SHIFT) & 7) == S3D_N_SPRITE,
           "sprite flags");
     s3d_mesh_free(&m);
+
+    /* A pose whose tiles reach below its drawn pixels stands where one
+       with a tighter box does: drawn down to row 6 of the top tiles, the
+       foot at 74 is below that, so no lift. */
+    vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0x00FF;
+    s3d_build_sprites(&s, &p, &m);
+    float top_drawn = m.v[0].y;
+    vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0;
+    s3d_build_sprites(&s, &p, &m);
+    CHECK(fabsf(m.v[0].y - top_drawn - 2.0f * p.stretch) < 0.01f, "lift by drawn pixels: %g, %g",
+          top_drawn, m.v[0].y);
 }
 
 /* ---- the world map ---- */
