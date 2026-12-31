@@ -2349,8 +2349,7 @@ static uint16_t keep_on_floor(uint16_t b)
     uint16_t keep = 0xFFFF;
     if (s3d_off_floor(sc, x, y))
         return keep;   /* there already: any way out */
-    if ((b & 0x0400) && (s3d_off_floor(sc, x, y + 3) || s3d_off_floor(sc, x - 4, y + 3) ||
-                         s3d_off_floor(sc, x + 4, y + 3)))
+    if ((b & 0x0400) && s3d_off_floor(sc, x, y + 3))   /* (its middle: no catching on a doorway) */
         keep &= (uint16_t)~0x0400;
     if ((b & 0x0200) && s3d_off_floor(sc, x - 7, y))
         keep &= (uint16_t)~0x0200;
@@ -2368,7 +2367,20 @@ static void set_input(long f)
     static int test_floor = -1;   /* CT_TEST_FLOOR=1: scripted presses too, for testing it */
     if (test_floor < 0)
         test_floor = getenv("CT_TEST_FLOOR") != NULL;
-    b |= test_floor ? sb & keep_on_floor(sb) : sb;
+    b |= test_floor && !getenv("CT_FLOOR_FREE") ? sb & keep_on_floor(sb) : sb;
+    if (test_floor && f % 20 == 0) {   /* where the player is; first, the cells it must not enter */
+        const ct_scene *sc = scene_now();
+        static uint32_t listed;
+        if (sc && sc->mode == CT_SCENE_FIELD && sc->player < sc->n_objects) {
+            for (int y = 0; listed != sc->map_id + 1 && y < sc->map_h; y++)
+                for (int x = 0; x < sc->map_w; x++)
+                    if (s3d_off_floor(sc, x * 16 + 8, y * 16 + 8))
+                        fprintf(stderr, "off the floor: %d %d\n", x, y);
+            listed = sc->map_id + 1;
+            fprintf(stderr, "player %ld map %03x: %d %d%s\n", f, (unsigned)sc->map_id, (int)sc->object[sc->player].x, (int)sc->object[sc->player].y,
+                    s3d_off_floor(sc, sc->object[sc->player].x, sc->object[sc->player].y) ? " off the floor" : "");
+        }
+    }
     sched_set_joypad(0, b);
     replay_rec_frame(&rec, f, b);
     for (int p = 1; p < REPLAY_PORTS; p++) {
