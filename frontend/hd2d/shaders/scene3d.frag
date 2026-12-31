@@ -328,6 +328,7 @@ uniform highp sampler2D uTop;
 uniform vec3 uRoom;              // how much darker the rest is, the dark art's power, amount
 uniform vec3 uVoid;              // what is no place at all, in the art
 uniform vec3 uTint;              // the place's
+uniform float uWarm;             // cold stone takes a fire's color, this much
 vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
     vec3 sum = vec3(0.0);
@@ -628,7 +629,8 @@ void main()
         rel = min(mix(vec3(shade), (uAmbient * 1.06 + uKey * max(dot(n, L), 0.0) * 1.35 * shade) / flat_, 0.8), vec3(1.0));
     vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.85 : 1.0));
     if (uLamps > 0) {
-        lit += (col + 0.045) * lampsAt(at_, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
+        vec3 stone = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 1.1, obj ? 0.0 : uWarm);
+        lit += (stone + 0.045) * lampsAt(at_, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
         if (!obj)   // the flame itself
             for (int k = 0; k < 12; k++) {
                 if (k >= uLamps)

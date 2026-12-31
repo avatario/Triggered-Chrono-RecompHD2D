@@ -763,6 +763,20 @@ static void stand_solids(int W, int H)
             }
 }
 
+/* A room's outline beside a wall stands up with it; else it is on the floor. */
+static void stand_edges(const build_ctx *c, int W, int H)
+{
+    const ct_scene_layer *L = layer_of(c->s, 0);
+    for (int y = 0; L && L->shapes && y < H; y++) {
+        const char *k = L->shapes + y * CT_SCENE_STRIDE;
+        for (int x = 0; x < W; x++)
+            for (int d = -1; d <= 1 && k[x] == CT_SHAPE_EDGE && spots[0][y][x].kind == '_'; d += 2)
+                if (x + d >= 0 && x + d < W && k[x + d] != CT_SHAPE_EDGE &&
+                    spots[0][y][x + d].kind == 'f' && !spots[0][y][x + d].loose)
+                    spots[0][y][x] = spots[0][y][x + d];
+    }
+}
+
 static void place_shapes(build_ctx *c)
 {
     memset(spots, 0, sizeof spots);
@@ -820,7 +834,7 @@ static void place_shapes(build_ctx *c)
                     *p = (spot){k[l], 1, 0, 0};
                 else if (k[l] == CT_SHAPE_THIN || k[l] == CT_SHAPE_THICK || k[l] == CT_SHAPE_BASE)
                     *p = (spot){k[l], 1, 0, 0};
-                else if (k[l] == CT_SHAPE_FLOOR)
+                else if (k[l] == CT_SHAPE_FLOOR || k[l] == CT_SHAPE_EDGE)
                     *p = (spot){'_', 0, 0, 0};
                 if (empty)
                     p->kind = 0, leaves[l][y][x] = 0;
@@ -844,6 +858,8 @@ static void place_shapes(build_ctx *c)
                     *p = on ? *o : (spot){'_', 0, 0, 0};
                 else if (below[l] == CT_SHAPE_CUTOUT)
                     *p = (spot){'f', 1, (int16_t)(spots[l][y + 1][x].h + 8), spots[l][y + 1][x].z};
+                else if (below[!l] == CT_SHAPE_CUTOUT && k[!l] != CT_SHAPE_CUTOUT)   /* (drawn on both layers) */
+                    *p = (spot){'f', 1, (int16_t)(spots[!l][y + 1][x].h + 8), spots[!l][y + 1][x].z};
                 else if (on && o->kind == 'f')
                     *p = (spot){'f', 1, o->h, (int16_t)(o->z + 1)};
                 else
@@ -858,6 +874,7 @@ static void place_shapes(build_ctx *c)
         }
     }
     stand_solids(2 * c->s->map_w, 2 * c->s->map_h);
+    stand_edges(c, 2 * c->s->map_w, 2 * c->s->map_h);
     /* A cutout's columns that end higher (a flag beside its pole) stand
        where the longest one does. */
     int W = 2 * c->s->map_w, H = 2 * c->s->map_h;
@@ -904,6 +921,14 @@ static int coverage(const ct_scene *s, int l, int x, int y)
     return n;
 }
 
+/* Whether the back layer's tile at (x, y) is drawn over the front one's. */
+static int goes_over(const ct_scene *s, int x, int y)
+{
+    const ct_scene_layer *f = layer_of(s, 0), *b = layer_of(s, 1);
+    int at = y * CT_SCENE_STRIDE + x;
+    return f && b && b->tiles[at] & 0x2000 && !(f->tiles[at] & 0x2000);
+}
+
 static void emit_tile(build_ctx *c, int l, int x, int y, const float o[3], const float u[3],
                       const float v[3], int normal, uint32_t flags)
 {
@@ -911,6 +936,9 @@ static void emit_tile(build_ctx *c, int l, int x, int y, const float o[3], const
     const ct_scene_layer *L = layer_of(c->s, l);
     uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
     float tl[3], lift = l ? 0.0f : 0.06f;
+    /* As the console has it: a back tile with priority is over a front one without. */
+    if (l && goes_over(c->s, x, y))
+        lift = 0.12f;
     for (int k = 0; k < 3; k++)
         tl[k] = o[k] + lift * nrm[normal][k];
     s3d_emit(c->m, tl, u, v, pack(L, e, normal, flags), e & 0x4000, e & 0x8000);
@@ -1734,14 +1762,15 @@ static void build_shaped(build_ctx *c)
                 } else {
                     float o[3] = {8.0f * (float)x, (float)p->h, (float)(8 * y + p->h)};
                     int flat = p->kind == '_';
+                    int over = flat && l && spots[0][y][x].kind == '_' && goes_over(s, x, y);   /* (its gaps show that) */
                     /* bare ground the original always has under leaves: grass, below */
                     if (flat && l == 1 && !ground && grass_x >= 0 && leaves[0][y][x] && coverage(s, 0, x, y) >= 36)
                         continue;
                     float mean[3], blue;
                     int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;
                     emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
-                              flat ? (ground ? 0 : S3D_OPAQUE) : S3D_RAISED);
-                    ground |= flat;
+                              flat ? (ground || over ? 0 : S3D_OPAQUE) : S3D_RAISED);
+                    ground |= flat && !over;
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
                         top_h[y + p->h / 8][x] = p->h;
                 }

@@ -121,6 +121,7 @@ typedef struct {
 #define CT_SHAPE_BED      'b'   /* a top that people lie on */
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
+#define CT_SHAPE_EDGE     'e'   /* floor, but beside a wall it stands up with it (an outline) */
 
 typedef struct {
     uint8_t present;
@@ -178,7 +179,7 @@ typedef struct {
 
 /* The kind of place, for the colors of its light. */
 enum { CT_MOOD_PLAIN, CT_MOOD_DAY, CT_MOOD_NIGHT, CT_MOOD_HOME, CT_MOOD_STONE, CT_MOOD_CAVE,
-       CT_MOOD_MACHINE, CT_MOOD_HOT, CT_MOOD_COUNT };
+       CT_MOOD_MACHINE, CT_MOOD_HOT, CT_MOOD_GLOOM, CT_MOOD_COUNT };
 
 typedef struct {
     /* Filled by the module. With mode OTHER nothing else need be. */

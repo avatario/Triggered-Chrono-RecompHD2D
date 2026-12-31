@@ -223,6 +223,8 @@ color: the last step of scene3d.frag eases it off.
   of sun stand in the air between them (`rays.frag`, half size, a march through the shadow map).
 - *Windows* (the bright tiles a map has in its walls) let the sun in: a patch with the bars'
   shadows on the floor, and the beam to it.
+- *A gloomy place* (`CT_MOOD_GLOOM`) is cold and darker than others, and its flames are stronger and
+  warmer: they, not an even light, show the art. Without a flame near, it is darkened no further.
 - *Lamps, torches, hearths, candles* are listed by metatile. Each takes its color from its own
   flame's pixels, flickers, glows in the air, and lights what is round it; what stands between
   (the map seen from above, a height map; the people as posts) casts shadows. The rest of

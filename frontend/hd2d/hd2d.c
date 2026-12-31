@@ -2024,6 +2024,7 @@ static GLuint t_top, fbo_top;   /* the map from above: how high each px is */
    but for the tint; the rest shows in shade and on the walls. */
 typedef struct {
     float key[3], shade[3], tint[3], haze[3];
+    float dim, fire;   /* how much darker than elsewhere, how much stronger its flames */
 } mood;
 static const mood moods[CT_MOOD_COUNT] = {
     [CT_MOOD_PLAIN] = {{0.55f, 0.51f, 0.44f}, {0.47f, 0.50f, 0.58f}, {1.00f, 1.00f, 1.00f}, {0.27f, 0.30f, 0.37f}},
@@ -2033,6 +2034,7 @@ static const mood moods[CT_MOOD_COUNT] = {
     [CT_MOOD_STONE] = {{0.50f, 0.53f, 0.60f}, {0.41f, 0.46f, 0.60f}, {0.94f, 0.98f, 1.07f}, {0.20f, 0.24f, 0.34f}},
     [CT_MOOD_CAVE] = {{0.48f, 0.52f, 0.58f}, {0.40f, 0.47f, 0.58f}, {0.94f, 0.99f, 1.06f}, {0.13f, 0.18f, 0.24f}},
     [CT_MOOD_MACHINE] = {{0.50f, 0.55f, 0.58f}, {0.42f, 0.49f, 0.58f}, {0.95f, 1.01f, 1.05f}, {0.20f, 0.27f, 0.32f}},
+    [CT_MOOD_GLOOM] = {{0.52f, 0.60f, 0.82f}, {0.30f, 0.35f, 0.58f}, {0.88f, 0.96f, 1.16f}, {0.05f, 0.07f, 0.15f}, 0.22f, 1.3f},
     [CT_MOOD_HOT] = {{0.64f, 0.50f, 0.38f}, {0.50f, 0.42f, 0.45f}, {1.07f, 0.98f, 0.92f}, {0.32f, 0.19f, 0.14f}},
 };
 static mood mood_now;
@@ -2233,8 +2235,13 @@ static void light_lamps(const ct_scene *sc, const float *at)
             if (sc->lamp[k].flicker)   /* slow breathing and a little quick shiver */
                 on *= 0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h) * sinf(t * 3.1f + h);
             /* embers only off fires that are red: not a green flame, not a lamp's glass */
-            add_lamp(d, q, lamp_at[k], c, on, (float)sc->lamp[k].reach,
-                     sc->lamp[k].flicker && c[0] > 1.25f * c[1] ? 1.0f : 0.0f);
+            int red = sc->lamp[k].flicker && c[0] > 1.25f * c[1];
+            if (mood_now.fire > 0 && c[0] >= c[2]) {   /* warm against the cold of the place */
+                c[1] = fminf(c[1], 0.62f);
+                c[2] = fminf(c[2], 0.24f);
+            }
+            add_lamp(d, q, lamp_at[k], c, on * (1.0f + mood_now.fire), (float)sc->lamp[k].reach,
+                     red ? 1.0f : 0.0f);
         }
         fixed = n_lit;
         float pos[3], c[3], reach;   /* and the effects' */
@@ -2572,7 +2579,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
-    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f)) * lamp_amt * a,
+    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
     int around = !world && s3d_void_color(sc, &vc);
@@ -2583,6 +2590,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
                   1.0f + (mood_now.tint[2] - 1.0f) * a);
+    p_glUniform1f(U(P, "uWarm"), world ? 0.0f : 0.5f * mood_now.fire);
     if (lit) {
         p_glUniform3fv(U(P, "uLampPos"), lit, lamp_pos[0]);
         p_glUniform3fv(U(P, "uLampCol"), lit, lamp_col[0]);

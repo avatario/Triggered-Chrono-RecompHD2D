@@ -98,15 +98,32 @@ static const struct {
     {0x0C, 0x109, 0, 8, 110, 1},                                 /* fires */
     {0x03, 0x1BF, 8, 8, 140, 1},  {0x1B, 0x11B, 2, 3, 140, 1},
     {0x21, 0x0EE, 14, 8, 110, 1}, {0x21, 0x0EF, 2, 8, 110, 1},  {0x21, 0x1C3, 8, 8, 100, 1},
-    {0x23, 0x172, 8, 8, 110, 1},
+    {0x23, 0x172, 8, 8, 150, 1},
+    {0x23, 0x051, 8, 8, 150, 1},  {0x23, 0x0D4, 8, 9, 150, 1},   /* candle stands, wall torches */
+    {0x23, 0x085, 8, 4, 80, 1},                                  /* the fire in a statue */
+    {0x23, 0x165, 8, 10, 110, 1}, {0x23, 0x185, 8, 2, 110, 1},  {0x23, 0x177, 0, 4, 110, 1},
     {0x0F, 0x15D, 8, 4, 120, 1},  {0x0F, 0x170, 8, 10, 90, 1},  {0x0F, 0x1AB, 0, 12, 80, 1},
     {0x32, 0x051, 8, 9, 80, 1},                                  /* candles */
     {0x21, 0x125, 14, 12, 44, 0},                                /* lit windows, lamps */
-    {0x23, 0x0D4, 8, 8, 64, 0},   {0x0B, 0x0F5, 14, 8, 60, 0},
+    {0x0B, 0x0F5, 14, 8, 60, 0},
     {0x2A, 0x166, 8, 12, 80, 0},  {0x1F, 0x1FE, 8, 4, 56, 0},
 };
 static ct_scene_lamp lamps[CT_SCENE_MAX_LAMPS];
 static unsigned n_lamps;
+
+/* Where layer l (0, 1) has what it shows at cell (x, y): one smaller than the
+   map repeats, as on the console. Past its end is what an earlier map left. */
+static unsigned grid_at(const uint8_t *w, int l, unsigned x, unsigned y)
+{
+    unsigned lw = w[l ? L2_W : L1_W], lh = w[l ? L2_H : L1_H];
+    return GRID + (lh ? y % lh : y) * 256 + (lw ? x % lw : x);
+}
+
+static unsigned metatile_at(const uint8_t *w, int l, unsigned x, unsigned y)
+{
+    unsigned g = grid_at(w, l, x, y);
+    return w[g + 0x40 * (unsigned)l] | ((w[g + 0xC0] >> l) & 1) << 8;
+}
 
 static void find_lamps(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
 {
@@ -114,7 +131,7 @@ static void find_lamps(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
     for (unsigned y = 0; y < mh; y++)
         for (unsigned x = 0; x < mw; x++)
             for (int l = 0; l < 2; l++) {
-                unsigned g = GRID + y * 256 + x, m = w[g + 0x40 * l] | ((w[g + 0xC0] >> l) & 1) << 8;
+                unsigned m = metatile_at(w, l, x, y);
                 for (size_t k = 0; k < sizeof lamp_tiles / sizeof *lamp_tiles; k++) {
                     if (lamp_tiles[k].tileset != tileset || lamp_tiles[k].meta != m)
                         continue;
@@ -138,7 +155,7 @@ static uint8_t mood_of(int tileset)
         [0x03] = CT_MOOD_NIGHT, [0x07] = CT_MOOD_NIGHT, [0x0D] = CT_MOOD_NIGHT, [0x1E] = CT_MOOD_NIGHT,
         [0x02] = CT_MOOD_HOME, [0x05] = CT_MOOD_HOME, [0x32] = CT_MOOD_HOME,
         [0x04] = CT_MOOD_STONE, [0x0B] = CT_MOOD_STONE, [0x2C] = CT_MOOD_STONE,
-        [0x0C] = CT_MOOD_CAVE, [0x23] = CT_MOOD_CAVE,
+        [0x0C] = CT_MOOD_CAVE, [0x23] = CT_MOOD_GLOOM,
         [0x18] = CT_MOOD_MACHINE, [0x19] = CT_MOOD_MACHINE, [0x1F] = CT_MOOD_MACHINE,
         [0x20] = CT_MOOD_MACHINE, [0x2A] = CT_MOOD_MACHINE,
         [0x0F] = CT_MOOD_HOT, [0x21] = CT_MOOD_HOT,
@@ -161,12 +178,12 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
             for (int l = 0; l < CT_SCENE_LAYERS; l++) {
                 unsigned base;
                 if (l < 2)   /* L1, L2: 9-bit index, bit 8 in the property byte */
-                    base = META12 + (w[g + 0x40 * l] | ((pb >> l) & 1) << 8) * 8;
+                    base = META12 + metatile_at(w, l, x, y) * 8;
                 else
                     base = META3 + w[g + 0x80] * 8;
                 uint16_t *t = &tiles[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
                 if (l < 2 && have_shapes) {
-                    unsigned m = w[g + 0x40 * l] | ((pb >> l) & 1) << 8;
+                    unsigned m = metatile_at(w, l, x, y);
                     const char *r = ct_shapes_of(tileset, (int)(m >> 4)) + 2 * (m & 15);
                     char *sh = &shapes[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
                     sh[0] = sh[1] = r[0];
