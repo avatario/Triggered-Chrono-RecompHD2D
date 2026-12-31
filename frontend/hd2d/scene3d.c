@@ -84,6 +84,9 @@ static int grow(s3d_mesh *m)
 
 static int oom;
 
+/* s3d_vertex.near of what is emitted now (s3d_build_sprites). */
+static float near_px;
+
 void s3d_emit(s3d_mesh *m, const float tl[3], const float u[3], const float v[3], uint32_t tile,
               int hflip, int vflip)
 {
@@ -100,6 +103,7 @@ void s3d_emit(s3d_mesh *m, const float tl[3], const float u[3], const float v[3]
         q[k].u = 8 * (hflip ? 1 - a : a);
         q[k].v = 8 * (vflip ? 1 - b : b);
         q[k].tile = tile;
+        q[k].near = near_px;
     }
     static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
     for (int k = 0; k < 6; k++)
@@ -123,6 +127,7 @@ int s3d_emit_corners(s3d_mesh *m, float c[4][3], uint32_t tile, int hflip, int v
         q[k].u = 8 * (hflip ? 1 - a : a);
         q[k].v = 8 * (vflip ? 1 - b : b);
         q[k].tile = tile;
+        q[k].near = near_px;
     }
     static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
     for (int k = 0; k < 6; k++)
@@ -442,7 +447,7 @@ static void emit_sides(build_ctx *c)
 
 #define T (2 * MAXC)
 typedef struct {
-    char kind;       /* 'f' upright, 't', 'b' or 'P' (a post's), 'h' (a hedge's) flat, 's' or 'r'
+    char kind;       /* 'f' upright, 't', 'b' or 'P' (a post's), 'h' (a hedge's), 'w' (a wall's) flat, 's' or 'r'
                         leaning, '_' floor, 0 nothing */
     uint8_t loose;   /* a decal (1) or a cutout (2): no part of the box */
     int16_t h, z;    /* its height (lower edge); an upright one's plane, a
@@ -518,7 +523,8 @@ static void place_shapes(build_ctx *c)
                 }
                 int base = was[l] || (k[l] >= '1' && k[l] <= '9') ? was[l] : was[!l];
                 own[l] = 0;
-                if (k[l] >= '1' && k[l] <= '9')
+                int wall = k[l] >= '1' && k[l] <= '9';
+                if (wall)
                     k[l] = base < 8 * (k[l] - '0') ? CT_SHAPE_FRONT : CT_SHAPE_TOP;
                 if (k[l] == CT_SHAPE_FOOT || (k[l] >= 'A' && k[l] <= 'D')) {
                     base = k[l] == CT_SHAPE_FOOT ? 0 : 8 * (k[l] - 'A' + 1);
@@ -537,7 +543,7 @@ static void place_shapes(build_ctx *c)
                     posts[l][y][x] = (uint8_t)post;
                     own[l] = base + 8;
                 } else if (k[l] == CT_SHAPE_TOP || k[l] == CT_SHAPE_BED) {
-                    *p = (spot){!base ? '_' : hedge ? 'h' : k[l], 0, (int16_t)base, 0};
+                    *p = (spot){!base ? '_' : hedge ? 'h' : wall ? 'w' : k[l], 0, (int16_t)base, 0};
                     own[l] = base;
                 } else if (k[l] == CT_SHAPE_SLOPE || k[l] == CT_SHAPE_ROUND) {
                     *p = (spot){k[l], 0, (int16_t)base, (int16_t)(8 * y + 8 + base)};
@@ -666,7 +672,7 @@ static int post_face(const ct_scene *s, int x, int y, int h, int *fx, int *row)
     return -1;
 }
 
-static int is_top(char k) { return k == 't' || k == 'b' || k == 's' || k == 'r' || k == 'P' || k == 'h'; }
+static int is_top(char k) { return k == 't' || k == 'b' || k == 's' || k == 'r' || k == 'P' || k == 'h' || k == 'w'; }
 
 /* The height of the top at floor position (x, z), 8 px units; 0: none. */
 static int16_t top_h[T + 32][T];
@@ -1323,40 +1329,41 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         int tent = ctx_ok && shaped ? tent_at(o->x, o->y) : -1;
         const spot *on = ctx_ok && shaped && tent < 0 ? spot_under(s, o->x, o->y - 1) : NULL;
         lying = on && on->kind == 'b' ? on->h : 0;
-        if (on && on->kind != 'f') {
+        /* On a platform: a stage, a table, a bed. Not on a wall's or a hedge's
+           top: whoever is there walks behind it, on the ground. Nor on one the
+           console draws over people who can walk there. */
+        float ahead = 0;   /* how far it comes forward without moving */
+        if (on && (on->kind == 'b' ||
+                   (on->kind == 't' &&
+                    (prio == 3 || s->cells[cy * CT_SCENE_MAX_CELLS + cx].cls == CT_CELL_SOLID ||
+                     !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))))) {
             foot_z += on->h;
             base_y = on->h;
-        } else if (on && (prio == 3 ||
-                          !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))) {
-            float up = (float)(on->z + 2 - o->y);
-            foot_z += up;
-            base_y = up;
-        }
-        /* Where the console drew it over a tile that now stands in front of
-           it (the edge of a tent over the man inside), it comes forward as
-           much as up, which keeps its place on the screen. */
-        if (tent >= 0 && foot_z > 8.0f * (float)tents[tent].y + 86)
-            foot_z = 8.0f * (float)tents[tent].y + 86;   /* inside, behind its edge */
-        else if (ctx_ok && shaped && !lying && (!on || on->kind != 'f')) {
-            float up = 0;
-            for (int dy = 4; dy < 32; dy += 8)
-                for (int dx = -4; dx <= 4; dx += 8) {
+        } else if (tent >= 0) {
+            if (foot_z > 8.0f * (float)tents[tent].y + 86)
+                foot_z = 8.0f * (float)tents[tent].y + 86;   /* inside, behind its edge */
+        } else if (ctx_ok && shaped) {
+            /* Where the console drew it over what now stands in front of it (its
+               feet reach a wall's foot, the edge of a stall over the man inside),
+               it is drawn over that here too, where it stands. */
+            for (int dy = 1; dy < 32; dy += 6)
+                for (int dx = -6; dx <= 6; dx += 6) {
                     int tx = (o->x + dx) >> 3, ty = (o->y - dy) >> 3;
                     if (tx < 0 || ty < 0 || tx >= 2 * s->map_w || ty >= 2 * s->map_h)
                         continue;
                     for (int l = 0; l < 2; l++) {
                         const spot *q = &spots[l][ty][tx];
-                        if ((q->kind != 'f' && q->kind != 's' && q->kind != 'r') ||
+                        if (!q->kind || q->kind == '_' || q->loose ||
                             (prio < 3 && s->layer[l].tiles[ty * CT_SCENE_STRIDE + tx] & 0x2000))
                             continue;
-                        float d = (float)q->z + 1.0f - foot_z;
-                        if (d > up && d <= 26)
-                            up = d;
+                        float d = (q->kind == 'f' || q->kind == 's' || q->kind == 'r'
+                                       ? (float)q->z : (float)(8 * ty + 8 + q->h)) - foot_z;
+                        if (d > ahead && d <= 40)
+                            ahead = d;
                     }
                 }
-            foot_z += up;
-            base_y += up;
         }
+        near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
             (prio == 3 || !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))) {
@@ -1392,6 +1399,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }
     lying = 0;
+    near_px = 0;
     /* The rest (effects, markers): each stands at its own bottom edge. */
     for (int e = 0; e < 128; e++) {
         int x, y, size;

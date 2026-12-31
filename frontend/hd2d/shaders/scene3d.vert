@@ -18,6 +18,8 @@ out vec3 vNrm;
 out vec4 vCol;
 #else
 layout(location = 2) in uint aTile;
+layout(location = 5) in float aNear;   // px nearer the eye it counts as (scene3d.h)
+uniform vec4 uNearEye;                 // the eye, 1 (not set for the light's view)
 #endif
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
@@ -46,4 +48,10 @@ void main()
     vWorld = POS;
     vShadow = uLightMVP * vec4(POS, 1.0);
     gl_Position = uMVP * vec4(POS, 1.0);
+#ifndef MODEL
+    if (aNear > 0.0 && uNearEye.w > 0.5) {
+        vec4 q = uMVP * vec4(POS + normalize(uNearEye.xyz - POS) * aNear, 1.0);
+        gl_Position.z = q.z / q.w * gl_Position.w;
+    }
+#endif
 }

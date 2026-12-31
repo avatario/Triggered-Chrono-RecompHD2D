@@ -1673,6 +1673,9 @@ static int s3d_init(void)
                                 (const void *)offsetof(s3d_vertex, u));
         p_glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, sizeof(s3d_vertex),
                                  (const void *)offsetof(s3d_vertex, tile));
+        p_glEnableVertexAttribArray(5);
+        p_glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
+                                (const void *)offsetof(s3d_vertex, near));
     }
     p_glBindVertexArray(g.vao);
     /* The key light's shadow map: depth, compared on lookup. */
@@ -2388,6 +2391,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform3f(U(P, "uKey"), 0.55f, 0.51f, 0.44f);
     p_glUniform3f(U(P, "uAmbient"), 0.47f, 0.5f, 0.58f);
     p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
+    p_glUniform4f(U(P, "uNearEye"), eye[0], eye[1], eye[2], 1.0f);
     p_glUniform2f(U(P, "uCam"), (float)sc->camera_x, (float)sc->camera_y);
     p_glUniform4f(U(P, "uFog"), fog[0], fog[1], fog[2], 0.6f * s->haze / 0.5f);
     p_glUniform4f(U(P, "uDepth"), dist, dist * 1.6f, bright, 0.55f * s->shadow * a);

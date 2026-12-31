@@ -49,6 +49,8 @@ typedef struct {
     float x, y, z;   /* world, map px */
     float u, v;      /* in the tile, 0-8 px, flips applied */
     uint32_t tile;
+    float near;      /* px towards the eye it counts as for what hides what: it is
+                        drawn where it is, over what stands less than that before it */
 } s3d_vertex;
 
 typedef struct {
