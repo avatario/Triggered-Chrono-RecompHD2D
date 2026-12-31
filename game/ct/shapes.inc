@@ -56,7 +56,7 @@
     "______6666__________....44666644",   /* 12 */
     "____________66666666____44666644",   /* 13 */
     "tttttttttttt66666666dd..6666....",   /* 14 tables, brick */
-    "tttttttttttt66666666____6666....",   /* 15 */
+    "tttttttttttt66666666SSSS6666....",   /* 15 */
     "ttttttttttttccccrrrrTTTTTTTTTTTT",   /* 16 trees */
     "fFfFfFfFfFfFccccrrrrTTTTTTTTTTTT",   /* 17 */
     "ddddddddccddddddffffTTTTTTTTTTTT",   /* 18 */
@@ -74,11 +74,11 @@
     "ffffffffffffffffffffffff....ffff",   /* 02 */
     "ffffffffffffffffffffffffddddcccc",   /* 03 */
     "....fffFfFfffFfFfFfFfFfFddddcccc",   /* 04 */
-    "ffffddfFfFddffffffff..F_2222ffff",   /* 05 */
-    "ffffffffffffffcccc____..2222ffff",   /* 06 */
-    "ffffffffff....ffff______2222____",   /* 07 */
-    "ffffffffff....ffffcccccc2222____",   /* 08 */
-    "ffffffffffdddddd..cccccc..______",   /* 09 */
+    "ffffddfFfFddffffffff..F_////ffff",   /* 05 */
+    "ffffffffffffffccccSSSS..////ffff",   /* 06 */
+    "ffffffffff....ffffSSSS__////____",   /* 07 */
+    "ffffffffff....ffffcccccc////____",   /* 08 */
+    "ffffffffffdddddd..cccccc////____",   /* 09 */
     "fFfFfFfFfFdddd......____2222____",   /* 0A */
     "ddfFfFddF_....ffff..____2222____",   /* 0B */
     "ffff....ff....ffffddddddddff....",   /* 0C */
@@ -86,8 +86,8 @@
     "ffffffffffff______dddddddddddddd",   /* 0E */
     "fFfFfFfFfFfF______dddddddddddddd",   /* 0F */
     "__________________________dddddd",   /* 10 */
-    "________cc________________cccccc",   /* 11 */
-    "__________________________cccccc",   /* 12 */
+    "________cc____________SSSScccccc",   /* 11 */
+    "______________________SS__cccccc",   /* 12 */
     "__________________________ccddcc",   /* 13 */
     "__________________________cc..cc",   /* 14 */
     "______dd__________....cc..ffffff",   /* 15 */
@@ -192,7 +192,7 @@
     "..__________............ffffffff",
     "......__________......__fFfFfFfF",
     "............____....cc..........",
-    "....................____........",
+    "....................SSSS........",
     "................cccc..ssssssss..",
     "................ccccssssssssssss",
     "................ccccssssssssssss",
@@ -294,9 +294,9 @@
     "____fFfF......ff......________..",
     "....____......fF........________",
     "________________..cccc..........",
+    "______SSSSSS____////////....____",
     "________________cccccccc....____",
-    "________________cccccccc....____",
-    "____________....cccccccc________",
+    "SSSSSSSSSSSS....cccccccc________",
     "......ffff....ttcctttttt......ff",
     "......ffff....fFcctttttt......ff",
     "......ffffdddddd..tttttt..ccccfF",
@@ -322,12 +322,12 @@
     "............ddddddddcccc________",
     "............ffffffffcccc________",
     "............ffffbbbbcccc________",
-    "............bbbbfFfF____________",
+    "............bbbbfFfFSSSSSSSSSSSS",
     "__dddddd............dddddd__....",
-    "cccccccc....cc......cccccccc....",
-    "..cccccc....cc..cc..cccccccc....",
-    "............cccccc..____________",
-    "..ffff......cccccc..____________",
+    "////cccc....cc......cccccccc....",
+    "..//cccc....cc..cc..cccccccc....",
+    "............cccc//..____________",
+    "..ffff......cccc//..____________",
     "..cccc......cccc....____....cccc",
     "..ffff......cccc______......cccc",
     "..ffff____dd______dd....____cccc",
@@ -583,7 +583,7 @@
     "....ff..dddd________cccc__ffffff",
     "ffffffdddddd________cccc__ffffff",
     "ffffcccccccc______________ffffff",
-    "ffffccccccccffffdd______________",
+    "ffffccccccccffffddSSSSSSSS______",
     "__ccccccffff________ffffffdd____",
     "__ccccccffff____________________",
     "__ccccccffff____________________",

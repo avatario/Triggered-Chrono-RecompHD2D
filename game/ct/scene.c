@@ -74,8 +74,8 @@ static uint8_t cell_class(unsigned c)
         return CT_CELL_SOLID;
     if (c <= 0x15)
         return CT_CELL_WALLISH;   /* shaped: corners and diagonals */
-    if (c == 0x18 || c == 0x19 || c == 0x1D)
-        return CT_CELL_STAIRS;    /* seen under the leader on stairs (SCENE.md A0.3) */
+    if (c == 0x16 || c == 0x17)
+        return CT_CELL_STAIRS;    /* up to the right, up to the left */
     return CT_CELL_UNKNOWN;
 }
 

@@ -88,6 +88,9 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 /* This frame's sprites: one quad per 8x8 piece of every visible OAM entry,
    standing at its object's foot point (entries no object owns stand at
    their own bottom edge). Returns the number of quads. */
+/* How high the floor lies under object k, and at map px (x, y). */
+float s3d_ground(const ct_scene *s, int k);
+float s3d_floor_at(const ct_scene *s, float x, float y);
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 
 /* Which pixels of this frame's sprites are the outer edge of the whole

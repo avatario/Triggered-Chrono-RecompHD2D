@@ -217,7 +217,7 @@ uniform vec3 uLightDir;          // towards the key light
 uniform vec3 uKey;
 uniform vec3 uAmbient;
 uniform vec3 uEye;
-uniform vec2 uCam;               // the game's camera: map px at the screen's top-left
+uniform vec3 uCam;               // the game's camera: map px at the screen's top-left; the floor it is on
 uniform vec4 uFog;               // rgb, amount
 uniform vec4 uDepth;             // focus distance, depth range, brightness, shadow amount
 uniform sampler2D uMath;         // what the console's color math adds to a fight's picture (0.5: nothing)
@@ -712,7 +712,7 @@ void main()
 
     // For the lens a thing is as far away as the ground it stands on, from its
     // foot to its top: the blur changes evenly over the scene, never in patches.
-    dist = length(vec3(vWorld.x, 0.0, vWorld.z) - uEye);
+    dist = length(vec3(vWorld.x, uCam.z, vWorld.z) - uEye);
     float depth = clamp(0.5 + (dist - uDepth.x) / uDepth.y, 0.0, 1.0);
     bool raised = (vTile & (1u << 24)) != 0u;
     float cls = obj ? 4.0 : raised ? 3.0 : 2.0;

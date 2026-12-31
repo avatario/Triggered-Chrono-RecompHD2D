@@ -272,7 +272,11 @@ Where these are wrong:
 - Height is a guess. Walls are at most `hmax` cells; a tall building shows its upper
   facade lying on the roof. Ground-coloured blocked cells (invisible walls at the edge of
   a path) rise as low walls of ground.
-- The walk planes (bridges, balconies: the cells' `plane`) and stairs are flat. The
+- Floors joined by stairs lie at their own heights (`scene3d_levels.h`): as far apart as
+  the walls between them are high. Stairs marked `S` get treads and fronts from the
+  picture's dark rows; banisters marked `/` slope along them; characters, lights and the
+  camera follow the floor. Diagonal stairs that lead off the map stay flat.
+- The walk planes (bridges, balconies: the cells' `plane`) are flat. The
   game's two walk levels aren't separated, so an upper floor is at floor level behind
   the wall that should hold it up.
 - Shaped cells (wall-ish: corners, diagonals) count as blocked, so diagonal walls are

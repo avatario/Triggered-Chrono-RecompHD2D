@@ -676,6 +676,11 @@ typedef struct {
                         leaning one's lower edge */
 } spot;
 static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
+/* The floor's height at each tile's south and north edge (scene3d_levels.h). */
+static float lv_lo[T][T], lv_hi[T][T];
+static int have_levels;
+static float ground_at(const ct_scene *s, float x, float y);
+static uint8_t rails[2][T][T];   /* banisters: 1, or the number of one beside stairs + 1 */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
 static uint8_t leaves[2][T][T];  /* foliage (1) or the trunks under it (2) */
 static int shaped;
@@ -718,7 +723,8 @@ static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
             return 0;
     }
     if (k == CT_SHAPE_AUTO)
-        k = !c->raised[y / 2][x / 2] ? CT_SHAPE_FLOOR
+        k = !c->raised[y / 2][x / 2] ||
+                    c->s->cells[(y / 2) * CT_SCENE_MAX_CELLS + x / 2].cls == CT_CELL_STAIRS ? CT_SHAPE_FLOOR
             : plain_dark(c->s, L, L->tiles[y * CT_SCENE_STRIDE + x]) ? CT_SHAPE_DECAL
             : !c->solid[y / 2][x / 2] ? CT_SHAPE_FLOOR
             /* something hung on the back layer's wall */
@@ -782,6 +788,7 @@ static void place_shapes(build_ctx *c)
     memset(spots, 0, sizeof spots);
     memset(posts, 0, sizeof posts);
     memset(leaves, 0, sizeof leaves);
+    memset(rails, 0, sizeof rails);
     for (int x = 0; x < 2 * c->s->map_w; x++) {
         int own[2] = {0, 0}, cap = 0;
         char below[2] = {0, 0};
@@ -793,6 +800,10 @@ static void place_shapes(build_ctx *c)
                 k[l] = shape_at(c, l, x, y, &empty);
                 spot *p = &spots[l][y][x];
                 int hedge = 0;
+                if (k[l] == CT_SHAPE_RAIL) {
+                    k[l] = '2';
+                    rails[l][y][x] = !empty;
+                }
                 if (k[l] == CT_SHAPE_LEAVES || k[l] == CT_SHAPE_TRUNKS) {
                     if (was[!l] > was[l])
                         was[l] = was[!l];
@@ -834,7 +845,7 @@ static void place_shapes(build_ctx *c)
                     *p = (spot){k[l], 1, 0, 0};
                 else if (k[l] == CT_SHAPE_THIN || k[l] == CT_SHAPE_THICK || k[l] == CT_SHAPE_BASE)
                     *p = (spot){k[l], 1, 0, 0};
-                else if (k[l] == CT_SHAPE_FLOOR || k[l] == CT_SHAPE_EDGE)
+                else if (k[l] == CT_SHAPE_FLOOR || k[l] == CT_SHAPE_EDGE || k[l] == CT_SHAPE_STAIRS)
                     *p = (spot){'_', 0, 0, 0};
                 if (empty)
                     p->kind = 0, leaves[l][y][x] = 0;
@@ -994,9 +1005,10 @@ static void emit_shape_sides(build_ctx *c)
                 if (!is_top(p->kind) || p->kind == 'r' || p->kind == 'h' || p->loose)
                     continue;
                 /* A post's front where the art shows the next post instead. */
-                for (int h = 0; p->kind == 'P' && h < 16; h += 8) {
-                    int row = 0, fx = x, fl = post_face(s, x, y, h, &fx, &row), at = y + 2 - h / 8;
-                    if (fl < 0 || top_h[z + 1][x] >= 16 ||
+                int g = have_levels ? (int)lv_lo[y][x] : 0;
+                for (int h = g; p->kind == 'P' && h < g + 16; h += 8) {
+                    int row = 0, fx = x, fl = post_face(s, x, y, h, &fx, &row), at = y + 2 - (h - g) / 8;
+                    if (fl < 0 || top_h[z + 1][x] >= g + 16 ||
                         (at < H && (posts[0][at][x] || posts[1][at][x])))
                         continue;
                     static const float E[3] = {1, 0, 0};
@@ -1006,7 +1018,7 @@ static void emit_shape_sides(build_ctx *c)
                 for (int d = -1; d <= 1; d += 2) {
                     int nh = x + d >= 0 && x + d < W ? top_h[z][x + d] : 0;
                     int end = !top_h[z + 1][x] || !z || !top_h[z - 1][x];
-                    for (int h = nh / 8 * 8; h < H1; h += 8) {
+                    for (int h = g > nh ? g : nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
                            next to them between. */
                         /* A whole tile near the edge, if it has one (cloth). */
@@ -1700,8 +1712,9 @@ static void emit_fringe(build_ctx *c)
                     float c4[4][3];
                     for (int j = 0; j < 4; j++) {
                         c4[j][0] = (float)(8 * nx + x0 + (j & 1) * w);
-                        c4[j][1] = 0.15f;
-                        c4[j][2] = (float)(8 * ny + y0 + (j >> 1) * h);
+                        float up = ground_at(c->s, 8.0f * (float)nx + 4, 8.0f * (float)ny + 4);
+                        c4[j][1] = up + 0.15f;
+                        c4[j][2] = up + (float)(8 * ny + y0 + (j >> 1) * h);
                     }
                     if (s3d_emit_corners(c->m, c4, pack(L, e, S3D_N_UP, 0), 0, 0))
                         return;
@@ -1715,12 +1728,15 @@ static void emit_fringe(build_ctx *c)
             }
 }
 
+#include "scene3d_levels.h"
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h;
     static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
     place_shapes(c);
+    find_levels(c);
     find_tents(c->s);
     find_windows(c->s);
     grow_trees(c->s);
@@ -1734,6 +1750,10 @@ static void build_shaped(build_ctx *c)
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x])
                     continue;
+                if (rails[l][y][x] > 1) {
+                    emit_rail(c, l, x, y);
+                    continue;
+                }
                 if (SOLID(p->kind)) {   /* slices of its picture, front to back */
                     int thick = p->kind == CT_SHAPE_THIN ? 7 : p->kind == CT_SHAPE_THICK ? 10 : 15;
                     for (int k = 0; k <= thick; k++) {
@@ -1768,7 +1788,10 @@ static void build_shaped(build_ctx *c)
                         continue;
                     float mean[3], blue;
                     int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;
-                    emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
+                    if (flat && have_levels && lv_kind[y][x] == L_STAIR)
+                        emit_steps(c, l, x, y, ground || over ? 0 : S3D_OPAQUE);
+                    else
+                        emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
                               flat ? (ground || over ? 0 : S3D_OPAQUE) : S3D_RAISED);
                     ground |= flat && !over;
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
@@ -1779,7 +1802,7 @@ static void build_shaped(build_ctx *c)
                 continue;
             /* Under trees grass, where the map has any. */
             if (grass_x >= 0 && (leaves[0][y][x] || leaves[1][y][x])) {
-                float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                float up = ground_at(s, 8.0f * (float)x + 4, 8.0f * (float)y + 4), o[3] = {8.0f * (float)x, up, 8.0f * (float)y + up};
                 int gx = grass_x + (x & 1), gy = grass_y + (y & 1);
                 for (int l = 1; l >= 0; l--)
                     if (spots[l][gy][gx].kind == '_') {
@@ -1802,7 +1825,7 @@ static void build_shaped(build_ctx *c)
                     r -= 4;
                 for (int l = 1; l >= 0; l--)
                     if (spots[l][r][x].kind == '_') {
-                        float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                        float up = have_levels ? lv_lo[y][x] : 0, o[3] = {8.0f * (float)x, up, 8.0f * (float)y + up};
                         emit_tile(c, l, x, r, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                     }
@@ -1812,7 +1835,7 @@ static void build_shaped(build_ctx *c)
                 int f = k & 1 ? x + (k + 1) / 2 : x - k / 2;
                 for (int l = 1; f >= 0 && f < W && l >= 0; l--)
                     if (spots[l][y][f].kind == '_' && !spots[l][y][f].loose) {
-                        float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                        float up = have_levels ? lv_lo[y][x] : 0, o[3] = {8.0f * (float)x, up, 8.0f * (float)y + up};
                         emit_tile(c, l, f, y, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                     }
@@ -1820,6 +1843,7 @@ static void build_shaped(build_ctx *c)
         }
     emit_fringe(c);
     emit_shape_sides(c);
+    emit_level_sides(c);
     emit_tents(c);
     emit_trees(c);
 }
@@ -2348,6 +2372,30 @@ static float hangs_at(const ct_scene *s, const ct_scene_object *o)
     return 0;
 }
 
+/* How high the floor under object k lies; eased, as it steps from one floor
+   straight to another where the game has no stairs. */
+float s3d_ground(const ct_scene *s, int k)
+{
+    static struct { float h; uint32_t map; int x, y; } was[CT_SCENE_MAX_OBJECTS];
+    if (!ctx_ok || !shaped || k < 0 || k >= s->n_objects || k >= CT_SCENE_MAX_OBJECTS)
+        return 0;
+    const ct_scene_object *o = &s->object[k];
+    float to = ground_at(s, (float)o->x, (float)o->y - 1), d = to - was[k].h;
+    if (was[k].map != s->map_generation || abs(o->x - was[k].x) + abs(o->y - was[k].y) > 24)
+        was[k].h = to;
+    else if (o->x != was[k].x || o->y != was[k].y || fabsf(d) > 0.01f)
+        was[k].h += d > 2.5f ? 2.5f : d < -2.5f ? -2.5f : d;
+    was[k].map = s->map_generation;
+    was[k].x = o->x;
+    was[k].y = o->y;
+    return was[k].h;
+}
+
+float s3d_floor_at(const ct_scene *s, float x, float y)
+{
+    return ctx_ok && shaped ? ground_at(s, x, y) : 0.0f;
+}
+
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
     n_stood = 0;
@@ -2393,7 +2441,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
            priority 3; for less, unless they are overhead tiles). Then it
            stands in front of the wall, or on top of it, raised so its
            screen row stays where the console had it. */
-        float foot_z = (float)o->y, base_y = 0.0f;
+        float ground = ctx_ok && shaped ? s3d_ground(s, k) : 0.0f, foot_z = (float)o->y + ground, base_y = ground;
         int cx = o->x / 16, cy = o->y / 16, prio = 0;
         for (int j = 0; j < o->n_pieces; j++) {
             int pr = (s->oam[2 * (o->piece[j] & 127) + 1] >> 12) & 3;
@@ -2412,7 +2460,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                    (on->kind == 't' &&
                     (prio == 3 || s->cells[cy * CT_SCENE_MAX_CELLS + cx].cls == CT_CELL_SOLID ||
                      !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))))) {
-            foot_z += on->h;
+            foot_z = (float)(o->y + on->h);
             base_y = on->h;
         } else if (tent >= 0) {
             if (foot_z > 8.0f * (float)tents[tent].y + 86)
@@ -2438,10 +2486,10 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                     }
                 }
         }
-        if (ctx_ok && shaped && tent < 0 && !base_y) {   /* it hangs under one of the map's (a bell in its arch) */
+        if (ctx_ok && shaped && tent < 0 && base_y == ground) {   /* it hangs under one of the map's (a bell in its arch) */
             float z = hangs_at(s, o);
             if (z > foot_z) {
-                base_y = z - foot_z;
+                base_y += z - foot_z;
                 foot_z = z;
             }
         }
@@ -2508,7 +2556,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         int x, y, size;
         if (owned[e] || !oam_visible(s, e, &x, &y, &size))
             continue;
-        emit_piece(s, m, e, (float)(s->camera_y + y + size), 0.0f, y + size, 0.0f, p->stretch);
+        float up = ctx_ok && shaped ? ground_at(s, (float)(s->camera_x + x + size / 2), (float)(s->camera_y + y + size - 1)) : 0.0f;
+        emit_piece(s, m, e, (float)(s->camera_y + y + size) + up, up, y + size, 0.0f, p->stretch);
     }
     s3d_fx_end(m);
     return oom ? -1 : m->ni / 6;

@@ -121,6 +121,8 @@ typedef struct {
 #define CT_SHAPE_BED      'b'   /* a top that people lie on */
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
+#define CT_SHAPE_STAIRS   'S'   /* floor: stairs, up to the north */
+#define CT_SHAPE_RAIL     '/'   /* a banister beside stairs; elsewhere '2' */
 #define CT_SHAPE_EDGE     'e'   /* floor, but beside a wall it stands up with it (an outline) */
 
 typedef struct {

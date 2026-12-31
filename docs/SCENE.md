@@ -274,7 +274,7 @@ class-1 cells next to walkable cells. A wall's *height* is not stored anywhere. 
 - per-map overrides (data the user's build can generate, not shipped).
 
 Roofs and overhangs come from BG priority-1 quarters of L1/L2. Bridges and balconies come from z-plane
-2 cells. Stairs come from classes $18/$19/$1D (to confirm). Billboards come from objects
+2 cells. Diagonal stairs are classes $16 and $17 ($18-$1D are cells blocked in part). Billboards come from objects
 (position, facing, frame), with their pixels from the OAM pieces of active objects (A0.7).
 The camera is A0.5. Everything is in WRAM/VRAM/CGRAM at the end of the frame, so
 the module can fill the scene with no game hooks except the map-change counter.

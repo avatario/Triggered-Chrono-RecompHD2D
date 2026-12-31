@@ -2603,8 +2603,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
             if (fabsf(dx) > 260 || fabsf(dy) > 200 || !(o->n_pieces || o->n_parts))
                 continue;
             who[m][0] = (float)o->x;
-            who[m][1] = (float)o->z;
-            who[m++][2] = (float)o->y;
+            who[m][1] = (float)o->z + s3d_ground(sc, k);
+            who[m++][2] = (float)o->y + s3d_ground(sc, k);
         }
         p_glUniform1i(U(P, "uStands"), m);
         if (m)
@@ -2905,6 +2905,21 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             at[0] = lo > hi ? 0.5f * (lo + hi) : at[0] < lo ? lo : at[0] > hi ? hi : at[0];
         }
     }
+    /* Up with the floor the leader is on, so nobody grows on the stairs. */
+    static float floor_y;
+    static uint32_t floor_map;
+    float to = 0;
+    if (!world && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)) {
+        int k = sc->player;
+        to = k < sc->n_objects && abs(sc->object[k].x - (int)sc->camera_x - 128) < 150 && abs(sc->object[k].y - (int)sc->camera_y - 112) < 130
+                 ? s3d_ground(sc, k) : s3d_floor_at(sc, at[0], at[2]);
+    } else if (!world) {
+        to = s3d_floor_at(sc, at[0], at[2]);
+    }
+    floor_y = floor_map != sc->map_generation ? to : floor_y + (to - floor_y) * 0.12f;
+    floor_map = sc->map_generation;
+    at[1] += floor_y;
+    at[2] += floor_y;
     float eye[3] = {at[0], at[1] + dist * cosf(tilt), at[2] + dist * sinf(tilt)};
     float up[3] = {0.0f, sinf(tilt), -cosf(tilt)};
     if (g.s3.dyaw != 0.0f) {   /* port: the gyro's turn, about the vertical through at */
@@ -2939,7 +2954,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
     float leye[3] = {at[0] + L[0] * far_ * 0.5f, at[1] + L[1] * far_ * 0.5f,
                      at[2] + L[2] * far_ * 0.5f - 60.0f};
-    float lat[3] = {at[0], 0.0f, at[2] - 60.0f};
+    float lat[3] = {at[0], at[1], at[2] - 60.0f};
     float lup[3] = {0.0f, 0.0f, -1.0f};
     float lview[16], lproj[16], lmvp[16];
     m4_look(lview, leye, lat, lup);
@@ -3035,7 +3050,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform3f(U(P, "uAmbient"), mood_now.shade[0], mood_now.shade[1], mood_now.shade[2]);
     p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
     p_glUniform4f(U(P, "uNearEye"), eye[0], eye[1], eye[2], 1.0f);
-    p_glUniform2f(U(P, "uCam"), (float)sc->camera_x, (float)sc->camera_y);
+    p_glUniform3f(U(P, "uCam"), (float)sc->camera_x, (float)sc->camera_y, at[1]);
     s3d_light_uniforms(P, sc, world, a);
     p_glUniform4f(U(P, "uFog"), fog[0], fog[1], fog[2], 0.6f * s->haze / 0.5f);
     p_glUniform4f(U(P, "uDepth"), dist, dist * 1.6f, bright, 0.55f * s->shadow * a);
