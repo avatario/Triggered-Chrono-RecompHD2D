@@ -113,6 +113,11 @@ void s3d_set_sprite_hook(s3d_sprite_hook fn, void *user);
    that is one plain tile). Returns 0 when there is none. */
 int s3d_void_color(const ct_scene *s, uint16_t *color);
 
+/* Whether map px (x, y) is in the void just south of a room's floor, where
+   the game lets people walk (its walls hide their feet there; the 3D view
+   has them stand on nothing). Not the way to an exit. */
+int s3d_off_floor(const ct_scene *s, int x, int y);
+
 /* The part of the map with pixels (map px), from the last s3d_build_map:
    the renderer keeps its camera from showing much beyond it. */
 void s3d_map_bounds(int *x0, int *z0, int *x1, int *z1);
@@ -157,5 +162,11 @@ typedef struct {
    marks, a quad in the middle of each entrance (S3D_N_WATER | S3D_OBJ). Returns
    the number of quads. */
 int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d_mesh *m);
+
+/* The same steadiness for a room's: moves the corners of the objects the
+   last s3d_build_sprites put in m so that their feet land on whole target
+   pixels and every sprite pixel is the same whole number of them, near or
+   far. They stay in their upright planes, so what hides what is as it was. */
+void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m);
 
 #endif

@@ -225,6 +225,48 @@ int s3d_void_color(const ct_scene *s, uint16_t *color)
     return 0;
 }
 
+/* Of the 256 px of cell (x, y), how many show nothing but the void. */
+static int void_px(const ct_scene *s, int x, int y, uint16_t vc)
+{
+    int n = 0;
+    for (int q = 0; q < 4; q++)
+        for (int k = 0; k < 64; k++) {
+            int shown = 0;
+            for (int l = 0; l < 2 && !shown; l++) {
+                const ct_scene_layer *L = layer_of(s, l);
+                if (!L || L->bpp != 4)
+                    continue;
+                uint16_t e = entry_at(L, x, y, q);
+                int u = e & 0x4000 ? k & 7 : 7 - (k & 7), v = e & 0x8000 ? 7 - (k >> 3) : k >> 3;
+                uint32_t a = tile_addr(L, e) + (uint32_t)v;
+                unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> u, w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> u;
+                unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+                if (!c)
+                    continue;
+                shown = 1;
+                n += s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] == vc;
+            }
+            n += !shown;
+        }
+    return n;
+}
+
+int s3d_off_floor(const ct_scene *s, int x, int y)
+{
+    uint16_t vc;
+    x >>= 4;
+    y >>= 4;
+    if (s->mode != CT_SCENE_FIELD || !s->cells || x < 0 || y < 1 || x >= s->map_w ||
+        y + 1 >= s->map_h || !s3d_void_color(s, &vc))
+        return 0;
+    const ct_scene_cell *c = &s->cells[y * CT_SCENE_MAX_CELLS + x];
+    const ct_scene_cell *in = c - CT_SCENE_MAX_CELLS, *out = c + CT_SCENE_MAX_CELLS;
+    if (c->cls == CT_CELL_SOLID || (c->flags & CT_CELL_EVENT) || in->cls == CT_CELL_SOLID ||
+        out->cls != CT_CELL_SOLID || (out->flags & CT_CELL_EVENT))
+        return 0;
+    return void_px(s, x, y, vc) >= 208 && void_px(s, x, y - 1, vc) < 208;
+}
+
 static uint32_t pack(const ct_scene_layer *L, uint16_t e, int normal, uint32_t flags)
 {
     return tile_addr(L, e) | (uint32_t)((e >> 10) & 7) << S3D_PAL_SHIFT |
@@ -1480,8 +1522,79 @@ static void emit_cover(const ct_scene *s, s3d_mesh *m, const ct_scene_object *o,
     }
 }
 
+/* The objects in the last sprite mesh, for s3d_snap_sprites. */
+static struct { int v0, v1; float x, y, z, stretch; } stood[CT_SCENE_MAX_OBJECTS];
+static int n_stood;
+
+static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float stretch)
+{
+    if (lying || m->nv <= v0 || n_stood >= CT_SCENE_MAX_OBJECTS)
+        return;
+    stood[n_stood].v0 = v0;
+    stood[n_stood].v1 = m->nv;
+    stood[n_stood].x = x;
+    stood[n_stood].y = y;
+    stood[n_stood].z = z;
+    stood[n_stood++].stretch = stretch;
+}
+
+void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)
+{
+    float to[3] = {v->at[0] - v->eye[0], v->at[1] - v->eye[1], v->at[2] - v->eye[2]};
+    float focus = to[0] * v->fwd[0] + to[1] * v->fwd[1] + to[2] * v->fwd[2];
+    if (v->focal <= 0 || focus <= 1)
+        return;
+    float kx = floorf(v->focal / focus + 0.5f);
+    kx = kx < 1 ? 1 : kx;
+    for (int k = 0; k < n_stood; k++) {
+        float F[3] = {stood[k].x - v->eye[0], stood[k].y - v->eye[1], stood[k].z - v->eye[2]}, c[3];
+        for (int j = 0; j < 3; j++) {
+            const float *a = j == 0 ? v->right : j == 1 ? v->up : v->fwd;
+            c[j] = F[0] * a[0] + F[1] * a[1] + F[2] * a[2];
+        }
+        if (c[2] <= 1)
+            continue;
+        float ky = floorf(v->focal / focus * stood[k].stretch * v->up[1] + 0.5f);
+        ky = ky < 1 ? 1 : ky;
+        float hw = 0.5f * (float)v->w, hh = 0.5f * (float)v->h;
+        float sx = floorf(hw + v->focal * c[0] / c[2] + 0.5f) - hw;
+        float sy = hh - floorf(hh - v->focal * c[1] / c[2] + 0.5f);
+        for (int i = stood[k].v0; i < stood[k].v1 && i < m->nv; i++) {
+            s3d_vertex *q = &m->v[i];
+            float a = (sx + (q->x - stood[k].x) * kx) / v->focal;
+            float b = (sy + (q->y - stood[k].y) / stood[k].stretch * ky) / v->focal;
+            float d[3];
+            for (int j = 0; j < 3; j++)
+                d[j] = v->fwd[j] + a * v->right[j] + b * v->up[j];
+            if (d[2] > -1e-3f)
+                continue;
+            float t = (q->z - v->eye[2]) / d[2];   /* where that pixel's ray meets its plane */
+            q->x = v->eye[0] + t * d[0];
+            q->y = v->eye[1] + t * d[1];
+        }
+    }
+}
+
+/* How far object k's picture reaches below its foot point, the same all
+   through a walk: a step that reaches a pixel or two less doesn't let it
+   down (its body would bob). */
+static float steady_lift(const ct_scene *s, int k, float lift)
+{
+    static struct { float lift; int hold; uint32_t map; } was[CT_SCENE_MAX_OBJECTS];
+    if (was[k].map != s->map_generation || lift >= was[k].lift || lift < was[k].lift - 2 ||
+        was[k].hold <= 0) {
+        was[k].map = s->map_generation;
+        was[k].lift = lift;
+        was[k].hold = 90;
+    } else {
+        was[k].hold--;
+    }
+    return was[k].lift;
+}
+
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
+    n_stood = 0;
     m->nv = m->ni = m->ni_floor = 0;
     oom = 0;
     if (s->mode != CT_SCENE_FIELD || !s->oam || !s->vram)
@@ -1513,9 +1626,10 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         if (bottom == -100000)
             continue;
         float lift = bottom > foot_sy ? (float)(bottom - foot_sy) : 0.0f;
-        lift -= (float)o->z;
+        lift = steady_lift(s, k, lift) - (float)o->z;
         if (lift < 0)
             lift = 0;
+        int v0 = m->nv;
         /* Standing in a raised cell: the console drew it over the wall
            there if its priority beats the wall's tiles (always for
            priority 3; for less, unless they are overhead tiles). Then it
@@ -1577,6 +1691,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         }
         if (parts) {
             emit_parts(s, m, k, foot_z, base_y, lift, p->stretch);
+            stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
             continue;
         }
         s3d_sprite_image im;
@@ -1590,6 +1705,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                      (im.tile & (S3D_PACKED | S3D_ENTRY_MASK)) | S3D_OBJ |
                          (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
                      im.hflip, im.vflip);
+            stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
             for (int j = 0; j < o->n_pieces; j++)
                 owned[o->piece[j] & 127] = 1;
             continue;
@@ -1598,6 +1714,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
+        stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
         if (lying || !shaped)   /* (elsewhere tiles would jump out as someone comes near) */
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }

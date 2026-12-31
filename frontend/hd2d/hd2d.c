@@ -2007,15 +2007,8 @@ static void s3d_draw(int raised_only, int prog)
     p_glBindVertexArray(g.vao);
 }
 
-/* The world map's camera-dependent part: the sprites (snapped to the
-   target's pixels, so they need the camera), the overlay plane, and which
-   copies of the wrapping map the view reaches. */
-#ifndef GL_ONE_MINUS_SRC_COLOR
-#define GL_ONE_MINUS_SRC_COLOR 0x0301
-#endif
-#define S3D_CLOUD_Y 110.0f
-static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at,
-                           const float *up, float fovy, float dist, int pw, int ph)
+static s3d_view s3d_make_view(const float *eye, const float *at, const float *up, float fovy,
+                              float dist, int pw, int ph)
 {
     s3d_view v = {.focal = 0.5f * (float)ph / tanf(fovy * 0.5f), .near = dist * 0.15f,
                   .w = pw, .h = ph,   /* (pw x ph: the render size) */
@@ -2037,6 +2030,21 @@ static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at
 
     /* What the view sees of the ground (y = -10), a margin for the
        mountains, and the far plane where a ray misses it. */
+    return v;
+}
+
+/* The world map's camera-dependent part: the sprites (snapped to the
+   target's pixels, so they need the camera), the overlay plane, and which
+   copies of the wrapping map the view reaches. */
+#ifndef GL_ONE_MINUS_SRC_COLOR
+#define GL_ONE_MINUS_SRC_COLOR 0x0301
+#endif
+#define S3D_CLOUD_Y 110.0f
+static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at,
+                           const float *up, float fovy, float dist, int pw, int ph)
+{
+    s3d_view v = s3d_make_view(eye, at, up, fovy, dist, pw, ph);
+    const float *f = v.fwd, *r = v.right, *u = v.up;
     float th = tanf(fovy * 0.5f), tw = th * (float)pw / (float)ph, far_ = dist * 5.0f;
     float x0 = eye[0], x1 = eye[0], z0 = eye[2], z1 = eye[2];
     for (int k = 0; k < 4; k++) {
@@ -2255,7 +2263,15 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         at[0] = g.s3.look[0];
         at[2] = g.s3.look[1];
     }
-    if (world && sc->player < sc->n_objects) {
+    int follow = world && sc->player < sc->n_objects;
+    if (follow) {   /* not where the game looks elsewhere (the opening) */
+        float mw = (float)sc->map_w * 8, mh = (float)sc->map_h * 8;
+        float dx = (float)sc->object[sc->player].x - at[0], dy = (float)sc->object[sc->player].y - at[2];
+        dx -= mw * roundf(dx / mw);
+        dy -= mh * roundf(dy / mh);
+        follow = fabsf(dx) < 40 && fabsf(dy) < 40;
+    }
+    if (follow) {
         at[0] = (float)sc->object[sc->player].x;
         at[2] = (float)sc->object[sc->player].y + 8.0f;
     }
@@ -2304,6 +2320,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         n_copies = 1;
         copies[0][0] = copies[0][1] = 0.0f;
         cloud_ni = 0;
+        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        s3d_snap_sprites(&v, &g.s3.spr);
+        p_glBindVertexArray(g.s3.vao[1]);
+        s3d_upload(g.s3.vbo[1], g.s3.ebo[1], &g.s3.spr, GL_STREAM_DRAW);
+        p_glBindVertexArray(g.vao);
     }
 
     /* The key light, low from the south-west: lights the walls facing the

@@ -11,6 +11,7 @@
  * shore band alike. The renderer tells them apart from the tile pixels
  * (frontend/hd2d/scene3d_world.c); relief[] below corrects the metatiles
  * that guess gets wrong, as a 3dSen profile would. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "bus.h"
@@ -22,6 +23,7 @@ enum {
     NMI_VECTOR = 0x0500,
     LOCATION = 0x0100,             /* $1F0-$1F7: the world maps */
     PX_X = 0x0283, PX_Y = 0x0285,  /* the party, world px (u16) */
+    BG1_HOFS = 0x0020, BG1_VOFS = 0x0026,
     BG3_HOFS = 0x0024, BG3_VOFS = 0x002A,   /* the NMI's shadow (D = 0) */
     DEFS_FG = 0x3000, DEFS_BG = 0x3800,     /* 256 metatiles x 4 tilemap words */
     MAP_FG = 0x4000, MAP_BG = 0x5800,       /* 96 x 64 metatile indices */
@@ -148,6 +150,30 @@ int ct_world_scene(ct_scene *out)
     int px = (int)u16at(w, PX_X), py = (int)u16at(w, PX_Y);
     out->camera_x = ((px - 128) % (16 * MW) + 16 * MW) % (16 * MW);
     out->camera_y = ((py - 112) % (16 * MH) + 16 * MH) % (16 * MH);
+    /* The console's own scroll (mod 512, the tilemap's size) where it isn't
+       the party's: the opening pans from the pier to the fair. Which 512 it
+       is in: the one nearest the last frame's. */
+    {
+        static int last_x, last_y, last_map = -1, pan;
+        int dx = ((int)u16at(w, BG1_HOFS) - out->camera_x) & 511;
+        int dy = ((int)u16at(w, BG1_VOFS) - out->camera_y) & 511;
+        dx = dx > 255 ? dx - 512 : dx;
+        dy = dy > 255 ? dy - 512 : dy;
+        int off = abs(dx) > 8 || abs(dy) > 8;
+        if (last_map != (int)map || (!dx && !dy))
+            pan = 0;
+        if (off || pan) {
+            int rx = pan ? last_x : out->camera_x, ry = pan ? last_y : out->camera_y;
+            dx = ((int)u16at(w, BG1_HOFS) - rx) & 511;
+            dy = ((int)u16at(w, BG1_VOFS) - ry) & 511;
+            out->camera_x = (rx + (dx > 255 ? dx - 512 : dx) + 16 * MW) % (16 * MW);
+            out->camera_y = (ry + (dy > 255 ? dy - 512 : dy) + 16 * MH) % (16 * MH);
+            pan = 1;
+        }
+        last_x = out->camera_x;
+        last_y = out->camera_y;
+        last_map = (int)map;
+    }
     out->cells = cells;
     out->wrap = 1;
 

@@ -557,6 +557,8 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
         s3d_emit_corners(m, c, S3D_OBJ | (uint32_t)S3D_N_WATER << S3D_NORMAL_SHIFT, 0, 0);
     }
 
+    float to[3] = {v->at[0] - v->eye[0], v->at[1] - v->eye[1], v->at[2] - v->eye[2]};
+    float focus = to[0] * v->fwd[0] + to[1] * v->fwd[1] + to[2] * v->fwd[2];
     uint8_t owned[128] = {0};
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
@@ -580,7 +582,9 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
                    v->focal * (rel[0] * v->right[0] + rel[1] * v->right[1] + rel[2] * v->right[2]) / d;
         float sy = 0.5f * (float)v->h -
                    v->focal * (rel[0] * v->up[0] + rel[1] * v->up[1] + rel[2] * v->up[2]) / d;
-        float kk = floorf(v->focal / d + 0.5f);
+        /* All the same size, as the console's: one that sails down the picture
+           doesn't double where the rounding does. */
+        float kk = floorf(v->focal / focus + 0.5f);
         kk = kk < 1 ? 1 : kk;
         /* The foot's console position: the pieces keep their layout around it. */
         float fcx = (float)o->x - (float)s->camera_x, fcy = (float)o->y - (float)s->camera_y;

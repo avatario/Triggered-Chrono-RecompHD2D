@@ -141,12 +141,47 @@ static void test_sprites(void)
        with a tighter box does: drawn down to row 6 of the top tiles, the
        foot at 74 is below that, so no lift. */
     vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0x00FF;
+    s.map_generation++;
     s3d_build_sprites(&s, &p, &m);
     float top_drawn = m.v[0].y;
     vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0;
+    s.map_generation++;   /* (on one map the lift holds through a walk's steps) */
     s3d_build_sprites(&s, &p, &m);
     CHECK(fabsf(m.v[0].y - top_drawn - 2.0f * p.stretch) < 0.01f, "lift by drawn pixels: %g, %g",
           top_drawn, m.v[0].y);
+    vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0x00FF;
+    float held = m.v[0].y;
+    s3d_build_sprites(&s, &p, &m);
+    CHECK(m.v[0].y == held, "bobs: %g, %g", held, m.v[0].y);
+    vram[(s.obj_chr[0] + 2 * 16 + 6) & 0x7FFF] = 0;
+
+    /* Snapped: whole target pixels, the same number to a sprite pixel
+       wherever it stands. */
+    float size = 0;
+    for (int at = 0; at < 3; at++) {
+        s.object[0].x = 148 + 7 * at;
+        s.object[0].y = 274 - 31 * at;
+        s3d_build_sprites(&s, &p, &m);
+        s3d_view v = {.eye = {150, 306, 260 + 257}, .at = {150, 0, 260}, .right = {1, 0, 0},
+                      .up = {0, 0.6431f, -0.7658f}, .fwd = {0, -0.7658f, -0.6431f},
+                      .focal = 2000, .near = 50, .w = 1280, .h = 960};
+        s3d_snap_sprites(&v, &m);
+        float px[2], py[2];
+        for (int k = 0; k < 2; k++) {
+            const s3d_vertex *q = &m.v[k];
+            float r[3] = {q->x - v.eye[0], q->y - v.eye[1], q->z - v.eye[2]};
+            float d = r[1] * v.fwd[1] + r[2] * v.fwd[2];
+            px[k] = v.focal * r[0] / d;
+            py[k] = v.focal * (r[1] * v.up[1] + r[2] * v.up[2]) / d;
+            CHECK(fabsf(px[k] - roundf(px[k])) < 0.05f && fabsf(py[k] - roundf(py[k])) < 0.05f,
+                  "at %d corner %d off the grid: %.3f %.3f", at, k, px[k], py[k]);
+        }
+        float w8 = fabsf(px[1] - px[0]);
+        CHECK(fmodf(roundf(w8), 8.0f) == 0 && (!at || fabsf(w8 - size) < 0.1f), "size %.2f", w8);
+        size = w8;
+    }
+    s.object[0].x = 148;
+    s.object[0].y = 274;
 
     /* Cut off by the console's screen: its parts, not its OAM entries,
        at the same place, the feet's lowest drawn row on the floor. */

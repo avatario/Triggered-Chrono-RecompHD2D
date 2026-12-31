@@ -194,6 +194,7 @@
 #include "firstrun.h" /* port: engine-only first run */
 #endif
 #include "hd2d/hd2d.h"
+#include "hd2d/scene3d.h" /* port: s3d_off_floor */
 #include "hwlog.h"
 #include "input.h"
 #include "interp.h"
@@ -2331,11 +2332,43 @@ static void poll_input(long f)
     live_buttons = buttons;
 }
 
+/* port: in the 3D view, the d-pad doesn't take the player off a room's floor
+   into the void around it (s3d_off_floor). Only the player's own presses:
+   scripts, cutscenes and the game's memory are left alone. Returns the
+   buttons to keep. */
+static uint16_t keep_on_floor(uint16_t b)
+{
+    const ct_scene *sc = b & 0x0F00 ? scene_now() : NULL;
+    if (!sc || !hd2d_mode || sc->mode != CT_SCENE_FIELD || sc->player >= sc->n_objects)
+        return 0xFFFF;
+    const uint8_t *box = boxes_now();   /* a choice or a menu: not walking */
+    for (int k = 0; box && k < SCHED_WIDTH * SCHED_HEIGHT; k += 7)
+        if (box[k] == 1)
+            return 0xFFFF;
+    int x = sc->object[sc->player].x, y = sc->object[sc->player].y;
+    uint16_t keep = 0xFFFF;
+    if (s3d_off_floor(sc, x, y))
+        return keep;   /* there already: any way out */
+    if ((b & 0x0400) && (s3d_off_floor(sc, x, y + 3) || s3d_off_floor(sc, x - 4, y + 3) ||
+                         s3d_off_floor(sc, x + 4, y + 3)))
+        keep &= (uint16_t)~0x0400;
+    if ((b & 0x0200) && s3d_off_floor(sc, x - 7, y))
+        keep &= (uint16_t)~0x0200;
+    if ((b & 0x0100) && s3d_off_floor(sc, x + 7, y))
+        keep &= (uint16_t)~0x0100;
+    return keep;
+}
+
 /* Pad 1 for frame f: live input plus the --script, recorded. port: pad 2
    (co-op) and the script's "pN" pads likewise. */
 static void set_input(long f)
 {
-    uint16_t b = qol_buttons(0, live_buttons, f) | replay_buttons(&script, f);   /* port: QOL turbo */
+    uint16_t b = qol_buttons(0, live_buttons, f) & keep_on_floor(live_buttons);   /* port: QOL turbo */
+    uint16_t sb = replay_buttons(&script, f);
+    static int test_floor = -1;   /* CT_TEST_FLOOR=1: scripted presses too, for testing it */
+    if (test_floor < 0)
+        test_floor = getenv("CT_TEST_FLOOR") != NULL;
+    b |= test_floor ? sb & keep_on_floor(sb) : sb;
     sched_set_joypad(0, b);
     replay_rec_frame(&rec, f, b);
     for (int p = 1; p < REPLAY_PORTS; p++) {
