@@ -41,8 +41,8 @@
     "ccRRIIIIRRRRIIIIRRttrrrr....ffff",   /* 03 */
     "ccRRIIIIRRRRIIIIRRffrrrrrrrr..dd",   /* 04 */
     "ccRR....RRRR....RRfFrrrrrrrr..dd",   /* 05 */
-    "ccffffffffccccccRRRRffffffffdd..",   /* 06 flags, skull, balloon */
-    "ccffffffffccccccRRRRffffffffdddd",   /* 07 */
+    "ccccffffffccccccRRRRffffffffdd..",   /* 06 flags, skull, balloon */
+    "ccccffffffccccccRRRRffffffffdddd",   /* 07 */
     "ccccfffffffFfFfFccccrrrrrrrr....",   /* 08 big tent */
     "ccccffffff......ccrrrrrrrrrrrrrr",   /* 09 */
     "ccccRRRR..ccccccccrrrrrrrrrrrrrr",   /* 0A gate */

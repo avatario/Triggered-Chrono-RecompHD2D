@@ -423,6 +423,8 @@ float hd2d_sharpen(void) { return user_sharpen; }
 static float user_blur = 1.0f;
 static const uint8_t *boxes;
 void hd2d_set_boxes(const uint8_t *mask) { boxes = mask; }
+static int ui_mode;
+void hd2d_set_ui(int mode) { ui_mode = mode; }
 void hd2d_set_blur(float v) { user_blur = clampf(v, 0.0f, 1.0f); }
 void hd2d_set_ao(float v) { user_ao = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_ao(void) { return user_ao; }
@@ -466,6 +468,9 @@ static struct {
     float focus_y;
     unsigned frame;
     GLuint t_text;                  /* port: HD text overlay (hd2d_set_text_overlay) */
+    target held;                    /* the last scene, small, for behind a page (hd2d_set_ui) */
+    int have_held;
+    float page_amt;
     unsigned text_gen;              /* what t_text holds */
     int text_w, text_h;
     /* On-screen message: text, frames left, and its mask texture. */
@@ -485,7 +490,7 @@ static struct {
         uint32_t empty_hash;        /* and which BG tiles were empty then */
         int have_map;
         s3d_mesh map, spr;
-        GLuint t_color, t_mat, t_depth, fbo;   /* render size (the picture's x render scale) */
+        GLuint t_color, t_mat, t_depth, fbo, fbo_lit;   /* render size (the picture's x render scale) */
         int w, h;
         /* Below a render scale of 1: the picture-size target EASU fills
            and the UI goes over (RGB10_A2: fsr_easu.frag's encoding). */
@@ -510,7 +515,7 @@ static struct {
         float wtilt, wzoom;
         int marks;
         /* The light: clouds' shadows, sun rays, bounced light, water, lava (0: off). */
-        float clouds, rays, bounce, water, lava, lamps, fx;
+        float clouds, rays, bounce, water, lava, lamps, fx, rooms;
         target air;   /* rays.frag's, half the render size */
     } s3;
     /* port: asset packs: the atlas (array texture), its entries (two
@@ -1113,7 +1118,7 @@ void hd2d_shutdown(void)
     }
     target *ts[] = {&g.half[0], &g.half[1], &g.fgh[0], &g.fgh[1],
                     &g.quarter[0], &g.quarter[1], &g.eighth[0], &g.eighth[1], &g.soft[0],
-                    &g.soft[1], &g.out, &g.emit[0], &g.emit[1]};
+                    &g.soft[1], &g.out, &g.emit[0], &g.emit[1], &g.held};
     for (size_t k = 0; k < sizeof ts / sizeof *ts; k++)
         target_free(ts[k]);
     GLuint fbos[3] = {g.fbo_quarter, g.fbo_dof[0], g.fbo_dof[1]};
@@ -1376,7 +1381,7 @@ static void light_pass(const settings *s, int ui_z, float scene_amt)
     p_glUniform1i(U(P_LIGHT, "uBehind"), 3);
     p_glUniform1i(U(P_LIGHT, "uBLayer"), 4);
     p_glUniform1i(U(P_LIGHT, "uBox"), 5);
-    p_glUniform1i(U(P_LIGHT, "uBoxOn"), boxes && g.s3.t_box);
+    p_glUniform1i(U(P_LIGHT, "uBoxOn"), boxes && g.s3.t_box && !ui_mode);
     bind_tex(5, g.s3.t_box ? g.s3.t_box : g.t_layer);
     bind_tex(2, g.emit[0].tex);
     p_glUniform3f(U(P_LIGHT, "uLightDir"), -0.5f, -0.65f, 0.58f);
@@ -1431,9 +1436,9 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
        picture, only made when the picture leaves part of the output
        uncovered. One pass reads the picture for both: quarter[0] gets the
        bloom source, quarter[1] the plain copy. */
-    int sides = (px > 0 || py > 0) &&
+    int sides = ui_mode || (s->scene3d && !(g.frame & 7)) || ((px > 0 || py > 0) &&
                 /* the deck look: only where the bars are over 20% of the width */
-                (!s->side_fill_wide_only || (ow - pw) * 5 > ow);
+                (!s->side_fill_wide_only || (ow - pw) * 5 > ow));
     if (s->effects || sides) {
         p_glUseProgram(g.prog[pb]);
         bind_picture(pb, pw, ph, tilt);
@@ -1463,7 +1468,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         gauss(&g.soft[0], &g.soft[1], &g.soft[0]);
         prof_mark("side");
     }
-    int side_fill = sides;
+    int side_fill = sides && (px > 0 || py > 0);
 
     /* 5: final, with the on-screen message if any. */
     p_glUseProgram(g.prog[pf]);
@@ -1485,6 +1490,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
                       py + text_ov.y * ph / SCHED_HEIGHT, text_ov.cw * ui_w / SCHED_WIDTH,
                       text_ov.ch * ph / SCHED_HEIGHT);
         p_glUniform1i(U(pf, "uTextOn"), on);
+        p_glUniform1f(U(pf, "uGlass"), ui_mode == 1 ? 0.85f : 0.0f);
+        p_glUniform2f(U(pf, "uPage"), g.page_amt, g.have_held ? 1.0f : 0.0f);
     }
     p_glUniform1i(U(pf, "uDof"), 3);
     p_glUniform1i(U(pf, "uBloomA"), 4);
@@ -1496,7 +1503,9 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     bind_tex(4, g.quarter[0].tex);
     bind_tex(5, s->bloom_quarter_only ? g.quarter[0].tex : g.eighth[0].tex);
     bind_tex(6, g.soft[0].tex);
-    bind_tex(8, g.t_color);
+    /* (uHeld takes uOrig's place, which only the split debug view reads.) */
+    p_glUniform1i(U(pf, "uHeld"), 8);
+    bind_tex(8, g.have_held && g.page_amt > 0.0f ? g.held.tex : g.t_color);
     bind_tex(9, g.fgh[0].tex);
     p_glUniform4f(U(pf, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
     p_glUniform3f(U(pf, "uDof3"), dof_tilt, dof_depth, fore_depth);
@@ -1558,7 +1567,7 @@ static void s3d_params_init(void)
     g.s3.wtilt = user_wtilt;   /* the world map's camera (port: hd2d_set_world_camera) */
     g.s3.wzoom = user_wzoom;
     g.s3.marks = 0;      /* world map entrance marks */
-    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = 1.0f;
+    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = g.s3.rooms = 1.0f;
     /* CT_HD2D_3D=tilt=40,fov=30,zoom=0.75,hmax=3,stretch=1.2,aoradius=12 overrides them,
        and wtilt=,wzoom=,marks=1 for the world map. */
     const char *e = getenv("CT_HD2D_3D");
@@ -1584,6 +1593,7 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "water")) g.s3.water = v;
             else if (!strcmp(key, "lamps")) g.s3.lamps = v;
             else if (!strcmp(key, "fx")) g.s3.fx = v;
+            else if (!strcmp(key, "rooms")) g.s3.rooms = v;   /* 0: all of a map's at once */
             else if (!strcmp(key, "lava")) g.s3.lava = v;
             p += n;
         } else {
@@ -1691,6 +1701,9 @@ static int s3d_init(void)
         p_glEnableVertexAttribArray(5);
         p_glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
                                 (const void *)offsetof(s3d_vertex, near));
+        p_glEnableVertexAttribArray(6);
+        p_glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
+                                (const void *)offsetof(s3d_vertex, side));
     }
     p_glBindVertexArray(g.vao);
     /* The key light's shadow map: depth, compared on lookup. */
@@ -1716,6 +1729,9 @@ static void s3d_free_targets(void)
 {
     if (g.s3.fbo)
         p_glDeleteFramebuffers(1, &g.s3.fbo);
+    if (g.s3.fbo_lit)
+        p_glDeleteFramebuffers(1, &g.s3.fbo_lit);
+    g.s3.fbo_lit = 0;
     if (g.s3.fbo_up)
         p_glDeleteFramebuffers(1, &g.s3.fbo_up);
     GLuint t[4] = {g.s3.t_color, g.s3.t_mat, g.s3.t_depth, g.s3.t_up};
@@ -1769,7 +1785,7 @@ static int s3d_resize(int rw, int rh, int pw, int ph, int aw, int ah)
     g.s3.t_depth = make_tex(rw, rh, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,
                             GL_NEAREST);
     GLuint two[2] = {g.s3.t_color, g.s3.t_mat};
-    int ok = !fbo_for(&g.s3.fbo, two, 2);
+    int ok = !fbo_for(&g.s3.fbo, two, 2) && !fbo_for(&g.s3.fbo_lit, two, 1);
     p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo);
     p_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g.s3.t_depth, 0);
     ok &= p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
@@ -1914,6 +1930,151 @@ static const mood moods[CT_MOOD_COUNT] = {
 static mood mood_now;
 static int dim_sky;             /* outdoors at night, by the art */
 
+/* What the console's color math does to a fight's picture (spotlights,
+   flashes, spells it draws on its second screen): per pixel, the color
+   shown less the one the tile has, 0.5 for none; where a window or a
+   sprite is, as beside or above it. */
+static GLuint math_tex;
+static int math_on;
+static const uint8_t *math_shown;
+static const sched_prov_px *math_px;
+static const sched_vmem *math_mem;
+void hd2d_set_math(const uint8_t *shown, const sched_prov_px *px, const sched_vmem *mem)
+{
+    math_shown = shown;
+    math_px = px;
+    math_mem = mem;
+}
+static void math_update(const ct_scene *sc)
+{
+    enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
+    static uint8_t out[W * H * 4];
+    static float d[H][W][3];
+    math_on = 0;
+    if (!sc->battle || !math_shown || !math_px || !math_mem)
+        return;
+    /* how bright the picture is: its pixels without math against their colors */
+    double shown = 0, tile = 0;
+    int some = 0;
+    for (int i = 0; i < W * H; i++) {
+        const uint8_t *b = &math_shown[i * 4];
+        uint16_t c = math_mem->cgram[math_px[i].cidx];
+        if (math_px[i].layer & 8) {
+            some++;
+        } else if (math_px[i].flags & SCHED_PROV_OBJ) {
+            shown += b[0] + b[1] + b[2];
+            tile += ((c & 31) + (c >> 5 & 31) + (c >> 10 & 31)) * 255.0 / 31.0;
+        }
+    }
+    if (some < 64)
+        return;
+    float lum = tile > 4000 ? (float)(shown / tile) : 1.0f;
+    lum = lum > 0.93f ? 1.0f : lum < 0.05f ? 0.05f : lum;
+    int last = -1;
+    for (int y = 0; y < H; y++) {
+        int prev = -1;
+        for (int x = 0; x < W; x++) {
+            const sched_prov_px *q = &math_px[y * W + x];
+            int ly = q->layer & 7;
+            if (!q->flags || (q->flags & SCHED_PROV_OBJ) || ly > 1 || (q->chr >= 0x1F00 && q->chr < 0x2000) ||
+                (q->chr >= 0x4FC0 && q->chr < 0x5000))
+                continue;   /* a sprite, a window */
+            uint16_t c = math_mem->cgram[q->cidx];
+            const uint8_t *b = &math_shown[(y * W + x) * 4];
+            for (int k = 0; k < 3; k++) {
+                float v = q->layer & 8 ? (float)b[2 - k] / 255.0f / lum - (float)(c >> (5 * k) & 31) / 31.0f : 0.0f;
+                d[y][x][k] = v;
+            }
+            for (int i = prev + 1; i < x; i++)
+                for (int k = 0; k < 3; k++)
+                    d[y][i][k] = prev < 0 ? d[y][x][k]
+                                          : d[y][prev][k] + (d[y][x][k] - d[y][prev][k]) * (float)(i - prev) / (float)(x - prev);
+            prev = x;
+        }
+        if (prev < 0) {
+            if (last >= 0)
+                memcpy(d[y], d[last], sizeof d[y]);
+            else
+                memset(d[y], 0, sizeof d[y]);
+            continue;
+        }
+        for (int i = prev + 1; i < W; i++)
+            memcpy(d[y][i], d[y][prev], sizeof d[y][i]);
+        last = y;
+    }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            uint8_t *o = &out[(y * W + x) * 4];
+            for (int k = 0; k < 3; k++) {
+                float v = 0, n = 0;
+                for (int j = -1; j <= 1; j++)
+                    for (int i = -1; i <= 1; i++)
+                        if (y + j >= 0 && y + j < H && x + i >= 0 && x + i < W) {
+                            v += d[y + j][x + i][k];
+                            n++;
+                        }
+                v = v / n * 127.0f + 128.0f;
+                o[k] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+            }
+            o[3] = 255;
+        }
+    if (!math_tex)
+        math_tex = make_tex(W, H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+    bind_tex(9, math_tex);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    math_on = 1;
+}
+
+/* A map's rooms (s3d_rooms): those the game has in its own picture show,
+   the others, that only a wider one would, are left out; eased. */
+static uint8_t room_of[S3D_ROOM_TILES * S3D_ROOM_TILES];
+static int n_rooms;
+static float room_open[256];
+static GLuint room_tex;
+static float room_at(float x, float y)
+{
+    int u = (int)x >> 3, v = (int)y >> 3;
+    if (!n_rooms || u < 0 || v < 0 || u >= S3D_ROOM_TILES || v >= S3D_ROOM_TILES)
+        return 1.0f;
+    return room_open[room_of[v * S3D_ROOM_TILES + u]];
+}
+static void rooms_update(const ct_scene *sc, int fresh)
+{
+    enum { N = S3D_ROOM_TILES };
+    static uint8_t px[N * N];
+    if (fresh) {
+        static uint32_t map;
+        int was = n_rooms;
+        n_rooms = sc->mode == CT_SCENE_FIELD && g.s3.rooms > 0 && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)
+                      ? s3d_rooms(sc, room_of) : 0;
+        fresh = map != sc->map_id || was != n_rooms;   /* (a door opening is no new place) */
+        map = sc->map_id;
+    }
+    if (!n_rooms)
+        return;
+    int seen[256] = {0}, any = 0;
+    for (int y = 5; y < 23; y++)   /* (not what only its edge cuts) */
+        for (int x = 5; x < 27; x++) {
+            int u = x + (int)(sc->camera_x >> 3), v = y + (int)(sc->camera_y >> 3);
+            int k = u >= 0 && v >= 0 && u < N && v < N ? room_of[v * N + u] : 0;
+            seen[k]++;
+            any |= k > 0 && seen[k] >= 6;
+        }
+    for (int k = 1; k <= n_rooms; k++) {
+        float to = !any ? room_open[k] : seen[k] >= 6 ? 1.0f : 0.0f;
+        room_open[k] = fresh ? to : room_open[k] + (to - room_open[k] > 0.09f ? 0.09f : to - room_open[k] < -0.06f ? -0.06f : to - room_open[k]);
+    }
+    room_open[0] = 1.0f;
+    room_open[S3D_ROOM_NEVER] = 0.0f;
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++)
+            px[y * N + x] = (uint8_t)(room_open[room_of[y * N + x]] * 255.0f);
+    if (!room_tex)
+        room_tex = make_tex(N, N, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_NEAREST);
+    bind_tex(4, room_tex);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, N, N, GL_RED, GL_UNSIGNED_BYTE, px);
+}
+
 static void place_lamps(const ct_scene *sc)
 {
     for (int k = 0; k < sc->n_lamps && k < CT_SCENE_MAX_LAMPS; k++) {
@@ -1956,6 +2117,7 @@ static void light_lamps(const ct_scene *sc, const float *at)
                 continue;
             float on = s3d_glow_at(sc, sc->lamp[k].layer, sc->lamp[k].x, sc->lamp[k].y, c);
             on = (on - 0.5f) / 0.35f;
+            on *= room_at((float)sc->lamp[k].x, (float)sc->lamp[k].y);
             if (on <= 0)
                 continue;
             on = (on > 1 ? 1 : on) * g.s3.lamps * (sc->sky ? 0.7f : 1.0f);
@@ -2026,9 +2188,58 @@ static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
                    m->ni ? m->idx : NULL, usage);
 }
 
+/* Whether a room's third layer is the shade of its things, painted for the
+   flat view: here and there on the map, lying still on it, and taking light
+   away. The things here are solid and the light makes that itself. */
+static int painted_shade(const ct_scene *sc)
+{
+    static uint32_t map = ~0u;
+    static int part, first;   /* how much of the map it is on, percent; one of its entries */
+    const ct_scene_layer *L = &sc->layer[2];
+    int W = sc->overlay_w, H = sc->overlay_h;
+    if (L->bpp != 2 || W < 2 * sc->map_w || H < 2 * sc->map_h || fog_mode == 3)
+        return 0;
+    if (map != sc->map_id || !(g.frame & 63)) {
+        long n = 0;
+        map = sc->map_id;
+        first = -1;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+                uint32_t a = (L->chr_base + (e & 0x3FFu) * 8u) & 0x7FFF;
+                int px = 0;
+                for (int r = 0; r < 8; r++) {
+                    unsigned w = sc->vram[(a + (unsigned)r) & 0x7FFF];
+                    for (w = (w | w >> 8) & 0xFF; w; w &= w - 1)
+                        px++;
+                }
+                n += px;
+                if (px >= 48)
+                    first = e;
+            }
+        part = (int)(100 * n / (64L * W * H));
+    }
+    if (part > 30 || first < 0)
+        return 0;
+    uint32_t a = (L->chr_base + ((unsigned)first & 0x3FFu) * 8u) & 0x7FFF;
+    unsigned w = 0;
+    for (int r = 0; r < 8 && !(w & 0xFF) && !(w >> 8); r++)
+        w = sc->vram[(a + (unsigned)r) & 0x7FFF];
+    int bit = 7;
+    while (bit > 0 && !((w >> bit | w >> (bit + 8)) & 1))
+        bit--;
+    unsigned c = (w >> bit & 1) | (w >> (bit + 8) & 1) << 1;
+    uint16_t k = sc->cgram[(L->pal_base + ((unsigned)first >> 10 & 7) * 4 + c) & 0xFF];
+    int r = k & 31, gr = k >> 5 & 31, b = k >> 10 & 31, top = r > gr ? r : gr, low = r < gr ? r : gr;
+    top = b > top ? b : top;
+    low = b < low ? b : low;
+    return fog_mode == 4 ? top - low <= 6 : top <= 7;
+}
+
 /* Geometry and the console's state for this frame. */
 static void s3d_update(const ct_scene *sc)
 {
+    math_update(sc);
     s3d_params p = {g.s3.hmax, 1.0f, 1};
     float tilt = g.s3.tilt * 3.14159265f / 180.0f;
     /* Upright things are foreshortened by sin(tilt), floors by cos(tilt):
@@ -2071,6 +2282,7 @@ static void s3d_update(const ct_scene *sc)
     }
 
     uint32_t eh = s3d_empty_hash(sc);
+    int fresh = 0;
     if (!g.s3.have_map || sc->map_generation != g.s3.map_gen || eh != g.s3.empty_hash ||
         sc->mode != g.s3.map_mode || g.model_built != g.model_gen) {
         /* port: asset packs' models: their cell hook first, then (below,
@@ -2101,10 +2313,12 @@ static void s3d_update(const ct_scene *sc)
             place_lamps(sc);
         g.s3.map_ni_floor = g.s3.map.ni_floor;
         g.s3.map_gen = sc->map_generation;
+        fresh = 1;
         g.s3.map_mode = sc->mode;
         g.s3.empty_hash = eh;
         g.s3.have_map = 1;
     }
+    rooms_update(sc, fresh);
     if (sc->mode == CT_SCENE_WORLD) {   /* the overlay's tilemap; sprites wait for the camera */
         fog_id = ~0u;
         bind_tex(0, g.s3.t_overlay);
@@ -2121,7 +2335,7 @@ static void s3d_update(const ct_scene *sc)
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
         if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
-            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE) {
+            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && !painted_shade(sc)) {
             fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
                 fog_gen = sc->map_generation;
@@ -2181,7 +2395,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     for (int k = 0; k < n_beams && !world && g.s3.rays > 0 && a > 0.5f; k++) {
         float dx = 0.5f * (beams[k][0] + beams[k][1]) - mid[0], dz = beams[k][4] - mid[1];
         float d = dx * dx + dz * dz;
-        if (d > 420.0f * 420.0f || (n == 8 && d >= far_[7]))
+        if (d > 420.0f * 420.0f || room_at(0.5f * (beams[k][0] + beams[k][1]), beams[k][4] - 1.0f) < 0.5f || (n == 8 && d >= far_[7]))
             continue;
         int j = n < 8 ? n++ : 7;
         for (; j > 0 && far_[j - 1] > d; j--) {
@@ -2206,15 +2420,23 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform3f(U(P, "uBeam"), 0.3f, -0.8f, 0.75f);
     p_glUniform1i(U(P, "uTop"), 8);
     bind_tex(8, t_top ? t_top : g.t_mat);
+    p_glUniform1i(U(P, "uRooms"), 4);
+    bind_tex(4, room_tex ? room_tex : g.t_mat);
+    p_glUniform1i(U(P, "uMath"), 9);
+    bind_tex(9, math_tex ? math_tex : g.t_mat);
+    p_glUniform1f(U(P, "uMathAmt"), sc->battle && math_tex && math_on ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
     p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f)) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
-    if (!world)
-        s3d_void_color(sc, &vc);
+    int around = !world && s3d_void_color(sc, &vc);
     p_glUniform3f(U(P, "uVoid"), (float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f,
                   (float)(vc >> 10 & 31) / 31.0f);
+    p_glUniform4f(U(P, "uAround"), powf((float)(vc & 31) / 31.0f, 1.1f) * 0.9f,
+                  powf((float)(vc >> 5 & 31) / 31.0f, 1.1f) * 0.9f, powf((float)(vc >> 10 & 31) / 31.0f, 1.1f) * 0.9f,
+                  around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
                   1.0f + (mood_now.tint[2] - 1.0f) * a);
     if (lit) {
@@ -2789,8 +3011,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
         p_glUseProgram(g.prog[P3_ADD]);
         p_glUniform1i(U(P3_ADD, "uSrc"), 0);
+        p_glUniform1i(U(P3_ADD, "uMat"), 1);
+        bind_tex(1, g.s3.t_mat);
+        p_glUniform1f(U(P3_ADD, "uActors"), 0.25f);   /* the haze is behind them, mostly */
         bind_tex(0, g.s3.air.tex);
-        draw_to(g.s3.fbo, rw, rh);
+        draw_to(g.s3.fbo_lit, rw, rh);
         p_glDisable(GL_BLEND);
         prof_mark("s3d_rays");
     }
@@ -2819,6 +3044,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glViewport(0, 0, pw, ph);
     }
 
+    if (ui_mode)   /* the overlay draws it */
+        return 0;
     /* The UI, flat on top, at the picture's size. */
     p_glUseProgram(g.prog[P3_UI]);
     p_glUniform1i(U(P3_UI, "uColor"), 0);
@@ -2898,6 +3125,9 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             held = 0;
         }
     }
+    /* In a wide view a page has the whole screen behind it at once; else it eases in. */
+    g.page_amt = ui_mode == 2 ? (offscreen || aspect_mode == HD2D_ASPECT_WIDE ? 1.0f : fminf(g.page_amt + 0.12f, 1.0f))
+                              : want3 && !sc->battle && st && st->brightness < 15 ? 0.0f : fmaxf(g.page_amt - 0.12f, 0.0f);
     wide_now = aspect_mode == HD2D_ASPECT_WIDE && want3;
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);
@@ -3022,6 +3252,21 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                term doing most of the blur. */
             post(s, px, py, pw, ph, ow, oh, offscreen, 0.0f, s->dof_tilt * 0.25f * scene_amt,
                  0.9f * scene_amt, osd_alpha, 1, amt3);
+    }
+    /* Keep the scene as it was at full brightness, small. */
+    if (want3 && ui_mode != 2 && (sc->battle || (st && st->brightness == 15)) && g.soft[0].tex && (ui_mode || !(g.frame & 7))) {
+        if (g.held.w != g.soft[0].w || g.held.h != g.soft[0].h || !g.held.tex)
+            g.have_held = !target_make(&g.held, g.soft[0].w, g.soft[0].h, 1);
+        if (g.held.tex) {
+            p_glUseProgram(g.prog[P3_ADD]);
+            p_glUniform1i(U(P3_ADD, "uSrc"), 0);
+            p_glUniform1i(U(P3_ADD, "uMat"), 1);
+            bind_tex(1, g.t_mat);
+            p_glUniform1f(U(P3_ADD, "uActors"), 1.0f);
+            bind_tex(0, g.soft[0].tex);
+            draw_to(g.held.fbo, g.held.w, g.held.h);
+            g.have_held = 1;
+        }
     }
     prof.frame[prof.slot] = g.frame;
     prof.submit_ms[prof.slot] = ms_since(tc);

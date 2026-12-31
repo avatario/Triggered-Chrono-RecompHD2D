@@ -129,7 +129,8 @@
  * --behind         also draw the PPU's behind G-buffer (sched_behind), as
  *                  the HD-2D renderer does, to measure what it costs
  * --prov           also draw the PPU's provenance G-buffer (sched_prov), as
- *                  asset packs do (port)
+ *                  asset packs do (port); --shot then writes it too, as
+ *                  PATH.prov (sched_prov_px pixels, then sched_vmem)
  * --force-wram16 PC:ADDR=V  port: at every entry of PC, write the word V
  *                  at WRAM ADDR (all hex)
  * --save-state F:PATH  port: write a save state (runtime/savestate.h) at
@@ -593,7 +594,17 @@ static void on_frame(long f)
         if (shots[k].frame == f && png_write_bgrx(shots[k].path, sched_frame(), SCHED_WIDTH,
                                                   SCHED_HEIGHT))
             fprintf(stderr, "ct_boot: cannot write %s\n", shots[k].path);
-        else if (shots[k].frame == f && sched_views() > 1) {   /* port: split screen */
+        else if (shots[k].frame == f && sched_prov()) {   /* PATH.prov: G-buffer, then VRAM, CGRAM, OAM */
+            char p2[4096];
+            snprintf(p2, sizeof p2, "%s.prov", shots[k].path);
+            FILE *o = fopen(p2, "wb");
+            if (!o || fwrite(sched_prov(), sizeof(sched_prov_px), SCHED_WIDTH * SCHED_HEIGHT, o) !=
+                          SCHED_WIDTH * SCHED_HEIGHT ||
+                fwrite(sched_prov_mem(), sizeof(sched_vmem), 1, o) != 1)
+                fprintf(stderr, "ct_boot: cannot write %s\n", p2);
+            if (o)
+                fclose(o);
+        } else if (shots[k].frame == f && sched_views() > 1) {   /* port: split screen */
             static uint8_t view2[SCHED_WIDTH * SCHED_HEIGHT * 4];
             char p2[512];
             snprintf(p2, sizeof p2, "%s.view2.png", shots[k].path);

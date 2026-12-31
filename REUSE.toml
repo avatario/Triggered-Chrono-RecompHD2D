@@ -182,3 +182,17 @@ path = "frontend/hid_deck.c"
 precedence = "closest"
 SPDX-FileCopyrightText = ["2026 jerbanpls", "2023 Max Maisel", "2020 Valve Corporation"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND Zlib"
+
+# The modern interface's font, unmodified, and the paddle pictures drawn for
+# this port in the style of the others there.
+[[annotations]]
+path = "third_party/fonts/**"
+precedence = "override"
+SPDX-FileCopyrightText = "(c) 2010, 2011 Jos\u00e9 Nicol\u00e1s Silva Schwarzenberg <info@nsilva.com>,"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "third_party/glyphs/8bitdo_*.png"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 avatario"
+SPDX-License-Identifier = "CC0-1.0"

@@ -33,6 +33,9 @@ uniform float uOsdAlpha;     // 0: no message
 uniform sampler2D uText;     // port: HD text, premultiplied (hdtext.h)
 uniform vec4 uTextRect;      // its rectangle in output pixels (top-left origin)
 uniform int uTextOn;
+uniform float uGlass;        // port: 1: what is behind the overlay's panels is seen blurred
+uniform sampler2D uHeld;     // port: behind a full page of interface: the last place seen, small
+uniform vec2 uPage;          // x: how much of that shows over the picture, y: 1: there is one
 uniform int uDebug;          // 0 off, 1 classes, 2 depth, 3 blur amount, 4 split compare,
                              // 5 background plane
 out vec4 oColor;
@@ -144,11 +147,28 @@ vec3 shade(vec2 fc)
 void main()
 {
     vec2 fc = vec2(gl_FragCoord.x, uFlip == 1 ? uOut.y - gl_FragCoord.y : gl_FragCoord.y);
-    vec3 c = shade(fc);
+    vec3 c = uPage.x < 1.0 ? shade(fc) : vec3(0.0);
+    if (uPage.x > 0.0) {
+        vec2 q = fc / uOut;
+        vec3 far = mix(vec3(0.050, 0.075, 0.130), vec3(0.012, 0.016, 0.034), smoothstep(0.0, 1.0, q.y));
+        if (uPage.y > 0.5) {
+            vec2 r = 2.5 / vec2(textureSize(uHeld, 0));
+            vec3 s = texture(uHeld, q).rgb * 0.2;
+            for (int k = 0; k < 8; k++) {
+                float a = float(k) * 0.785398;
+                s += texture(uHeld, clamp(q + vec2(cos(a), sin(a)) * r, vec2(0.002), vec2(0.998))).rgb * 0.1;
+            }
+            far = far * 0.5 + s * 0.42 * (1.0 - 0.5 * smoothstep(0.3, 0.8, length(q - 0.5)));
+        }
+        c = mix(c, far + (hash(fc) - 0.5) / 255.0, uPage.x);
+    }
     if (uTextOn == 1) {
         vec2 o = (fc - uTextRect.xy) / uTextRect.zw;
         if (all(greaterThanEqual(o, vec2(0.0))) && all(lessThan(o, vec2(1.0)))) {
             vec4 t = texture(uText, o);
+            if (uGlass > 0.0 && uPage.x <= 0.0)
+                c = mix(c, texture(uSoft, clamp((fc - uRect.xy) / uRect.zw, vec2(0.002), vec2(0.998))).rgb,
+                        uGlass * smoothstep(0.30, 0.60, t.a));
             c = c * (1.0 - t.a) + t.rgb;
         }
     }

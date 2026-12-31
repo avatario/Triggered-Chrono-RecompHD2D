@@ -200,6 +200,8 @@
 #include "interp.h"
 #include "packs.h"    /* port: asset packs (docs/ASSET-PACKS.md) */
 #include "music.h"    /* port: audio packs: [[music]] in the same packs */
+#include "hdui.h"     /* port: the interface as real elements */
+#include "ui_font.h"
 #include "hdtext.h"   /* port: HD text: the player's font over the text boxes */
 #include "pack_scene.h"   /* port: their models, poses and sheets */
 #include "png.h"
@@ -436,6 +438,24 @@ static char *pack_dir(const char *game_id, const char *name)
 static char hd_font[4096];
 static int hd_font_given, hd_text_size = 100, hd_text_style;
 static hdtext_result hd_text_now;
+
+/* port: the modern interface (hdui.h): settings.ini ui_modern=auto (with
+   the 3D view), on or off. */
+static int ui_modern, ui_opacity = 78;
+static hdui_result hd_ui_now;
+static int ui_modern_on(void)
+{
+    return ui_modern == 1 || (ui_modern == 0 && hd2d_mode && hd2d_wants_scene());
+}
+
+/* The picture of a console button (by place: its A is the right one) on the controller in use. */
+static const uint8_t *ui_button(int b, int *size, const char **label)
+{
+    const char *tok = b == 'A' ? "b" : b == 'B' ? "a" : b == 'X' ? "y" : b == 'Y' ? "x"
+                      : b == 'L' ? "l1" : b == 'R' ? "r1" : b == 'S' ? "start" : "back";
+    *size = GLYPH_PX;
+    return glyphs_lookup(tok, label);
+}
 
 static void hd_font_path(const char *game_id, const char *name, char *out, size_t n)
 {
@@ -816,6 +836,7 @@ static int write_shot(const char *path, const uint8_t *bgrx, const uint8_t *laye
     if (hd2d_mode) {
         uint8_t *buf = malloc((size_t)shot_w * shot_h * 4);
         hd2d_set_scene(st ? scene_now() : NULL);   /* none on the setup screens */
+        hd2d_set_math(st ? sched_frame() : NULL, st ? sched_prov() : NULL, st ? sched_prov_mem() : NULL);
         hd2d_set_boxes(st ? boxes_now() : NULL);
         hd2d_render(bgrx, layers, behind, behind_layers, st, shot_w, shot_h, 1);
         ok = buf && !hd2d_read(buf, shot_w, shot_h) &&
@@ -859,6 +880,7 @@ static void present_hd2d(void)
     SDL_GL_GetDrawableSize(win, &w, &h);
     hd2d_set_scene(scene_now());
     hd2d_set_boxes(boxes_now());
+    hd2d_set_math(sched_frame(), sched_prov(), sched_prov_mem());
     hd2d_render(hd_text_now.bgrx ? hd_text_now.bgrx : sched_frame(),
                 hd_text_now.layers ? hd_text_now.layers : sched_layers(), sched_behind(),
                 sched_behind_layers(), sched_ppu_state_get(), w, h, 0);
@@ -1471,6 +1493,31 @@ static void set_key(void *u, int v)
 static const char *key_namer(int sc) { return SDL_GetScancodeName((SDL_Scancode)sc); }
 static int get_hidapi(void *u) { (void)u; return steam_hidapi; }
 static void set_hidapi(void *u, int v) { (void)u; steam_hidapi = v; }
+/* Button pictures: the device last used, or always one kind. */
+static const struct { int set; const char *label, *value; } glyph_rows[] = {
+    {-1, "Auto (what you use)", "auto"},
+    {GLYPHS_STEAM_CONTROLLER_2, "Steam Controller (2025)", "steam2025"},
+    {GLYPHS_8BITDO, "8BitDo Ultimate", "8bitdo"},
+    {GLYPHS_XBOX, "Xbox", "xbox"}, {GLYPHS_PLAYSTATION, "PlayStation", "playstation"},
+    {GLYPHS_SWITCH, "Nintendo Switch", "switch"}, {GLYPHS_STEAM_DECK, "Steam Deck", "steamdeck"},
+    {GLYPHS_STEAM_CONTROLLER, "Steam Controller (2015)", "steam2015"},
+    {GLYPHS_KEYBOARD, "Keyboard", "keyboard"},
+};
+#define N_GLYPH_ROWS (int)(sizeof glyph_rows / sizeof *glyph_rows)
+static const char *glyph_labels[N_GLYPH_ROWS], *glyph_values[N_GLYPH_ROWS];
+static int get_glyphs(void *u)
+{
+    (void)u;
+    for (int k = 0; k < N_GLYPH_ROWS; k++)
+        if (glyph_rows[k].set == glyphs_fixed())
+            return k;
+    return 0;
+}
+static void set_glyphs(void *u, int v)
+{
+    (void)u;
+    glyphs_fix(v >= 0 && v < N_GLYPH_ROWS ? glyph_rows[v].set : -1);
+}
 static const char *const hid_deck_labels[] = {"Auto", "On", "Off"};
 static const char *const hid_deck_values[] = {"auto", "on", "off"};
 static int get_hid_deck(void *u) { (void)u; return hid_deck_mode(); }
@@ -1733,6 +1780,11 @@ static const char *hd_font_text(void *u, char *buf, size_t n)
     snprintf(buf, n, "%s", b ? b + 1 : p);
     return buf;
 }
+static int get_ui_modern(void *u) { (void)u; return ui_modern; }
+static void set_ui_modern(void *u, int v) { (void)u; ui_modern = v; }
+static int get_ui_opacity(void *u) { (void)u; return ui_opacity; }
+static void set_ui_opacity(void *u, int v) { (void)u; ui_opacity = v; }
+static int on_ui_modern(void *u) { (void)u; return ui_modern_on(); }
 static int hd_text_on(void *u) { (void)u; return hdtext_ready(); }
 static int get_hd_style(void *u) { (void)u; return hd_text_style; }
 static void set_hd_style(void *u, int v) { (void)u; hdtext_set_style(hd_text_style = v); }
@@ -1864,6 +1916,21 @@ static void register_settings(void)
                                  .step = 25, .format = "%d%%", .ini_div = 100,
                                  .get = get_gyro_strength, .set = set_gyro_strength,
                                  .enabled = on_gyro, .help = "Camera degrees per degree turned."});
+    /* port: the modern interface (hdui.h) */
+    static const char *const ui_labels[] = {"Auto (with the 3D view)", "On", "Off"};
+    static const char *const ui_values[] = {"auto", "on", "off"};
+    settings_register(&(setting){
+        .key = "ui_modern", .label = "Modern interface", .category = "Look",
+        .type = SETTING_ENUM, .options = ui_labels, .values = ui_values, .count = 3,
+        .get = get_ui_modern, .set = set_ui_modern, .enabled = on_hd2d,
+        .help = "Windows, text, menus and gauges drawn as clear panels with a smooth font, in "
+                "place of the console's. Off: the original ones."});
+    settings_register(&(setting){.key = "ui_opacity", .label = "Panel opacity",
+                                 .category = "Look", .type = SETTING_INT, .min = 0, .max = 100,
+                                 .step = 5, .format = "%d%%", .get = get_ui_opacity,
+                                 .set = set_ui_opacity, .enabled = on_ui_modern,
+                                 .help = "How solid the modern interface's panels are: lower lets "
+                                         "more of the scene through."});
     /* port: HD text (hdtext.h) */
     settings_register(&(setting){.label = "HD text font", .category = "Look", .type = SETTING_INFO,
                                  .text = hd_font_text,
@@ -1931,10 +1998,20 @@ static void register_settings(void)
     }
     settings_register(&(setting){.label = "Controller", .category = "Controls",
                                  .type = SETTING_INFO, .flags = SETTING_HEADING});
+    for (int k = 0; k < N_GLYPH_ROWS; k++) {
+        glyph_labels[k] = glyph_rows[k].label;
+        glyph_values[k] = glyph_rows[k].value;
+    }
+    settings_register(&(setting){
+        .key = "button_pictures", .label = "Button pictures", .category = "Controls",
+        .type = SETTING_ENUM, .options = glyph_labels, .values = glyph_values, .count = N_GLYPH_ROWS,
+        .get = get_glyphs, .set = set_glyphs,
+        .help = "Which controller's buttons the messages and menus show. Auto: the one you last "
+                "pressed a button on, or the keyboard."});
     settings_register(&(setting){
         .key = "steam_hidapi", .label = "Steam Controller driver", .category = "Controls",
         .type = SETTING_BOOL, .get = get_hidapi, .set = set_hidapi, .flags = SETTING_RESTART,
-        .help = "SDL's own driver for the Steam Controller, back buttons included, when Steam "
+        .help = "SDL's own driver for the Steam Controllers (2015 and 2025), back buttons included, when Steam "
                 "Input isn't running."});
     settings_register(&(setting){
         .key = "hid_deck", .label = "Built-in controls (InputPlumber)", .category = "Controls",
@@ -2967,7 +3044,25 @@ static void on_frame(long f)
            the overlay at the screen's scale; every frame, shown or not, as
            a screenshot may draw it */
         memset(&hd_text_now, 0, sizeof hd_text_now);
-        if (hdtext_ready() && sched_prov()) {
+        memset(&hd_ui_now, 0, sizeof hd_ui_now);
+        if (ui_modern_on() && hd2d_mode && sched_prov()) {
+            int ww = 0, wh = 0;
+            if (win)
+                SDL_GL_GetDrawableSize(win, &ww, &wh);
+            wh = wh > shot_h ? wh : shot_h;
+            const sched_ppu_state *ps = sched_ppu_state_get();
+            hdui_set_opacity(ui_opacity);
+            hdui_frame(sched_prov(), sched_prov_mem(), sched_frame(), sched_layers(),
+                       ps ? ps->brightness : 15, (wh + SCHED_HEIGHT - 1) / SCHED_HEIGHT,
+                       (unsigned)glyphs_in_use(), &hd_ui_now);
+        }
+        hd2d_set_ui(hd_ui_now.screen);
+        if (hd_ui_now.screen) {   /* in the places the text overlay has */
+            hd_text_now = (hdtext_result){.bgrx = hd_ui_now.bgrx, .layers = hd_ui_now.layers,
+                                          .rgba = hd_ui_now.rgba, .w = hd_ui_now.w, .h = hd_ui_now.h,
+                                          .x = hd_ui_now.x, .y = hd_ui_now.y, .cw = hd_ui_now.cw,
+                                          .ch = hd_ui_now.ch, .gen = hd_ui_now.gen + 0x40000000u};
+        } else if (hdtext_ready() && sched_prov()) {
             static ct_text txt;
             int ww = 0, wh = 0;
             if (win)
@@ -3556,6 +3651,11 @@ int main(int argc, char **argv)
             hd2d_mode = 0;
         /* port: asset packs replace art in the GL renderer: with packs and
            the plain look, draw through it with the original look. */
+        /* port: the interface's font: built in, or (below) the player's */
+        size_t font_n = 0;
+        const unsigned char *font_data = ui_font(&font_n);
+        hdui_set_font(font_data, font_n);
+        hdui_set_buttons(ui_button);
         /* port: HD text needs the GL renderer too */
         if (hd_font[0] && strcmp(hd_font, "none")) {
             if (no_hd2d)
@@ -3567,6 +3667,12 @@ int main(int argc, char **argv)
                     hd2d_set_preset(HD2D_OFF);
                 }
                 fprintf(stderr, "ct_sdl: HD text: drawing through the GL renderer\n");
+            }
+            if (hdtext_ready()) {
+                size_t n = 0;
+                void *f = SDL_LoadFile(hdtext_font_path(), &n);   /* kept: the font reads it */
+                if (f && hdui_set_font(f, n))
+                    hdui_set_font(font_data, font_n);
             }
         }
         if (n_pack_names && no_hd2d) {

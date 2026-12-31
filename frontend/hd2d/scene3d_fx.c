@@ -233,8 +233,51 @@ void s3d_fx_ember(float x, float y, float z, float how_often)
                   0.3f + 0.3f * rnd(), 0.12f * rnd(), -0.001f, 0.99f, 0.9f, 30 + (int)(30 * rnd()), 0);
 }
 
+/* An attack's own light, eased: its pictures come and go every few frames. */
+static struct { float at[3], col[3], reach, amt, want; } shine[8];
+
+void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach)
+{
+    int k = -1, dim = 0;
+    float best = 44.0f * 44.0f;
+    for (int j = 0; j < 8; j++) {
+        float dx = shine[j].at[0] - x, dy = shine[j].at[1] - y, dz = shine[j].at[2] - z;
+        float d = dx * dx + dy * dy + dz * dz;
+        if (shine[j].amt > 0.01f && d < best) {
+            best = d;
+            k = j;
+        }
+        dim = shine[j].amt < shine[dim].amt ? j : dim;
+    }
+    float e = 0.45f;
+    if (k < 0) {
+        k = dim;
+        shine[k].amt = 0.02f;
+        e = 1.0f;
+    }
+    float to[3] = {x, y, z};
+    for (int i = 0; i < 3; i++) {
+        shine[k].at[i] += (to[i] - shine[k].at[i]) * e;
+        shine[k].col[i] += (col[i] - shine[k].col[i]) * e;
+    }
+    shine[k].reach += (reach - shine[k].reach) * e;
+    shine[k].want = amt > shine[k].want ? amt : shine[k].want;
+}
+
 void s3d_fx_end(s3d_mesh *m)
 {
+    for (int k = 0; k < 8; k++) {
+        shine[k].amt += (shine[k].want - shine[k].amt) * (shine[k].want > shine[k].amt ? 0.4f : 0.14f);
+        shine[k].want = 0;
+        if (shine[k].amt < 0.015f) {
+            shine[k].amt = 0;
+            continue;
+        }
+        unsigned char c[3];
+        for (int i = 0; i < 3; i++)
+            c[i] = (unsigned char)(shine[k].col[i] * 255.0f);
+        add_glow(shine[k].at[0], shine[k].at[1], shine[k].at[2], c, shine[k].amt, shine[k].reach);
+    }
     for (int k = 0; k < n_bits; k++) {
         bit *b = &bits[k];
         if (++b->age >= b->life) {

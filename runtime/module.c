@@ -15,6 +15,20 @@ static ct_module_scene_fn scene_fn;
 static ct_module_pose_fn pose_fn;
 
 void ct_pose_set_source(ct_module_pose_fn fn) { pose_fn = fn; }
+
+static ct_module_ui_fn ui_fn;
+static ct_module_ui_line_fn ui_line_fn;
+void ct_ui_set_source(ct_module_ui_fn fn, ct_module_ui_line_fn line)
+{
+    ui_fn = fn;
+    ui_line_fn = line;
+}
+int ct_ui_available(void) { return ui_fn != NULL; }
+int ct_ui_tiles(ct_ui_tile *t, int n) { return ui_fn ? ui_fn(t, n) : CT_UI_SCENE; }
+int ct_ui_line(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max)
+{
+    return ui_line_fn ? ui_line_fn(px, w, stride, g, max) : -1;
+}
 int ct_pose_available(void) { return pose_fn != NULL; }
 
 int ct_scene_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
@@ -48,6 +62,7 @@ int ct_scene_capture(ct_scene *out)
     out->obj_size[1] = sizes[p->objSize & 7][1];
     out->brightness = p->forcedBlank ? 0 : p->brightness;
     out->iris = 0;
+    out->battle = 0;
     for (int y = 0; y < 224; y++)
         if (ppu_cut_width[y] < 250 && ppu_cut_width[y] / 2 > out->iris)
             out->iris = (uint8_t)(ppu_cut_width[y] / 2);
@@ -130,5 +145,12 @@ int ct_module_load(const char *path, const char **err)
     ct_module_pose_fn pose = NULL;
     memcpy(&pose, &sym, sizeof pose);
     ct_pose_set_source(pose);
+    ct_module_ui_fn ui = NULL;
+    ct_module_ui_line_fn line = NULL;
+    sym = dlsym(h, "ct_module_ui");
+    memcpy(&ui, &sym, sizeof ui);
+    sym = dlsym(h, "ct_module_ui_line");
+    memcpy(&line, &sym, sizeof line);
+    ct_ui_set_source(ui, line);
     return 0;
 }

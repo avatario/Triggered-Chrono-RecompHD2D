@@ -25,3 +25,6 @@ coverage mask (alpha times luminance) in `glyphs_gen/glyphs_data.h`.
 The file names are the pack's. To add a picture, copy it from the pack's
 `<set>/Default/` folder into this directory and name it in the tables in
 `frontend/glyphs.c`; CMake picks up every `*.png` here.
+
+`8bitdo_*.png` (the paddles of an 8BitDo pad) were drawn for this port, not taken
+from the pack; CC0-1.0 as well.

@@ -110,6 +110,11 @@ typedef struct {
    lintel of an opening) */
 /* '1' to '9': a front up to that many times 8 px, then a top (a wall seen
    from above, running north) */
+/* A thing that stands free, all of it in one upright plane over its lowest
+   row, and is solid: thin (7 px), as thick as a wall (10 px), or a base. */
+#define CT_SHAPE_THIN     'O'
+#define CT_SHAPE_THICK    'M'
+#define CT_SHAPE_BASE     'N'
 #define CT_SHAPE_BED      'b'   /* a top that people lie on */
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
@@ -149,6 +154,7 @@ typedef struct {
     } part[CT_SCENE_MAX_PARTS];
     uint8_t fx;              /* CT_FX_*: an effect, not a thing */
     uint8_t fx_step;         /* which picture of its animation shows */
+    uint8_t lights;          /* CT_FX_SHINE: its light falls on what is around it */
 } ct_scene_object;
 
 /* What an effect's object shows, for a view that can do better than its
@@ -209,6 +215,7 @@ typedef struct {
     uint8_t sky;             /* CT_SCENE_FIELD: under the open sky (clouds' shadows, the sun) */
     uint8_t water;           /* CT_SCENE_FIELD: its blue floor tiles are water */
     uint8_t mood;            /* CT_SCENE_FIELD: CT_MOOD_* */
+    uint8_t battle;          /* CT_SCENE_FIELD: a fight on the map */
     uint16_t n_lamps;        /* CT_SCENE_FIELD */
     const ct_scene_lamp *lamp;
 } ct_scene;
@@ -289,6 +296,43 @@ typedef struct {
    Returns 0 with out filled (n_lines may be 0), or -1 when the module
    can't say. */
 typedef int (*ct_module_text_fn)(ct_text *out);
+/* ---- the game's own interface (optional, no ABI change) ----
+   Which of the background tiles on the screen are its windows, text,
+   gauges..., for a renderer that draws those as elements of its own
+   (frontend/hdui.h) in place of the console's pixels. */
+enum {                       /* what a screen is */
+    CT_UI_SCENE = 0,         /* no interface on it */
+    CT_UI_BOXES,             /* windows over the scene (dialogue, a fight) */
+    CT_UI_PAGE,              /* all of it (menus) */
+};
+enum {                       /* ct_ui_tile.kind */
+    CT_UI_NONE = 0,          /* the scene's */
+    CT_UI_ART,               /* a picture (icons, portraits): shown as it is */
+    CT_UI_FRAME, CT_UI_FILL, /* a window's edge (part: which), its inside */
+    CT_UI_BACK,              /* the page behind the windows */
+    CT_UI_TEXT,              /* one letter of a fixed-width font: ch */
+    CT_UI_SMALL,             /* as TEXT, a small label's */
+    CT_UI_LINE,              /* part of a line of letters of any width (ct_ui_line) */
+    CT_UI_GAUGE,             /* 8 px of a gauge, `part` of them full */
+    CT_UI_GAUGE_END,         /* its rounded end: part LEFT or RIGHT */
+    CT_UI_HAND,              /* the pointing hand: a sprite, or its quarter `part` (0 TL 1 TR 2 BL 3 BR) */
+    CT_UI_ARROW,             /* a sprite: a list goes on this way (part TOP or BOTTOM) */
+    CT_UI_BUTTON,            /* the name of a controller button: ch as hdui.h's hdui_button_fn */
+};
+enum { CT_UI_LEFT = 1, CT_UI_RIGHT = 2, CT_UI_TOP = 4, CT_UI_BOTTOM = 8 };
+typedef struct {
+    int16_t x, y;            /* its place on the screen, px */
+    uint16_t chr;            /* VRAM word address of the character */
+    uint8_t layer, pal, bpp, flags;   /* as sched_prov_px (sched.h); layer 4: a sprite */
+    /* The module's answer. */
+    uint8_t kind, part;
+    uint32_t ch;             /* Unicode */
+} ct_ui_tile;
+typedef int (*ct_module_ui_fn)(ct_ui_tile *t, int n);   /* returns CT_UI_SCENE, _BOXES or _PAGE */
+/* Read a line of LINE tiles: 12 rows of w pixels, 1 where the letters'
+   color is. Returns how many letters it has, -1: not that font's. */
+typedef int (*ct_module_ui_line_fn)(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max);
+
 /* Poses (optional, no ABI change: a module without it has none). A pose
    is one object's whole animation frame as the game assembles it, keyed
    so that the same picture has the same key on any map and in any object
@@ -357,6 +401,11 @@ int ct_text_capture(ct_text *out);
    static build sets the game's ct_game_pose (NULL: none). ct_scene_pose
    asks it about object obj of the last ct_scene_capture; -1 without one. */
 void ct_pose_set_source(ct_module_pose_fn fn);
+/* The interface's source, likewise (ct_module_ui, ct_module_ui_line). */
+void ct_ui_set_source(ct_module_ui_fn fn, ct_module_ui_line_fn line);
+int ct_ui_available(void);
+int ct_ui_tiles(ct_ui_tile *t, int n);
+int ct_ui_line(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max);
 int ct_pose_available(void);
 int ct_scene_pose_of(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
 

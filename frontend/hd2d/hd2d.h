@@ -53,6 +53,15 @@ void hd2d_set_blur(float amount);
    pixel of one (NULL: none known). They are drawn over the finished
    picture as the console drew them, sharp and unlit. Not copied. */
 void hd2d_set_boxes(const uint8_t *mask);
+/* port: the picture given has no interface: the overlay
+   (hd2d_set_text_overlay) draws it. 0: it has; 1: windows over the scene;
+   2: a whole page (the last scene shows dimly behind it). */
+void hd2d_set_ui(int mode);
+
+/* The console's own picture and where its pixels come from (sched_frame,
+   sched_prov, sched_prov_mem; NULL: unknown), before hd2d_render: a fight's
+   color math (spotlights, flashes) lights the 3D scene from it. */
+void hd2d_set_math(const uint8_t *shown, const sched_prov_px *px, const sched_vmem *mem);
 int hd2d_ao_size(void);
 
 /* Load GL entry points (SDL_GL_GetProcAddress), compile the shaders, make

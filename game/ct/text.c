@@ -40,6 +40,7 @@
 
 int ct_patch_text_glyph(CPU *cpu);
 int ct_game_text(ct_text *out);
+uint32_t ct_text_unicode(uint8_t code);   /* ui.c too */
 
 enum {
     T_CANVAS = 0x0210,    /* WRAM: long pointer to the canvas */
@@ -60,7 +61,7 @@ static struct {
 } lines[CT_TEXT_LINES];
 
 /* The text encoding: glyph code - $A0 to Unicode. */
-static uint32_t to_unicode(uint8_t code)
+uint32_t ct_text_unicode(uint8_t code)
 {
     static const uint16_t punct[] = {
         '!', '?', '/', 0x201C, 0x201D, ':', '&', '(', ')', 0x2019, '.', ',', '=', '-',
@@ -121,7 +122,7 @@ int ct_game_text(ct_text *out)
         o->n = lines[l].n;
         for (int k = 0; k < o->n; k++) {
             uint8_t code = lines[l].code[k];
-            o->g[k].ch = to_unicode(code);
+            o->g[k].ch = ct_text_unicode(code);
             o->g[k].x = lines[l].x[k];
             o->g[k].w = code >= 0xA0 ? rom[WIDTHS + code - 0xA0] : 0;
         }

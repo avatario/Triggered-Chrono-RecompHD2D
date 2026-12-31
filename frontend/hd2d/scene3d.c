@@ -104,6 +104,7 @@ void s3d_emit(s3d_mesh *m, const float tl[3], const float u[3], const float v[3]
         q[k].v = 8 * (vflip ? 1 - b : b);
         q[k].tile = tile;
         q[k].near = near_px;
+        q[k].side = q[k].up = 0;
     }
     static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
     for (int k = 0; k < 6; k++)
@@ -128,6 +129,7 @@ int s3d_emit_corners(s3d_mesh *m, float c[4][3], uint32_t tile, int hflip, int v
         q[k].v = 8 * (vflip ? 1 - b : b);
         q[k].tile = tile;
         q[k].near = near_px;
+        q[k].side = q[k].up = 0;
     }
     static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
     for (int k = 0; k < 6; k++)
@@ -249,6 +251,87 @@ static int void_px(const ct_scene *s, int x, int y, uint16_t vc)
             n += !shown;
         }
     return n;
+}
+
+int s3d_rooms(const ct_scene *s, uint8_t *label)
+{
+    enum { N = S3D_ROOM_TILES };
+    static uint8_t on[N][N];
+    static uint16_t from[N * N], of[N][N];
+    uint16_t vc;
+    memset(label, 0, N * N);
+    if (!s->cells || !s3d_void_color(s, &vc) || s->map_w * 2 > N || s->map_h * 2 > N)
+        return 0;
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    memset(on, 0, sizeof on);
+    memset(of, 0, sizeof of);
+    for (int y = 0; y < H / 2; y++)
+        for (int x = 0; x < W / 2; x++)
+            for (int q = 0; q < 4; q++)
+                for (int l = 0; l < 2; l++) {
+                    const ct_scene_layer *L = layer_of(s, l);
+                    if (!L || L->bpp != 4)
+                        continue;
+                    uint16_t e = entry_at(L, x, y, q);
+                    uint32_t a = tile_addr(L, e);
+                    for (int r = 0; r < 8; r++) {
+                        unsigned p = s->vram[(a + (unsigned)r) & S3D_ADDR_MASK], w = s->vram[(a + 8 + (unsigned)r) & S3D_ADDR_MASK];
+                        for (int k = 0; k < 8; k++) {
+                            unsigned c = (p >> k & 1) | (p >> (8 + k) & 1) << 1 | (w >> k & 1) << 2 | (w >> (8 + k) & 1) << 3;
+                            if (c && s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] != vc)
+                                on[2 * y + (q >> 1)][2 * x + (q & 1)] = 1;
+                        }
+                    }
+                }
+    int n = 0, shown[256] = {0}, sizes[256] = {0};
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            if (!on[y][x] || of[y][x] || n >= 254)
+                continue;
+            n++;
+            int head = 0, tail = 0, floors = 0;
+            from[tail++] = (uint16_t)(y * N + x);
+            of[y][x] = (uint16_t)n;
+            while (head < tail) {
+                int at = from[head++], ty = at / N, tx = at % N;
+                const ct_scene_cell *c = &s->cells[ty / 2 * CT_SCENE_MAX_CELLS + tx / 2];
+                floors += c->cls != CT_CELL_SOLID && c->cls != CT_CELL_UNKNOWN;
+                for (int b = -2; b <= 2; b++)
+                    for (int a = -2; a <= 2; a++) {
+                        int v = ty + b, u = tx + a;
+                        if (v < 0 || u < 0 || v >= H || u >= W || !on[v][u] || of[v][u])
+                            continue;
+                        of[v][u] = (uint16_t)n;
+                        from[tail++] = (uint16_t)(v * N + u);
+                    }
+            }
+            sizes[n] = tail;
+            if (floors >= 8)
+                shown[n] = 1;
+        }
+    int rooms = 0, spare = 0;
+    for (int k = 1; k <= n; k++)
+        shown[k] = shown[k] ? ++rooms : 0;
+    /* A few tiles far from any floor: what the game keeps there to change
+       the map with. Never shown. */
+    for (int k = 1; k <= n; k++) {
+        if (shown[k] || sizes[k] > 160)
+            continue;
+        int near = 0;
+        for (int y = 0; y < H && !near; y++)
+            for (int x = 0; x < W && !near; x++)
+                for (int b = -8; of[y][x] == k && b <= 8 && !near; b += 2)
+                    for (int a = -8; a <= 8 && !near; a += 2)
+                        near = y + b >= 0 && x + a >= 0 && y + b < H && x + a < W && of[y + b][x + a] != k &&
+                                       shown[of[y + b][x + a]] != S3D_ROOM_NEVER
+                                   ? shown[of[y + b][x + a]] : 0;
+        shown[k] = near ? near : S3D_ROOM_NEVER;   /* (part of the room it is by) */
+        spare |= !near;
+    }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            label[y * N + x] = (uint8_t)shown[of[y][x]];
+    return rooms > 1 || spare ? rooms : 0;
 }
 
 int s3d_off_floor(const ct_scene *s, int x, int y)
@@ -547,6 +630,42 @@ static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
     return k;
 }
 
+#define SOLID(k) ((k) == CT_SHAPE_THIN || (k) == CT_SHAPE_THICK || (k) == CT_SHAPE_BASE)
+/* Each free-standing thing's tiles: over the ground line under all of it
+   (z), this high (h: a tile's top). */
+static void stand_solids(int W, int H)
+{
+    static uint16_t from[1024];
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                if (!SOLID(spots[l][y][x].kind) || spots[l][y][x].z)
+                    continue;
+                int head = 0, tail = 0, foot = y;
+                from[tail++] = (uint16_t)(y * T + x);
+                spots[l][y][x].z = 1;
+                while (head < tail) {
+                    int ty = from[head] / T, tx = from[head] % T;
+                    head++;
+                    foot = ty > foot ? ty : foot;
+                    for (int b = -1; b <= 1; b++)
+                        for (int a = -1; a <= 1; a++) {
+                            int v = ty + b, u = tx + a;
+                            if (v < 0 || u < 0 || v >= H || u >= W || tail >= 1024 || !SOLID(spots[l][v][u].kind) ||
+                                spots[l][v][u].z)
+                                continue;
+                            spots[l][v][u].z = 1;
+                            from[tail++] = (uint16_t)(v * T + u);
+                        }
+                }
+                for (int k = 0; k < tail; k++) {
+                    spot *p = &spots[l][from[k] / T][from[k] % T];
+                    p->z = (int16_t)(8 * foot + 8);
+                    p->h = (int16_t)(p->z - 8 * (from[k] / T));
+                }
+            }
+}
+
 static void place_shapes(build_ctx *c)
 {
     memset(spots, 0, sizeof spots);
@@ -600,6 +719,8 @@ static void place_shapes(build_ctx *c)
                     own[l] = base + 4;
                 } else if (k[l] == CT_SHAPE_TENT || k[l] == CT_SHAPE_INSIDE)
                     *p = (spot){k[l], 1, 0, 0};
+                else if (k[l] == CT_SHAPE_THIN || k[l] == CT_SHAPE_THICK || k[l] == CT_SHAPE_BASE)
+                    *p = (spot){k[l], 1, 0, 0};
                 else if (k[l] == CT_SHAPE_FLOOR)
                     *p = (spot){'_', 0, 0, 0};
                 if (empty)
@@ -637,6 +758,7 @@ static void place_shapes(build_ctx *c)
             below[1] = k[1];
         }
     }
+    stand_solids(2 * c->s->map_w, 2 * c->s->map_h);
     /* A cutout's columns that end higher (a flag beside its pole) stand
        where the longest one does. */
     int W = 2 * c->s->map_w, H = 2 * c->s->map_h;
@@ -649,9 +771,13 @@ static void place_shapes(build_ctx *c)
                 for (int y = H - 1; y >= 0; y--) {
                     int up = 0, top = y;
                     for (; top >= 0 && spots[l][top][x].loose == 2; top--) {
-                        const spot *a = &spots[l][top][x], *b = &spots[l][top][n];
-                        if (b->loose == 2 && b->h - a->h > up)
-                            up = b->h - a->h;
+                        const spot *a = &spots[l][top][x];
+                        for (int k = -1; k <= 1; k++) {   /* (or corner to corner) */
+                            if (top + k < 0 || top + k >= H || spots[l][top + k][n].loose != 2)
+                                continue;
+                            int d = spots[l][top + k][n].h + 8 * k - a->h;
+                            up = d > up ? d : up;
+                        }
                     }
                     for (int r = y; up && r > top; r--) {
                         spots[l][r][x].h = (int16_t)(spots[l][r][x].h + up);
@@ -1324,6 +1450,48 @@ static void find_windows(const ct_scene *s)
         }
 }
 
+/* The map's grass: the cell (its tile) it repeats most that is all green
+   floor; -1: none. */
+static int grass_x, grass_y;
+static void find_grass(const ct_scene *s)
+{
+    int W = 2 * s->map_w, H = 2 * s->map_h, best = 3;
+    static uint16_t seen[256][5];   /* its four tiles, how often */
+    int n = 0;
+    grass_x = grass_y = -1;
+    for (int y = 0; y + 1 < H; y += 2)
+        for (int x = 0; x + 1 < W; x += 2) {
+            const ct_scene_layer *L = layer_of(s, 1);
+            if (!L || spots[0][y][x].kind == '_')   /* (the ground is the back layer, or the front alone) */
+                L = layer_of(s, 0);
+            int l = L == layer_of(s, 0) ? 0 : 1, green = 0;
+            uint16_t e[4];
+            for (int k = 0; k < 4; k++) {
+                const spot *p = &spots[l][y + (k >> 1)][x + (k & 1)];
+                float m[3], blue;
+                e[k] = L->tiles[(y + (k >> 1)) * CT_SCENE_STRIDE + x + (k & 1)];
+                green += p->kind == '_' && !p->loose && tile_mean(s, l, x + (k & 1), y + (k >> 1), m, &blue) == 64 &&
+                         m[1] > 1.12f * m[0] && m[1] > 1.3f * m[2] && m[1] > 0.22f;
+            }
+            if (green < 4)
+                continue;
+            int k = 0;
+            while (k < n && memcmp(seen[k], e, sizeof e))
+                k++;
+            if (k == n) {
+                if (n == 256)
+                    continue;
+                memcpy(seen[n], e, sizeof e);
+                seen[n++][4] = 0;
+            }
+            if (++seen[k][4] > best) {
+                best = seen[k][4];
+                grass_x = x;
+                grass_y = y;
+            }
+        }
+}
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1333,6 +1501,7 @@ static void build_shaped(build_ctx *c)
     find_tents(c->s);
     find_windows(c->s);
     grow_trees(c->s);
+    find_grass(c->s);
     memset(top_h, 0, sizeof top_h);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
@@ -1341,6 +1510,14 @@ static void build_shaped(build_ctx *c)
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x])
                     continue;
+                if (SOLID(p->kind)) {   /* slices of its picture, front to back */
+                    int thick = p->kind == CT_SHAPE_THIN ? 7 : p->kind == CT_SHAPE_THICK ? 10 : 15;
+                    for (int k = 0; k <= thick; k++) {
+                        float o[3] = {8.0f * (float)x, (float)p->h, (float)p->z - 8.5f + 0.5f * (float)thick - (float)k};
+                        emit_tile(c, l, x, y, o, X, DOWN, !k ? S3D_N_SOUTH : k < thick ? S3D_N_UP : S3D_N_NORTH, S3D_RAISED | S3D_ALONE);
+                    }
+                    continue;
+                }
                 if (p->kind == 'f') {
                     float o[3] = {8.0f * (float)x, (float)(p->h + 8), (float)p->z};
                     emit_tile(c, l, x, y, o, X, DOWN, S3D_N_SOUTH, S3D_RAISED);
@@ -1372,6 +1549,16 @@ static void build_shaped(build_ctx *c)
             }
             if (ground || (!spots[0][y][x].kind && !spots[1][y][x].kind))
                 continue;
+            /* Under trees grass, where the map has any. */
+            if (grass_x >= 0 && (leaves[0][y][x] || leaves[1][y][x])) {
+                float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                int gx = grass_x + (x & 1), gy = grass_y + (y & 1);
+                for (int l = 1; l >= 0; l--)
+                    if (spots[l][gy][gx].kind == '_') {
+                        emit_tile(c, l, gx, gy, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
+                        ground = 1;
+                    }
+            }
             /* The floor under it: the nearest to the north, else to the south. */
             for (int k = 1, dark = 0; k < (dark ? 25 : 48) && !ground; k++) {
                 int r = k <= 24 ? y - k : y + k - 24;
@@ -1391,7 +1578,7 @@ static void build_shaped(build_ctx *c)
                         ground = 1;
                     }
             }
-            /* Under trees, no more boxes that hide it: the ground beside them. */
+            /* Under trees elsewhere, the ground beside them. */
             for (int k = 1; have_trees && !ground && k < 64; k++) {
                 int f = k & 1 ? x + (k + 1) / 2 : x - k / 2;
                 for (int l = 1; f >= 0 && f < W && l >= 0; l--)
@@ -1577,6 +1764,16 @@ static void emit_sprite_quad(const ct_scene *s, s3d_mesh *m, const float tl[3], 
         s3d_emit(m, tl, U, V, tile, hf, vf);
 }
 
+static int has_effect(const ct_scene *s, uint32_t addr)
+{
+    for (int r = 0; r < 8; r++) {
+        unsigned p = s->vram[(addr + (uint32_t)r) & S3D_ADDR_MASK], q = s->vram[(addr + 8 + (uint32_t)r) & S3D_ADDR_MASK];
+        if (q & q >> 8 & (p | p >> 8) & 0xFF)   /* 13, 14, 15 */
+            return 1;
+    }
+    return 0;
+}
+
 /* One OAM entry as 8x8 quads standing upright at world z = foot_z: a
    screen row r is at height base_y + (foot_sy - r + lift) * stretch,
    foot_sy being the foot's screen row. */
@@ -1601,11 +1798,67 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
             float h = (float)(foot_sy - (y + ty * 8)) + lift;   /* the tile's top, screen px */
             float tl[3] = {(float)(s->camera_x + x + tx * 8), base_y + h * stretch,
                            foot_z + push};
+            /* An enemy's swings, flashes and bursts are part of its picture, in the
+               three colors its body leaves free: they come off it, on a layer of
+               their own a little before it, that gives light. */
+            uint32_t t = addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED;
+            int fx = s->battle && pal >= 1 && pal <= 3 && has_effect(s, addr);
             emit_sprite_quad(s, m, tl, stretch, x + tx * 8, y + ty * 8, 0.3f + push,
-                     addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
-                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
-                     hf, vf);
+                             fx ? t | S3D_BODY : t, hf, vf);
+            if (fx) {
+                tl[2] += 1.5f;
+                emit_sprite_quad(s, m, tl, stretch, x + tx * 8, y + ty * 8, 1.8f + push,
+                                 t | S3D_EFFECT | S3D_SHINE, hf, vf);
+            }
         }
+}
+
+/* The light object k's pictures give: how much of what colors, and from where. */
+static void shine_of(const ct_scene *s, const ct_scene_object *o, float foot_z, float base_y, int foot_sy,
+                     float lift, float stretch, unsigned from)
+{
+    double c[3] = {0}, px = 0, sx = 0, sy = 0, n = 0;
+    for (int j = 0; j < o->n_pieces; j++) {
+        int e = o->piece[j] & 127, x, y, size;
+        if (!oam_visible(s, e, &x, &y, &size))
+            continue;
+        uint16_t w1 = s->oam[2 * e + 1];
+        uint32_t base = s->obj_chr[(w1 >> 8) & 1];
+        for (int v = 0; v < size; v += 2)
+            for (int u = 0; u < size; u += 2) {
+                int row = w1 & 0x8000 ? size - 1 - v : v, col = w1 & 0x4000 ? size - 1 - u : u;
+                int used = ((((w1 & 0xFF) >> 4) + (row >> 3)) << 4) | (((w1 & 0xF) + (col >> 3)) & 0xF);
+                uint32_t a = (base + (uint32_t)used * 16 + (uint32_t)(row & 7)) & S3D_ADDR_MASK;
+                unsigned p = s->vram[a], q = s->vram[(a + 8) & S3D_ADDR_MASK], b = 7u - (unsigned)(col & 7);
+                unsigned i = (p >> b & 1) | (p >> (8 + b) & 1) << 1 | (q >> b & 1) << 2 | (q >> (8 + b) & 1) << 3;
+                if (i < from)
+                    continue;
+                uint16_t k = s->cgram[128 + (w1 >> 9 & 7) * 16 + i];
+                double r = (k & 31) / 31.0, g = (k >> 5 & 31) / 31.0, d = (k >> 10 & 31) / 31.0;
+                double m = r > g ? r : g, w;
+                m = d > m ? d : m;
+                w = m * m;   /* the bright ones give it */
+                c[0] += w * r;
+                c[1] += w * g;
+                c[2] += w * d;
+                sx += w * (x + u);
+                sy += w * (y + v);
+                n += w;
+                px += 4;
+            }
+    }
+    if (n < 0.5 || (from > 1 && px < 40))
+        return;
+    float col[3];
+    for (int i = 0; i < 3; i++)
+        col[i] = (float)(c[i] / n);
+    float top = fmaxf(col[0], fmaxf(col[1], col[2]));   /* its hue; how much, by its size */
+    for (int i = 0; i < 3; i++)
+        col[i] /= top;
+    float amt = (float)px / 260.0f;
+    s3d_fx_shine((float)(s->camera_x + sx / n), base_y + ((float)foot_sy - (float)(sy / n) + lift) * stretch,
+                 foot_z + 5.0f, col, 0.25f + 0.85f * (amt > 1 ? 1 : amt), 56.0f + 60.0f * (amt > 1.5f ? 1.5f : amt));
 }
 
 /* The row below the lowest pixel object k's parts draw, from its foot
@@ -1730,7 +1983,21 @@ static int n_stood;
 
 static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float stretch)
 {
-    if (lying || m->nv <= v0 || n_stood >= CT_SCENE_MAX_OBJECTS)
+    if (lying || m->nv <= v0)
+        return;
+    /* As light sees it: round, as wide as a person or, if wider, as it is. */
+    float half = 9.0f, tall = 24.0f;
+    for (int i = v0; i < m->nv; i++) {
+        float d = fabsf(m->v[i].x - x), h = (m->v[i].y - y) / stretch;
+        half = d > 20.0f && d > half ? d : half;
+        tall = h > tall ? h : tall;
+    }
+    for (int i = v0; i < m->nv; i++) {
+        float d = (m->v[i].x - x) / half, h = (m->v[i].y - y) / stretch / tall;
+        m->v[i].side = d < -1 ? -1 : d > 1 ? 1 : d;
+        m->v[i].up = h < 0 ? 0 : h > 1 ? 1 : h;
+    }
+    if (n_stood >= CT_SCENE_MAX_OBJECTS)
         return;
     stood[n_stood].v0 = v0;
     stood[n_stood].v1 = m->nv;
@@ -1792,6 +2059,26 @@ static float steady_lift(const ct_scene *s, int k, float lift)
         was[k].hold--;
     }
     return was[k].lift;
+}
+
+/* The plane of the free-standing thing right over object o's picture, in
+   whose opening it is; 0: none. */
+static float hangs_at(const ct_scene *s, const ct_scene_object *o)
+{
+    int top = 999, x, y, size;
+    for (int j = 0; j < o->n_pieces; j++)
+        if (oam_visible(s, o->piece[j] & 127, &x, &y, &size) && y < top)
+            top = y;
+    if (top == 999)
+        return 0;
+    x = o->x >> 3;
+    y = (top + s->camera_y) >> 3;
+    for (int r = y - 2; r <= y + 1; r++)
+        for (int l = 0; l < 2; l++)
+            if (r >= 0 && r < 2 * s->map_h && x >= 0 && x < 2 * s->map_w && SOLID(spots[l][r][x].kind) &&
+                spots[l][r][x].h > 40 && spots[l][r][x].z > o->y + 12)
+                return (float)spots[l][r][x].z - 8.0f;
+    return 0;
 }
 
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
@@ -1883,6 +2170,13 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                     }
                 }
         }
+        if (ctx_ok && shaped && tent < 0 && !base_y) {   /* it hangs under one of the map's (a bell in its arch) */
+            float z = hangs_at(s, o);
+            if (z > foot_z) {
+                base_y = z - foot_z;
+                foot_z = z;
+            }
+        }
         near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
@@ -1926,6 +2220,9 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
+        unsigned set = s->oam[2 * (o->piece[0] & 127) + 1] >> 9 & 7;
+        if (p->fx && (o->lights || (s->battle && set >= 1 && set <= 3)))
+            shine_of(s, o, foot_z, base_y, foot_sy, lift, p->stretch, o->lights ? 1 : S3D_FX_COLOR);
         for (int j = v0; j < m->nv && o->fx && p->fx; j++)
             m->v[j].tile |= S3D_SHINE;
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);

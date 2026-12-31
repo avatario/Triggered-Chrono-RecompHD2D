@@ -103,6 +103,8 @@ vec4 tileTexel(uint tile, vec2 uv)
         int row = int((tile >> 15u) & 7u) + ((tile & (1u << 19)) != 0u ? 8 : 0);
         uint e = texelFetch(uPackLut, ivec2(int((tile & 0x7FFFu) >> 3u), row), 0).r;
         if (e != 0u) {
+            if ((tile & (1u << 30)) != 0u)   // (its own effects stay part of it)
+                return vec4(0.0);
             int i = int(e) - 1;
             ivec2 rc = ivec2((i % 1024) * 2, i / 1024);
             uvec4 r0 = texelFetch(uPackRects, rc, 0);
@@ -124,6 +126,8 @@ vec4 tileTexel(uint tile, vec2 uv)
     bool opaque = (tile & (1u << 23)) != 0u;   // the back floor: color 0 is the backdrop
     if (c == 0 && !opaque)
         return vec4(0.0);
+    if ((tile & (3u << 29)) != 0u && (c > 12) == ((tile & (1u << 29)) != 0u))
+        return vec4(0.0);   // S3D_BODY, S3D_EFFECT: the other of the two shows it
 #ifdef SHADOW_PASS
     return vec4(1.0);
 #else
@@ -216,6 +220,13 @@ uniform vec3 uEye;
 uniform vec2 uCam;               // the game's camera: map px at the screen's top-left
 uniform vec4 uFog;               // rgb, amount
 uniform vec4 uDepth;             // focus distance, depth range, brightness, shadow amount
+uniform sampler2D uMath;         // what the console's color math adds to a fight's picture (0.5: nothing)
+uniform float uMathAmt, uFight;
+uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
+uniform vec4 uAround;            // the void's color, whether there are rooms
+#if !defined(MODEL)
+in vec2 vRound;                  // a sprite's: across it, up it
+#endif
 uniform vec4 uMisc;              // point lights, haze start, haze end, shadow texel
 layout(location = 0) out vec4 oLit;
 layout(location = 1) out vec4 oMat;
@@ -325,7 +336,7 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
         float d = max(length(to), 1.0), r = uLampEtc[k].x;
         if (d >= r)
             continue;
-        float face = obj ? 0.7 : clamp(0.75 * dot(n, to / d) + 0.25, 0.0, 1.0);
+        float face = obj ? clamp(0.62 * dot(n, to / d) + 0.42, 0.0, 1.0) : clamp(0.75 * dot(n, to / d) + 0.25, 0.0, 1.0);
         float near = d / r, fall = (1.0 - near * near) * (1.0 - near * near) / (1.0 + 2.5 * near);
         if (face * fall < 0.004)
             continue;
@@ -426,6 +437,12 @@ vec4 fxSurface(uint kind, uint what)
 
 void main()
 {
+    float open = 1.0;   // the rooms the game doesn't show just now: not there
+    if (uAround.w > 0.7) {
+        open = texture(uRooms, vec2(vWorld.x, vWorld.z - vWorld.y - 0.05) / 1024.0).r;
+        if (open < 0.02)
+            discard;
+    }
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u) {
         vec4 c = fxSurface((vTile >> 15u) & 7u, vTile & 0x7FFFu);
@@ -511,14 +528,26 @@ void main()
     else if (ni == 7)
         n = vec3(0.0, 1.0, 0.0);
 #endif
-    if (!obj && uRoom.y < 0.999)   // dark art, light enough to see
+#if !defined(MODEL)
+    if (obj && ni == 5 && vRound != vec2(0.0)) {
+        // Round as what it shows: across it and up it, with the relief its
+        // own shading draws (lighter is taken to face up and out).
+        vec2 px = floor(vUV) + 0.5;
+        vec2 e = vec2(dFdx(vUV.x) < 0.0 ? -1.0 : 1.0, 0.0);
+        vec4 l_ = tileTexel(vTile, clamp(px - e, 0.5, 7.5)), r_ = tileTexel(vTile, clamp(px + e, 0.5, 7.5));
+        float bump = l_.a > 0.5 && r_.a > 0.5 ? clamp(dot(l_.rgb - r_.rgb, vec3(0.4)), -0.35, 0.35) : 0.0;
+        n = normalize(vec3(0.85 * vRound.x - 0.6 * bump, 0.12 + 0.55 * vRound.y * vRound.y,
+                           sqrt(max(1.0 - 0.72 * vRound.x * vRound.x, 0.1))));
+    }
+#endif
+    if (uRoom.y < 0.999)   // dark art, light enough to see
     {
         vec3 texel = tex.rgb;
         float m = dot(col, vec3(0.3, 0.55, 0.15));   // (what is meant to be black stays so)
-        col *= mix(1.0, pow(max(m, 0.02), uRoom.y - 1.0), smoothstep(0.012, 0.05, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+        col *= mix(1.0, pow(max(m, 0.02), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.05, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
     }
     vec3 L = normalize(uLightDir);
-    float vis = shadowAt(n, L);
+    float vis = (vTile & (1u << 31)) != 0u ? 1.0 : shadowAt(n, L);
     float shade = 1.0 - uDepth.w * (1.0 - vis);
     if (uSky.x > 0.0)
         shade *= 1.0 - uSky.x * cloudAt(vWorld, L, uSky.y);
@@ -540,8 +569,9 @@ void main()
     vec3 light = uAmbient * amb + uKey * max(dot(n, L), 0.0) * shade;
     vec3 rel = light / flat_;
     if (obj)
-        rel = mix(vec3(shade), rel, 0.4);   // sprites: mostly their own shading
-    vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.6 : 1.0));
+        // Sprites have shading of their own: the sun turns it, never burns it.
+        rel = min(mix(vec3(shade), (uAmbient * 1.06 + uKey * max(dot(n, L), 0.0) * 1.35 * shade) / flat_, 0.8), vec3(1.0));
+    vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.85 : 1.0));
     if (uLamps > 0) {
         lit += (col + 0.045) * lampsAt(vWorld, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
         if (!obj)   // the flame itself
@@ -577,7 +607,7 @@ void main()
     if (uWins > 0) {
         float b = beamAt(vWorld);
         lit += (col * 0.95 + 0.03) * vec3(1.0, 0.84, 0.55) * b *
-               (obj ? 0.55 : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
+               (obj ? 0.7 * clamp(0.6 * dot(n, -normalize(uBeam)) + 0.4, 0.0, 1.0) : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
     }
 
     // Point lights where the console drew this pixel (screen row = z - height).
@@ -588,19 +618,36 @@ void main()
     pl *= 1.0 - smoothstep(0.0, 0.15, max(past.x, past.y));
     lit += col * pl * uMisc.x;
 
+    // A fight's spotlights, flashes and spells the console has as color math:
+    // on the ground as it shows them; who stands there is lit by them.
+    float more = 0.0;
+    if (uMathAmt > 0.0) {
+        vec3 m = (texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.004) * uMathAmt;
+        m *= step(vec3(0.012), abs(m));
+        if (obj)
+            lit += col * m * (m.r + m.g + m.b > 0.0 ? 1.1 * clamp(0.5 + 0.7 * n.y, 0.0, 1.0) : 0.6);
+        else
+            lit = max(lit + m, vec3(0.0));
+        more = max(m.r, max(m.g, m.b));
+    }
     if ((vTile & (1u << 28)) != 0u)   // it gives light itself (S3D_SHINE)
-        lit = max(lit, col);
+        lit = obj && uFight > 0.0 ? pow(col, vec3(0.72)) : col;   // (a spell's dim parts too)
 
     // The art stays the art: light makes a pixel no brighter than white
     // paint would be there, eased, and all of its color the same, so the
     // picture's own steps and hues never wash out.
     float full = max(col.r, max(col.g, col.b)), top = max(lit.r, max(lit.g, lit.b));
-    float lim = max(full * 1.08, min(0.42 + 0.95 * full, 0.92)), knee = max(0.65 * lim, full);
+    float lim = obj ? max(full, min(0.2 + 0.92 * full, 0.86)) : max(full * 1.08, min(0.42 + 0.95 * full, 0.92));
+    float knee = max(0.65 * lim, full);
+    if (!obj)
+        lim = max(lim, min(full + more, 1.0));
     if (top > knee)
         lit *= (knee + (lim - knee) * (1.0 - exp((knee - top) / (lim - knee)))) / top;
 
     float dist = length(vWorld - uEye);
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
+    bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
+    lit = nothing ? uAround.rgb : mix(uAround.rgb, lit, open);
     lit *= uDepth.z;   // the console's brightness (fades)
 
     float depth = clamp(0.5 + (dist - uDepth.x) / uDepth.y, 0.0, 1.0);
@@ -615,9 +662,9 @@ void main()
     int ao = ni;
     if (ni == 6)
         ao = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
-    oMat = vec4(0.0, obj ? 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ao, 5) + 1) / 8.0);
+    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ao, 5) + 1) / 8.0);
 #else
-    oMat = vec4(0.0, obj ? 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ni, 5) + 1) / 8.0);
+    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, cls / 8.0, obj || ni == 7 || nothing ? 0.0 : float(min(ni, 5) + 1) / 8.0);
 #endif
 }
 #endif

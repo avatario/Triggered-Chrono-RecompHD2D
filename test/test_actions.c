@@ -284,7 +284,10 @@ static void test_families(void)
         {0x28de, 0x1205, "Steam Deck", GLYPHS_STEAM_DECK, 0},
         {0x28de, 0x1102, "Steam Controller", GLYPHS_STEAM_CONTROLLER, 0},
         {0x28de, 0x1142, "Steam Controller", GLYPHS_STEAM_CONTROLLER, 0},
-        {0x28de, 0x1302, "Steam Controller", GLYPHS_STEAM_DECK, 0},   /* 2026 model */
+        {0x28de, 0x1302, "Steam Controller", GLYPHS_STEAM_CONTROLLER_2, 0},   /* 2025 model */
+        {0x28de, 0x1304, "Steam Controller", GLYPHS_STEAM_CONTROLLER_2, 0},   /* its dongle */
+        {0x2dc8, 0x310b, "8BitDo Ultimate 2 Wireless Controller", GLYPHS_8BITDO, 0},
+        {0x2dc8, 0x6012, "8BitDo Ultimate 2 Wireless", GLYPHS_8BITDO, 0},
         {0x28de, 0x11ff, "Steam Virtual Gamepad", GLYPHS_XBOX, 0},
         {0x28de, 0x11ff, "Steam Virtual Gamepad", GLYPHS_STEAM_DECK, 1},   /* on a Deck */
         {0x045e, 0x0b12, "Xbox Series X Controller", GLYPHS_XBOX, 0},

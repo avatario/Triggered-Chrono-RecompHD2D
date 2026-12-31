@@ -201,7 +201,8 @@ set_source_files_properties(frontend/packs/codecs.c PROPERTIES COMPILE_OPTIONS "
 target_link_libraries(ct_packs PUBLIC m)
 # port: HD text (frontend/hdtext.h): the player's font over the game's text
 # boxes; stb_truetype's implementation in hdtext_ttf.c, without our warnings.
-add_library(ct_hdtext STATIC frontend/hdtext.c frontend/hdtext_ttf.c)
+add_library(ct_hdtext STATIC frontend/hdtext.c frontend/hdtext_ttf.c
+    frontend/hdui.c)   # port: the game's interface as real elements (hdui.h)
 target_include_directories(ct_hdtext PUBLIC frontend runtime PRIVATE third_party/stb)
 target_compile_options(ct_hdtext PRIVATE ${CT_WARN})
 set_source_files_properties(frontend/hdtext_ttf.c PROPERTIES COMPILE_OPTIONS "-w")
@@ -238,6 +239,24 @@ if(SDL2_FOUND)
         target_sources(ct_input PRIVATE ${CT_GLYPHS_GEN})
         target_include_directories(ct_input PRIVATE ${CMAKE_BINARY_DIR}/glyphs_gen)
         target_compile_definitions(ct_input PRIVATE CT_GLYPHS_DATA)
+    endif()
+
+    # port: the interface's font (hdui.h), built in.
+    if(NOT CT_ANDROID)
+        set(CT_UIFONT_GEN ${CMAKE_BINARY_DIR}/glyphs_gen/ui_font_data.h)
+        set(CT_UIFONT ${CMAKE_SOURCE_DIR}/third_party/fonts/Convergence-Regular.ttf)
+        add_custom_command(
+            OUTPUT ${CT_UIFONT_GEN}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/glyphs_gen
+            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/embed_bin.py
+                    ${CT_UIFONT_GEN} ui_font_data ${CT_UIFONT}
+            DEPENDS ${CT_UIFONT} ${CMAKE_SOURCE_DIR}/tools/embed_bin.py
+            COMMENT "interface font"
+            VERBATIM)
+        target_sources(ct_input PRIVATE ${CT_UIFONT_GEN} frontend/ui_font.c)
+        target_compile_definitions(ct_input PRIVATE CT_UI_FONT)
+    else()
+        target_sources(ct_input PRIVATE frontend/ui_font.c)
     endif()
 
     # chrono-recomp: HD-2D renderer (frontend/hd2d), OpenGL 3.3 / ES 3.0

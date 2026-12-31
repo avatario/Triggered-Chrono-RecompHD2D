@@ -41,6 +41,7 @@ enum {
 /* The field loop's NMI handler (JML $C0EA63) is installed while it runs;
    battles, menus, the world map and the title install their own. */
 static const uint8_t field_nmi[4] = {0x5C, 0x63, 0xEA, 0xC0};
+static const uint8_t battle_nmi[4] = {0x5C, 0x7C, 0xE7, 0xD1};
 
 /* BG character bases while the field runs ($210B = $11, $210C = $05). */
 enum { CHR_BG12 = 0x1000, CHR_BG3 = 0x5000 };
@@ -338,11 +339,158 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
     }
 }
 
+/* A battle is fought where the field's camera stopped: the map's tiles and
+   palettes stay in video memory, but its grids in WRAM are written over, so
+   the last field scene is kept for it. The fighters (0-2 the party, 3-10 the
+   enemies) have their foot points on the screen in two tables; which OAM
+   entries are whose is told by where they are. */
+enum { FIGHTERS = 11, FIGHTER_X = 0x1D0C, FIGHTER_Y = 0x1D23 };
+static ct_scene field_scene;
+static int have_field;
+
+static int piece_box(const ct_scene *out, int e, int *x, int *y)
+{
+    unsigned hi = out->oam[0x100 + e / 8] >> (2 * (e % 8)), w0 = out->oam[2 * e];
+    int size = out->obj_size[(hi >> 1) & 1];
+    *x = (int)(w0 & 0xFF) - ((hi & 1) ? 256 : 0);
+    *y = (int)(w0 >> 8);
+    if (*y >= 224 && *y + size > 256)
+        *y -= 256;   /* over the top edge */
+    return *y < 224 && *x + size > 0 && (*x || *y) ? size : 0;
+}
+
+static int battle_scene(const uint8_t *w, ct_scene *out)
+{
+    if (!have_field || u16at(w, LOCATION) != field_scene.map_id || !out->oam)
+        return -1;
+    ct_scene con = *out;   /* the console's side, filled by the engine */
+    *out = field_scene;
+    out->vram = con.vram;
+    out->cgram = con.cgram;
+    out->oam = con.oam;
+    memcpy(out->obj_chr, con.obj_chr, sizeof out->obj_chr);
+    memcpy(out->obj_size, con.obj_size, sizeof out->obj_size);
+    out->brightness = con.brightness;
+    out->iris = 0;
+    out->battle = 1;
+    out->overlay_w = out->overlay_h = 0;   /* (its layer is the windows' now) */
+    out->player = 0xFF;
+    out->n_objects = FIGHTERS;
+    memset(out->object, 0, sizeof out->object);
+    int fx[FIGHTERS], fy[FIGHTERS], on[FIGHTERS];
+    for (int k = 0; k < FIGHTERS; k++) {
+        fx[k] = w[FIGHTER_X + k];
+        fy[k] = w[FIGHTER_Y + k];
+        on[k] = fx[k] || fy[k];
+        out->object[k].x = out->camera_x + fx[k];
+        out->object[k].y = out->camera_y + fy[k];
+        out->object[k].facing = 0xFF;
+    }
+    /* Entries that touch, in the same colors, are one picture. */
+    int group[128], bx[128], by[128], bs[128];
+    for (int e = 0; e < 128; e++) {
+        bs[e] = piece_box(out, e, &bx[e], &by[e]);
+        group[e] = e;
+    }
+    for (int moved = 1; moved;) {
+        moved = 0;
+        for (int a = 0; a < 128; a++)
+            for (int b = a + 1; bs[a] && b < 128; b++) {
+                if (!bs[b] || group[a] == group[b] ||
+                    ((out->oam[2 * a + 1] ^ out->oam[2 * b + 1]) & 0x0E00) ||
+                    bx[a] > bx[b] + bs[b] || bx[b] > bx[a] + bs[a] ||
+                    by[a] > by[b] + bs[b] || by[b] > by[a] + bs[a])
+                    continue;
+                group[a] = group[b] = group[a] < group[b] ? group[a] : group[b];
+                moved = 1;
+            }
+    }
+    for (int g = 0; g < 128; g++) {
+        int x0 = 999, y0 = 999, x1 = -999, y1 = -999, whose[FIGHTERS], n = 0;
+        for (int e = 0; e < 128; e++)
+            if (bs[e] && group[e] == g) {
+                x0 = bx[e] < x0 ? bx[e] : x0;
+                y0 = by[e] < y0 ? by[e] : y0;
+                x1 = bx[e] + bs[e] > x1 ? bx[e] + bs[e] : x1;
+                y1 = by[e] + bs[e] > y1 ? by[e] + bs[e] : y1;
+            }
+        if (x1 < x0)
+            continue;
+        /* The fighters standing in it; else the nearest one it is by (a
+           weapon, a number over a head); else a thing of its own. */
+        for (int k = 0; k < FIGHTERS; k++)
+            if (on[k] && fx[k] > x0 && fx[k] < x1 && fy[k] > y0 + 8 && fy[k] <= y1 + 8)
+                whose[n++] = k;
+        if (!n) {
+            int best = 1 << 30;
+            for (int k = 0; k < FIGHTERS; k++) {
+                int dx = (x0 + x1) / 2 - fx[k], dy = (y0 + y1) / 2 - (fy[k] - 16);
+                if (on[k] && dx * dx + dy * dy < best && dx * dx + dy * dy < 40 * 40) {
+                    best = dx * dx + dy * dy;
+                    whose[0] = k;
+                    n = 1;
+                }
+            }
+        }
+        /* An attack's pictures, a spell's (their own characters, in two sets
+           of colors), and the numbers and markers: things of their own, by
+           whoever they are at, in their full colors. */
+        unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = out->oam[2 * g + 1] >> 9 & 7;
+        int made = chr >= 0x100 && (pal == 0 || pal == 4);
+        if (made && out->n_objects < CT_SCENE_MAX_OBJECTS) {
+            ct_scene_object *o = &out->object[out->n_objects];
+            o->x = out->camera_x + (x0 + x1) / 2;
+            o->y = n ? out->object[whose[0]].y + 1 : out->camera_y + y1;
+            o->facing = 0xFF;
+            o->fx = CT_FX_SHINE;
+            o->lights = chr < 0x190;
+            whose[0] = out->n_objects++;
+            n = 1;
+        }
+        if (!n) {
+            if (out->n_objects >= CT_SCENE_MAX_OBJECTS)
+                continue;
+            whose[n++] = out->n_objects;
+            ct_scene_object *o = &out->object[out->n_objects++];
+            o->x = out->camera_x + (x0 + x1) / 2;
+            o->y = out->camera_y + y1;
+            o->facing = 0xFF;
+        }
+        for (int e = 0; e < 128; e++) {
+            if (!bs[e] || group[e] != g)
+                continue;
+            int k = whose[0];
+            for (int j = 1, best = -1; n > 1 && j <= n; j++) {   /* two in one: each to its nearest */
+                int i = whose[j - 1], dx = bx[e] + bs[e] / 2 - fx[i], dy = by[e] + bs[e] / 2 - (fy[i] - 14);
+                int d = dx * dx + dy * dy;
+                if (best < 0 || d < best) {
+                    best = d;
+                    k = i;
+                }
+            }
+            ct_scene_object *o = &out->object[k];
+            if (o->n_pieces < CT_SCENE_MAX_PIECES)
+                o->piece[o->n_pieces++] = (uint8_t)e;
+        }
+    }
+    /* Someone all in the flash's colors is lit up. */
+    for (int k = 0; k < FIGHTERS; k++) {
+        ct_scene_object *o = &out->object[k];
+        int flash = o->n_pieces > 0;
+        for (int j = 0; j < o->n_pieces; j++)
+            flash &= (out->oam[2 * o->piece[j] + 1] >> 9 & 7) == 4;
+        o->fx = flash ? CT_FX_SHINE : CT_FX_NONE;
+    }
+    return 0;
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
     out->mode = CT_SCENE_OTHER;
     n_slots = 0;
+    if (!memcmp(w + NMI_VECTOR, battle_nmi, sizeof battle_nmi))
+        return battle_scene(w, out);
     if (memcmp(w + NMI_VECTOR, field_nmi, sizeof field_nmi))
         return ct_world_scene(out);   /* the world map, or nothing */
     unsigned mw = w[L1_W] > w[L2_W] ? w[L1_W] : w[L2_W];
@@ -450,6 +598,8 @@ int ct_game_scene(ct_scene *out)
     if (out->oam)
         join_pieces(out);
     whole_objects(w, out);
+    field_scene = *out;
+    have_field = 1;
     return 0;
 }
 

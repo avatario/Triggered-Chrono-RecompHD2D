@@ -43,3 +43,16 @@ int ct_module_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
 {
     return ct_game_pose ? ct_game_pose(obj, out, rgba, max) : -1;
 }
+
+/* The interface (module.h ct_module_ui_fn), likewise. */
+__attribute__((weak)) int ct_game_ui(ct_ui_tile *t, int n);
+__attribute__((weak)) int ct_game_ui_line(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max);
+__attribute__((visibility("default"))) int ct_module_ui(ct_ui_tile *t, int n);
+__attribute__((visibility("default"))) int ct_module_ui_line(const uint8_t *px, int w, int stride,
+                                                             ct_text_glyph *g, int max);
+
+int ct_module_ui(ct_ui_tile *t, int n) { return ct_game_ui ? ct_game_ui(t, n) : CT_UI_SCENE; }
+int ct_module_ui_line(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max)
+{
+    return ct_game_ui_line ? ct_game_ui_line(px, w, stride, g, max) : -1;
+}

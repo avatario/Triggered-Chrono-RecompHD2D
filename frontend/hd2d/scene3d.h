@@ -36,6 +36,10 @@
 #define S3D_PART        (1u << 27)   /* bits 0-17 are a tile of ct_scene.part_chr, in its
                                         object's own colors (part_pal), not a VRAM tile */
 #define S3D_SHINE       (1u << 28)   /* gives light: as bright as its colors in any dark */
+#define S3D_BODY        (1u << 29)   /* a fighter without the effect drawn into its picture, */
+#define S3D_EFFECT      (1u << 30)   /* and that effect alone (its colors from S3D_FX_COLOR) */
+#define S3D_FX_COLOR    13
+#define S3D_ALONE       (1u << 31)   /* always lit: nothing darkens it, not its own other half */
 /* An effect's quad (S3D_N_WATER with S3D_OBJ, in a room): the palette bits
    say which, the address bits a color or its size (scene3d_fx.c). */
 enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE };
@@ -55,6 +59,7 @@ typedef struct {
     uint32_t tile;
     float near;      /* px towards the eye it counts as for what hides what: it is
                         drawn where it is, over what stands less than that before it */
+    float side, up;  /* a sprite's roundness: -1 to 1 across it, 0 to 1 up it (0, 0: flat) */
 } s3d_vertex;
 
 typedef struct {
@@ -118,6 +123,14 @@ void s3d_set_sprite_hook(s3d_sprite_hook fn, void *user);
    that is one plain tile). Returns 0 when there is none. */
 int s3d_void_color(const ct_scene *s, uint16_t *color);
 
+/* The rooms a map keeps side by side in its void: label[128 * y + x] is
+   tile (x, y)'s, 1.., 0 for the void and for what has no floor in it (it
+   belongs to whatever is near). Rooms less than three tiles apart are one.
+   Returns how many; 0: the map is one place. */
+#define S3D_ROOM_TILES 128
+#define S3D_ROOM_NEVER 255   /* pieces kept in the void to change the map with */
+int s3d_rooms(const ct_scene *s, uint8_t *label);
+
 /* Whether map px (x, y) is in the void just south of a room's floor, where
    the game lets people walk (its walls hide their feet there; the 3D view
    has them stand on nothing). Not the way to an exit. */
@@ -143,6 +156,7 @@ void s3d_fx_begin(const ct_scene *s);
 int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d_mesh *m);
 void s3d_fx_ember(float x, float y, float z, float how_often);
 void s3d_fx_end(s3d_mesh *m);
+void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 /* The bright windows the last s3d_build_map found in the walls (a front's
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */

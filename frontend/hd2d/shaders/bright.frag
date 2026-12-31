@@ -44,5 +44,5 @@ void main()
     float soft = clamp(l - uThreshold + knee, 0.0, 2.0 * knee);
     soft = soft * soft / (4.0 * knee + 1e-4);
     float w = max(soft, l - uThreshold) / max(l, 1e-4);
-    oColor = vec4(c * w * (1.0 - ui), 1.0);
+    oColor = vec4(c * w * (1.0 - ui) * (matAt(vUV).g > 0.9 ? 0.25 : 1.0), 1.0);   // (people don't glow)
 }

@@ -32,6 +32,8 @@ enum {
     GLYPHS_STEAM_DECK,
     GLYPHS_STEAM_CONTROLLER,
     GLYPHS_GAMECUBE,   /* Nintendo's GameCube adapter: text labels only */
+    GLYPHS_STEAM_CONTROLLER_2,   /* the 2025 one: the Deck's buttons */
+    GLYPHS_8BITDO,               /* the Ultimate family: Xbox letters, - and +, L4 R4 PL PR */
     GLYPHS_SETS
 };
 
@@ -53,6 +55,9 @@ const char *glyphs_family_name(int set);         /* "Steam Deck", "Xbox", ... */
 /* The set the messages use: the device last used. */
 void glyphs_use(int set);
 int glyphs_in_use(void);
+/* Always this set, whatever is used (the "Button pictures" setting); -1: go by the device. */
+void glyphs_fix(int set);
+int glyphs_fixed(void);
 
 /* A token's picture in the set in use: GLYPH_PX x GLYPH_PX bytes, or
    NULL (no picture: write *label instead). *label is the button's name

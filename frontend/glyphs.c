@@ -106,6 +106,26 @@ static const glyph_def pads[GLYPHS_SETS - 1][T_COUNT] = {
         {NULL, "R3"}, {NULL, "D-pad"}, {NULL, "P1"}, {NULL, "P2"}, {NULL, "P3"}, {NULL, "P4"},
         {NULL, "Misc"}, {NULL, "Touchpad"},
     },
+    [GLYPHS_STEAM_CONTROLLER_2 - 1] = {   /* SDL 3's SDL_hidapi_steam_triton.c */
+        {"steamdeck_button_a", "A"}, {"steamdeck_button_b", "B"}, {"steamdeck_button_x", "X"},
+        {"steamdeck_button_y", "Y"}, {"steamdeck_button_view", "View"},
+        {"steamdeck_button_options", "Menu"}, {"steamdeck_button_guide", "Steam"},
+        {"steamdeck_button_l1", "L1"}, {"steamdeck_button_r1", "R1"},
+        {"steamdeck_button_l2", "L2"}, {"steamdeck_button_r2", "R2"},
+        {"steamdeck_stick_l_press", "L3"}, {"steamdeck_stick_r_press", "R3"},
+        {"steamdeck_dpad", "D-pad"},
+        {"steamdeck_button_r4", "R4"}, {"steamdeck_button_l4", "L4"},
+        {"steamdeck_button_r5", "R5"}, {"steamdeck_button_l5", "L5"},
+        {"steamdeck_button_quickaccess", "..."}, {"steamdeck_trackpad", "Trackpad"},
+    },
+    [GLYPHS_8BITDO - 1] = {   /* SDL 3's SDL_hidapi_8bitdo.c; its letters are where an Xbox pad's are */
+        {"xbox_button_a", "A"}, {"xbox_button_b", "B"}, {"xbox_button_x", "X"},
+        {"xbox_button_y", "Y"}, {"switch_button_minus", "-"}, {"switch_button_plus", "+"},
+        {"switch_button_home", "Home"}, {"xbox_lb", "LB"}, {"xbox_rb", "RB"}, {"xbox_lt", "LT"},
+        {"xbox_rt", "RT"}, {"xbox_stick_l_press", "L3"}, {"xbox_stick_r_press", "R3"},
+        {"xbox_dpad", "D-pad"}, {"8bitdo_r4", "R4"}, {"8bitdo_l4", "L4"}, {"8bitdo_pr", "PR"},
+        {"8bitdo_pl", "PL"}, {NULL, "Share"}, {NULL, "Touchpad"},
+    },
 };
 
 /* With the keyboard in use: the key doing what a controller button does
@@ -118,7 +138,7 @@ static const char *const keyboard_for[T_COUNT] = {
 
 static const char *const family_names[GLYPHS_SETS] = {
     "keyboard", "Xbox", "PlayStation", "Nintendo Switch", "Steam Deck", "Steam Controller",
-    "GameCube",
+    "GameCube", "Steam Controller 2025", "8BitDo",
 };
 
 int glyphs_family(int type, uint16_t vendor, uint16_t product, const char *name, int on_deck)
@@ -141,7 +161,7 @@ int glyphs_family(int type, uint16_t vendor, uint16_t product, const char *name,
         case 0x1302: case 0x1303: case 0x1304: case 0x1305:
             /* the 2026 Steam Controller (and its dongles): the Deck's
                layout, L4 / L5 / R4 / R5 included */
-            return GLYPHS_STEAM_DECK;
+            return GLYPHS_STEAM_CONTROLLER_2;
         case 0x1101: case 0x1102: case 0x1105: case 0x1106: case 0x1142: case 0x1201:
         case 0x1202:
             return GLYPHS_STEAM_CONTROLLER;
@@ -149,6 +169,10 @@ int glyphs_family(int type, uint16_t vendor, uint16_t product, const char *name,
             break;
         }
     }
+    /* 8BitDo, in any of its modes that keeps its own ID, or by name (in Switch mode
+       it says it is a Pro Controller, and its letters are then the Switch's) */
+    if (vendor == 0x2dc8 || (name && (strstr(name, "8BitDo") || strstr(name, "8Bitdo"))))
+        return GLYPHS_8BITDO;
     switch (type) {
     case SDL_CONTROLLER_TYPE_PS3:
     case SDL_CONTROLLER_TYPE_PS4:
@@ -202,9 +226,21 @@ void glyphs_use(int set)
         in_use = set;
 }
 
+static int fixed = -1;
+
+void glyphs_fix(int set)
+{
+    fixed = set >= 0 && set < GLYPHS_SETS ? set : -1;
+}
+
+int glyphs_fixed(void)
+{
+    return fixed;
+}
+
 int glyphs_in_use(void)
 {
-    return in_use;
+    return fixed >= 0 ? fixed : in_use;
 }
 
 int glyphs_built_in(void)
@@ -331,5 +367,5 @@ const uint8_t *glyphs_lookup_in(int set, const char *token, const char **label)
 
 const uint8_t *glyphs_lookup(const char *token, const char **label)
 {
-    return glyphs_lookup_in(in_use, token, label);
+    return glyphs_lookup_in(glyphs_in_use(), token, label);
 }
