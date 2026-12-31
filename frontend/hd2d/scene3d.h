@@ -35,7 +35,11 @@
 #define S3D_ENTRY_MASK  0x3FFFFu
 #define S3D_PART        (1u << 27)   /* bits 0-17 are a tile of ct_scene.part_chr, in its
                                         object's own colors (part_pal), not a VRAM tile */
-/* Bits 28-31 are free, for asset packs: a pack's sampling hook (the
+#define S3D_SHINE       (1u << 28)   /* gives light: as bright as its colors in any dark */
+/* An effect's quad (S3D_N_WATER with S3D_OBJ, in a room): the palette bits
+   say which, the address bits a color or its size (scene3d_fx.c). */
+enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE };
+/* Bits 29-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
    per tile, palette) or by a flag of its own set from s3d_set_cell_hook. */
@@ -64,6 +68,7 @@ typedef struct {
     int hmax;        /* wall height cap, cells */
     float stretch;   /* sprite billboards' height per screen px (upright things
                         look shorter from above than the floor does) */
+    int fx;          /* effects made of 3D things (else their own pictures) */
     int guess;       /* build maps without shapes tile by tile too (else by cells) */
 } s3d_params;
 
@@ -130,6 +135,15 @@ float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
    nothing to tell by). */
 float s3d_art_level(const ct_scene *s);
 
+/* Effects (scene3d_fx.c), built by s3d_build_sprites into its mesh: begin,
+   each object with an fx (1: done, its pictures aren't wanted) standing at
+   z on a floor y high, an ember off a flame now and then, end. Then the
+   light they give, k from 0 until it returns 0. */
+void s3d_fx_begin(const ct_scene *s);
+int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d_mesh *m);
+void s3d_fx_ember(float x, float y, float z, float how_often);
+void s3d_fx_end(s3d_mesh *m);
+int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 /* The bright windows the last s3d_build_map found in the walls (a front's
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */
 #define S3D_MAX_WINDOWS 64

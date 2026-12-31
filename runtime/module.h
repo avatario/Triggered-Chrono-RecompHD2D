@@ -147,7 +147,16 @@ typedef struct {
         int8_t dx, dy;
         uint8_t prio;        /* as an OAM entry's priority, 0-3 */
     } part[CT_SCENE_MAX_PARTS];
+    uint8_t fx;              /* CT_FX_*: an effect, not a thing */
+    uint8_t fx_step;         /* which picture of its animation shows */
 } ct_scene_object;
+
+/* What an effect's object shows, for a view that can do better than its
+   pictures. */
+enum { CT_FX_NONE, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, lightning) */
+       CT_FX_ORB, CT_FX_GATE, CT_FX_GATE_LOW,   /* a small time gate; a big one, its lower half */
+       CT_FX_FLAME, CT_FX_FIRE, CT_FX_BLAST, CT_FX_BLAST_BIG, CT_FX_ROCKET, CT_FX_ROCKET_GOLD,
+       CT_FX_SPLASH };
 
 /* Something in the map's picture that gives light: a torch, a hearth, a lamp. */
 typedef struct {
@@ -187,6 +196,8 @@ typedef struct {
     uint16_t obj_chr[2];     /* VRAM word address of OBJ tiles 0 and 256 */
     uint8_t obj_size[2];     /* small and large OBJ size, px */
     uint8_t brightness;      /* 0-15; 0 also in forced blank */
+    uint8_t iris;            /* the radius of a round window cut in both layers (px), 0: none:
+                                it shows the sprites the console draws behind them */
     /* Filled by the module, CT_SCENE_WORLD only (ABI 7); overlay_w to
        overlay_y also with CT_SCENE_FIELD (ABI 10), where the console's
        color math says how layer 2 is blended. */

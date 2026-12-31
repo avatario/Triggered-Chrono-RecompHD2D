@@ -207,6 +207,18 @@ the art hides one behind another; `quads` in `game/ct/shapes.c` names their quar
 **Light.** What the scene says of a place (`ct_scene.sky`, `water`, `mood`, `lamp[]`, from
 `game/ct/scene.c`'s tables by tileset) decides how it is lit:
 
+**Effects.** Some objects are not things but effects, and the module says so
+(`ct_scene_object.fx`, by NPC sprite id). `scene3d_fx.c` replaces their
+pictures: time gates are turning balls, fires are volumes (both drawn by
+`fxSurface` in scene3d.frag, in a few flat colors on pixels of the console's
+size), and explosions, fireworks and splashes throw out small cubes that fall
+and burn out. They light what is around them. Sparkles and lightning keep
+their pictures but shine in the dark. A big gate opens as far as the round
+window the console cuts in the scenery (`ct_scene.iris`), and an effect at
+priority 0 is behind everything, so it isn't shown. `CT_HD2D_3D=fx=0` gives
+the console's pictures back. No light makes a pixel much brighter than its own
+color: the last step of scene3d.frag eases it off.
+
 - *Outdoors* soft clouds drift over: their shadows go over ground, walls and roofs, and shafts
   of sun stand in the air between them (`rays.frag`, half size, a march through the shadow map).
 - *Windows* (the bright tiles a map has in its walls) let the sun in: a patch with the bars'

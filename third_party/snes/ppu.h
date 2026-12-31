@@ -186,6 +186,9 @@ void ppu_free(Ppu* ppu);
 void ppu_reset(Ppu* ppu);
 void ppu_handleVblank(Ppu* ppu);
 void ppu_runLine(Ppu* ppu, int line);
+/* ct-recomp: per line of the picture, how many pixels of both BG1 and BG2 a
+   window cuts away on the main screen (an iris that shows what is behind). */
+extern uint8_t ppu_cut_width[240];
 void ppu_drawTo(Ppu *ppu, int x);   // ct-recomp: draw the current line up to pixel x (exclusive)
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);

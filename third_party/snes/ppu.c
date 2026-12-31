@@ -211,7 +211,24 @@ static inline void ClearBackdrop(PpuPixelPrioBufs *buf) {
 }
 
 
+uint8_t ppu_cut_width[240];   // ct-recomp
+
+static uint8_t cut_width(const Ppu *ppu) {
+  if ((ppu->screenWindowed[0] & 3) != 3)
+    return 0;
+  int w = 0;
+  for (int k = 0; k < 2; k++) {   // each window: on for both layers, its inside
+    int on = 2 << (2 * k), inv = 1 << (2 * k), f1 = ppu->windowsel & 15, f2 = ppu->windowsel >> 4 & 15;
+    int l = k ? ppu->window2left : ppu->window1left, r = k ? ppu->window2right : ppu->window1right;
+    if ((f1 & on) && (f2 & on) && !(f1 & inv) && !(f2 & inv) && r > l && r - l > w)
+      w = r - l;
+  }
+  return w;
+}
+
 void ppu_runLine(Ppu *ppu, int line) {
+  if (line > 0 && line <= 240)
+    ppu_cut_width[line - 1] = cut_width(ppu);
   ppu_drawTo(ppu, 256);   // ct-recomp: finish the previous line
   ppu->drawX = 256;
   if(line != 0) {

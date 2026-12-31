@@ -510,7 +510,7 @@ static struct {
         float wtilt, wzoom;
         int marks;
         /* The light: clouds' shadows, sun rays, bounced light, water, lava (0: off). */
-        float clouds, rays, bounce, water, lava, lamps;
+        float clouds, rays, bounce, water, lava, lamps, fx;
         target air;   /* rays.frag's, half the render size */
     } s3;
     /* port: asset packs: the atlas (array texture), its entries (two
@@ -1558,7 +1558,7 @@ static void s3d_params_init(void)
     g.s3.wtilt = user_wtilt;   /* the world map's camera (port: hd2d_set_world_camera) */
     g.s3.wzoom = user_wzoom;
     g.s3.marks = 0;      /* world map entrance marks */
-    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = 1.0f;
+    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = 1.0f;
     /* CT_HD2D_3D=tilt=40,fov=30,zoom=0.75,hmax=3,stretch=1.2,aoradius=12 overrides them,
        and wtilt=,wzoom=,marks=1 for the world map. */
     const char *e = getenv("CT_HD2D_3D");
@@ -1583,6 +1583,7 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "bounce")) g.s3.bounce = v;
             else if (!strcmp(key, "water")) g.s3.water = v;
             else if (!strcmp(key, "lamps")) g.s3.lamps = v;
+            else if (!strcmp(key, "fx")) g.s3.fx = v;
             else if (!strcmp(key, "lava")) g.s3.lava = v;
             p += n;
         } else {
@@ -1923,9 +1924,30 @@ static void place_lamps(const ct_scene *sc)
     }
 }
 
+/* Among the nearest MAX_LAMPS: a light at pos, q its distance squared. */
+static void add_lamp(float *d, float q, const float *pos, const float *c, float on, float reach, float flame)
+{
+    if (n_lit == MAX_LAMPS && q >= d[MAX_LAMPS - 1])
+        return;
+    int j = n_lit < MAX_LAMPS ? n_lit++ : MAX_LAMPS - 1;
+    for (; j > 0 && d[j - 1] > q; j--) {
+        d[j] = d[j - 1];
+        memcpy(lamp_pos[j], lamp_pos[j - 1], sizeof lamp_pos[j]);
+        memcpy(lamp_col[j], lamp_col[j - 1], sizeof lamp_col[j]);
+        memcpy(lamp_etc[j], lamp_etc[j - 1], sizeof lamp_etc[j]);
+    }
+    d[j] = q;
+    memcpy(lamp_pos[j], pos, sizeof lamp_pos[j]);
+    for (int i = 0; i < 3; i++)
+        lamp_col[j][i] = c[i] * on;
+    lamp_etc[j][0] = reach;
+    lamp_etc[j][1] = flame;
+    lamp_etc[j][2] = 0;
+}
 static void light_lamps(const ct_scene *sc, const float *at)
 {
     float d[MAX_LAMPS];
+    int fixed = 0;   /* (a burst's flash must not dim the room) */
     n_lit = 0;
     if (sc->mode == CT_SCENE_FIELD && g.s3.lamps > 0) {
         for (int k = 0; k < sc->n_lamps && k < CT_SCENE_MAX_LAMPS; k++) {
@@ -1940,22 +1962,18 @@ static void light_lamps(const ct_scene *sc, const float *at)
             float t = (float)(g.frame % 360000u) / 60.0f, h = (float)k * 1.7f;
             if (sc->lamp[k].flicker)   /* slow breathing and a little quick shiver */
                 on *= 0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h) * sinf(t * 3.1f + h);
-            int j = n_lit < MAX_LAMPS ? n_lit++ : MAX_LAMPS - 1;
-            for (; j > 0 && d[j - 1] > q; j--) {
-                d[j] = d[j - 1];
-                memcpy(lamp_pos[j], lamp_pos[j - 1], sizeof lamp_pos[j]);
-                memcpy(lamp_col[j], lamp_col[j - 1], sizeof lamp_col[j]);
-                memcpy(lamp_etc[j], lamp_etc[j - 1], sizeof lamp_etc[j]);
-            }
-            d[j] = q;
-            memcpy(lamp_pos[j], lamp_at[k], sizeof lamp_pos[j]);
-            for (int i = 0; i < 3; i++)
-                lamp_col[j][i] = c[i] * on;
-            lamp_etc[j][0] = (float)sc->lamp[k].reach;
-            lamp_etc[j][1] = lamp_etc[j][2] = 0;
+            /* embers only off fires that are red: not a green flame, not a lamp's glass */
+            add_lamp(d, q, lamp_at[k], c, on, (float)sc->lamp[k].reach,
+                     sc->lamp[k].flicker && c[0] > 1.25f * c[1] ? 1.0f : 0.0f);
+        }
+        fixed = n_lit;
+        float pos[3], c[3], reach;   /* and the effects' */
+        for (int k = 0; g.s3.fx > 0 && s3d_fx_light(k, pos, c, &reach); k++) {
+            float dx = pos[0] - at[0], dz = pos[2] - at[2];
+            add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky ? 0.8f : 1.0f), reach, 0);
         }
     }
-    float want = n_lit ? sc->sky ? 0.45f : 1.0f : 0.0f, lift = 1.0f;
+    float want = fixed ? sc->sky ? 0.45f : 1.0f : 0.0f, lift = 1.0f;
     lamp_amt += (want - lamp_amt) * 0.08f;
     if (sc->mode == CT_SCENE_FIELD) {
         float m = s3d_art_level(sc);
@@ -2094,6 +2112,10 @@ static void s3d_update(const ct_scene *sc)
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, sc->overlay_h,
                               GL_RED_INTEGER, GL_UNSIGNED_SHORT, sc->layer[2].tiles);
     } else {
+        p.fx = g.s3.fx > 0;
+        for (int k = 0; k < n_lit && p.fx; k++)   /* last frame's flames */
+            if (lamp_etc[k][1] > 0)
+                s3d_fx_ember(lamp_pos[k][0], lamp_pos[k][1], lamp_pos[k][2] - 3.0f, 0.03f);
         s3d_build_sprites(sc, &p, &g.s3.spr);
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;

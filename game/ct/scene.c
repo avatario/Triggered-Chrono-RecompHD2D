@@ -273,6 +273,23 @@ static int far_step(const uint8_t *w, unsigned i)
     return far_anim[i].step;
 }
 
+/* The effects among the NPC sprites (by id, $1101). Smoke, dust, stars that
+   fall and the like stay as they are drawn. */
+static uint8_t effect_of(const uint8_t *w, unsigned i)
+{
+    static const uint8_t what[256] = {
+        [0x56] = CT_FX_SHINE,       /* lightning about a gate */
+        [0x57] = CT_FX_GATE, [0x58] = CT_FX_GATE_LOW, [0x97] = CT_FX_ORB,
+        [0x70] = CT_FX_SHINE, [0x71] = CT_FX_SHINE, [0x79] = CT_FX_SHINE,   /* sparkles */
+        [0x7C] = CT_FX_SHINE, [0x7F] = CT_FX_SHINE, [0x88] = CT_FX_SHINE, [0x96] = CT_FX_SHINE,
+        [0xAB] = CT_FX_SHINE, [0xAD] = CT_FX_SHINE, [0xE7] = CT_FX_SHINE,
+        [0x72] = CT_FX_FLAME, [0x73] = CT_FX_FIRE,
+        [0x74] = CT_FX_BLAST, [0x75] = CT_FX_BLAST_BIG,
+        [0x80] = CT_FX_SPLASH, [0x81] = CT_FX_ROCKET_GOLD, [0xD6] = CT_FX_ROCKET,
+    };
+    return w[OBJ_TYPE + 2 * i] == 4 ? what[w[OBJ_TYPE + 1 + 2 * i]] : CT_FX_NONE;
+}
+
 /* The objects the console's screen cuts off or doesn't show (its OAM has
    only what is on it): their whole pictures, from the source graphics.
    The 3D view shows more of the map than the console. */
@@ -286,6 +303,10 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         ct_scene_object *ob = &out->object[k];
         unsigned i = (unsigned)slot_of[k], o = 2 * i;
         int step = far_step(w, i);
+        ob->fx = effect_of(w, i);
+        ob->fx_step = step >= 0 ? (uint8_t)step : w[OBJ_ANIM_STEP + o];
+        if (ob->fx_step == 0xFF)   /* (it wraps) */
+            ob->fx_step = 0;
         if (!w[OBJ_DRAWN + o] || (w[OBJ_DRAWN + o] & 0x80))
             continue;
         ct_sprite_info in;
@@ -298,7 +319,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
             unsigned pr = w[OBJ_PRIO + o + !in.piece[j].top] >> 4 & 3;
             ob->part[j].dx = (int8_t)in.piece[j].dx;
             ob->part[j].dy = (int8_t)in.piece[j].dy;
-            ob->part[j].prio = (uint8_t)(pr ? pr : 2);   /* never set: not shown yet */
+            ob->part[j].prio = (uint8_t)(pr || (w[OBJ_ACTIVE + o] & 0x80) ? pr : 2);   /* never set: not shown yet */
             for (int t = 0; t < 4; t++)
                 ct_sprite_tile((int)i, in.piece[j].tile[t],
                                &chr[k * CT_SCENE_PART_WORDS + (4 * j + t) * 16]);

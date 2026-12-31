@@ -1520,7 +1520,7 @@ static int map_covers(const ct_scene *s, int mx, int my)
 
 /* Whether entry e's 8x8 tile at screen (x, y) is out of sight on the
    console: priorities 0 and 1 draw under BG1 and BG2, so where the map
-   covers the whole tile nothing of it shows (a mask behind Crono's bed). */
+   covers the whole tile nothing of it shows (a mask behind the hero's bed). */
 static int under_map_at(const ct_scene *s, int prio, int x, int y)
 {
     if (prio > 1)
@@ -1670,7 +1670,7 @@ static int drawn_in(const ct_scene *s, int e, int x, int y)
     return n;
 }
 
-/* The console's cover trick (Crono in bed): a sprite of priority 0 or 1
+/* The console's cover trick (the hero in bed): a sprite of priority 0 or 1
    wins over sprites of later OAM entries, then draws under the map, so the
    map shows where the later sprite would be. Here the map's tiles there
    (the blanket) go in front of object o, in its plane. */
@@ -1802,6 +1802,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     if (s->mode != CT_SCENE_FIELD || !s->oam || !s->vram)
         return 0;
     uint8_t owned[128] = {0};
+    s3d_fx_begin(s);
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
         int parts = o->n_parts && s->part_chr;
@@ -1891,8 +1892,17 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             foot_z += up;
             base_y = up;
         }
+        if (o->fx > CT_FX_SHINE && p->fx &&
+            ((!prio && o->fx != CT_FX_GATE) ||   /* behind it all: not to be seen */
+             s3d_fx_object(s, k, foot_z, base_y, p->stretch, m))) {
+            for (int j = 0; j < o->n_pieces; j++)
+                owned[o->piece[j] & 127] = 1;
+            continue;
+        }
         if (parts) {
             emit_parts(s, m, k, foot_z, base_y, lift, p->stretch);
+            for (int j = v0; j < m->nv && o->fx && p->fx; j++)
+                m->v[j].tile |= S3D_SHINE;
             stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
             continue;
         }
@@ -1916,6 +1926,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
+        for (int j = v0; j < m->nv && o->fx && p->fx; j++)
+            m->v[j].tile |= S3D_SHINE;
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
         if (lying || !shaped)   /* (elsewhere tiles would jump out as someone comes near) */
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
@@ -1929,5 +1941,6 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             continue;
         emit_piece(s, m, e, (float)(s->camera_y + y + size), 0.0f, y + size, 0.0f, p->stretch);
     }
+    s3d_fx_end(m);
     return oom ? -1 : m->ni / 6;
 }

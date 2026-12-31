@@ -47,6 +47,10 @@ int ct_scene_capture(ct_scene *out)
     out->obj_size[0] = sizes[p->objSize & 7][0];
     out->obj_size[1] = sizes[p->objSize & 7][1];
     out->brightness = p->forcedBlank ? 0 : p->brightness;
+    out->iris = 0;
+    for (int y = 0; y < 224; y++)
+        if (ppu_cut_width[y] < 250 && ppu_cut_width[y] / 2 > out->iris)
+            out->iris = (uint8_t)(ppu_cut_width[y] / 2);
     if (scene_fn(out)) {
         out->mode = CT_SCENE_OTHER;
         return -1;
