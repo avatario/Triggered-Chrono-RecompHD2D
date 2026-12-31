@@ -732,6 +732,30 @@ static const uint8_t *boxes_now(void)
         return NULL;   /* the world map: its ground uses those tiles, and it has no boxes */
     for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
         n += mask[k] = (q[k].layer & 7) == 0 && q[k].chr >> 8 == 0x1F;
+    /* BG3 pixels from the map's own third layer (fog, light) are no text:
+       marked 2, never laid flat over the 3D view, which draws them itself. */
+    int fog = 0;
+    static uint8_t is_fog[SCHED_WIDTH * SCHED_HEIGHT];
+    if (sc && sc->mode == CT_SCENE_FIELD && sc->layer[2].present && sc->layer[2].tiles &&
+        sc->overlay_w) {
+        static uint8_t used[0x1000];
+        static uint32_t gen = ~0u;
+        if (gen != sc->map_generation) {
+            gen = sc->map_generation;
+            memset(used, 0, sizeof used);
+            for (int y = 0; y < sc->overlay_h; y++)
+                for (int x = 0; x < sc->overlay_w; x++)
+                    used[((sc->layer[2].chr_base >> 3) +
+                          (sc->layer[2].tiles[y * CT_SCENE_STRIDE + x] & 0x3FF)) & 0xFFF] = 1;
+        }
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            fog += is_fog[k] = (q[k].layer & 7) == 2 && used[q[k].chr >> 3 & 0xFFF];
+    }
+    if (n < 256 && fog) {
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            mask[k] = (uint8_t)(2 * is_fog[k]);
+        return mask;
+    }
     if (n < 256) {
         /* The menus, the name screen and the battle mode question build
            their windows on BG2, from other tiles. No scene there: the
@@ -776,6 +800,9 @@ static const uint8_t *boxes_now(void)
             last = x;
         }
     }
+    for (int k = 0; fog && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        if (is_fog[k] && !mask[k])
+            mask[k] = 2;
     return mask;
 }
 

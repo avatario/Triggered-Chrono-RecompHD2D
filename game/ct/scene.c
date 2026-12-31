@@ -48,6 +48,7 @@ enum { CHR_BG12 = 0x1000, CHR_BG3 = 0x5000 };
 static uint16_t tiles[CT_SCENE_LAYERS][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
 static char shapes[2][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
 static int have_shapes;
+enum { BG3_HOFS = 0x1D8F, BG3_VOFS = 0x1D91 };   /* as BG1_HOFS (docs/SCENE.md A0.5) */
 static ct_scene_cell cells[CT_SCENE_MAX_CELLS * CT_SCENE_MAX_CELLS];
 static uint64_t last_hash;
 static uint32_t generation;
@@ -291,6 +292,17 @@ int ct_game_scene(ct_scene *out)
         };
     }
     out->cells = cells;
+    /* The third layer: fog, light, water in front. As large as the map it
+       lies on it; a smaller one repeats and has its own scroll. */
+    unsigned ow = 2u * w[L1_W + 8], oh = 2u * w[L1_W + 10];
+    out->overlay_w = out->overlay_h = 0;
+    if ((w[L3_ON] & 1) && ow && oh && ow <= CT_SCENE_STRIDE && oh <= CT_SCENE_STRIDE) {
+        out->overlay_w = (uint16_t)ow;
+        out->overlay_h = (uint16_t)oh;
+        int whole = ow >= 2 * mw && oh >= 2 * mh;
+        out->overlay_x = whole ? out->camera_x : (int32_t)u16at(w, BG3_HOFS);
+        out->overlay_y = whole ? out->camera_y : (int32_t)u16at(w, BG3_VOFS);
+    }
 
     /* Objects, and the OAM entries each draws: a field sprite's pieces
        use tiles from its VRAM slot ($0D00: the slot's OAM tile number). */

@@ -1849,6 +1849,12 @@ static uint32_t s3d_empty_hash(const ct_scene *sc)
     return h;
 }
 
+/* The overlay plane, in the sprite mesh after the sprites: the world map's
+   clouds, or a room's third layer (fog, light, water). */
+static int cloud_first, cloud_ni;
+static int fog_ni, fog_mode, fog_main;
+static uint32_t fog_gen, fog_id = ~0u;
+
 static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
 {
     p_glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -1937,15 +1943,33 @@ static void s3d_update(const ct_scene *sc)
         g.s3.have_map = 1;
     }
     if (sc->mode == CT_SCENE_WORLD) {   /* the overlay's tilemap; sprites wait for the camera */
+        fog_id = ~0u;
         bind_tex(0, g.s3.t_overlay);
         if (sc->layer[2].present && sc->layer[2].tiles && sc->overlay_h <= 128)
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, sc->overlay_h,
                               GL_RED_INTEGER, GL_UNSIGNED_SHORT, sc->layer[2].tiles);
     } else {
         s3d_build_sprites(sc, &p, &g.s3.spr);
+        /* its third layer, on a plane over all of the view */
+        g.s3.spr_ni = g.s3.spr.ni;
+        fog_ni = 0;
+        if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
+            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE) {
+            float cx = (float)sc->camera_x + 128.0f, cz = (float)sc->camera_y + 112.0f, r = 1600.0f;
+            float c[4][3] = {{cx - r, 0, cz - r}, {cx + r, 0, cz - r}, {cx - r, 0, cz + r},
+                             {cx + r, 0, cz + r}};
+            if (!s3d_emit_corners(&g.s3.spr, c, 0, 0, 0))
+                fog_ni = 6;
+            if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
+                fog_gen = sc->map_generation;
+                fog_id = sc->map_id;
+                bind_tex(0, g.s3.t_overlay);
+                p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, sc->overlay_h,
+                                  GL_RED_INTEGER, GL_UNSIGNED_SHORT, sc->layer[2].tiles);
+            }
+        }
         p_glBindVertexArray(g.s3.vao[1]);
         s3d_upload(g.s3.vbo[1], g.s3.ebo[1], &g.s3.spr, GL_STREAM_DRAW);
-        g.s3.spr_ni = g.s3.spr.ni;
     }
     /* port: asset packs: which of the map's tiles have replacements */
     g.pack3d_on = g.pack_entries > 0 && g.pack_lookup != NULL;
@@ -1963,7 +1987,6 @@ static void s3d_update(const ct_scene *sc)
    map those of its neighbours the view reaches (s3d_world_view). */
 static int n_copies = 1;
 static float copies[9][2];
-static int cloud_first, cloud_ni;   /* the overlay plane, in the sprite mesh */
 
 static void s3d_draw(int raised_only, int prog)
 {
@@ -1988,6 +2011,9 @@ static void s3d_draw(int raised_only, int prog)
 /* The world map's camera-dependent part: the sprites (snapped to the
    target's pixels, so they need the camera), the overlay plane, and which
    copies of the wrapping map the view reaches. */
+#ifndef GL_ONE_MINUS_SRC_COLOR
+#define GL_ONE_MINUS_SRC_COLOR 0x0301
+#endif
 #define S3D_CLOUD_Y 110.0f
 static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at,
                            const float *up, float fovy, float dist, int pw, int ph)
@@ -2155,7 +2181,8 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
             const uint8_t *row = layers + y * SCHED_WIDTH;
             int n = 0;
             for (int x = 0; x < SCHED_WIDTH; x++)
-                n += (row[x] >> 4) == ui_z && (row[x] & 7) < 4;
+                n += (row[x] >> 4) == ui_z && (row[x] & 7) < 4 &&
+                     !(boxes && boxes[y * SCHED_WIDTH + x] & 2);
             if (n >= 4)
                 text_row[(y + (cy & 7)) >> 3] = 1;
         }
@@ -2338,8 +2365,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     p_glClearColor(0, 0, 0, 0);
     /* port: the models' program gets the same (asset packs) */
-    for (int pass = g.m_ni ? 1 : 0; pass >= 0; pass--) {
-    int P = pass ? P3_MSCENE : world ? P3_WSCENE : P3_SCENE;
+    /* pass -1: a room's third layer over it all, blended as the console does */
+    for (int pass = g.m_ni ? 1 : 0; pass >= (fog_mode && fog_ni ? -1 : 0); pass--) {
+    int P = pass > 0 ? P3_MSCENE : world || pass < 0 ? P3_WSCENE : P3_SCENE;
     p_glUseProgram(g.prog[P]);
     p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
     p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
@@ -2369,6 +2397,32 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform4f(U(P, "uDepth"), dist, dist * 1.6f, bright, 0.55f * s->shadow * a);
     p_glUniform4f(U(P, "uMisc"), s->point_light * a * (0.25f + 0.75f * dark_amt), dist * 1.25f,
                   dist * 3.5f, 1.0f / S3D_SHADOW_SIZE);
+    if (pass < 0) {
+        bind_tex(7, g.s3.t_overlay);
+        p_glUniform1i(U(P, "uPassKind"), fog_main ? 3 : 2);
+        p_glUniform1i(U(P, "uOverlayChr"), sc->layer[2].chr_base);
+        p_glUniform4f(U(P, "uOverlay"), (float)(sc->overlay_x - sc->camera_x),
+                      (float)(sc->overlay_y - sc->camera_y), 8.0f * sc->overlay_w,
+                      8.0f * sc->overlay_h);
+        p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, 0.0f);
+        p_glDisable(GL_DEPTH_TEST);
+        p_glDepthMask(0);
+        p_glEnable(GL_BLEND);
+        if (fog_mode == 3)        /* added */
+            p_glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        else if (fog_mode == 4)   /* taken away: near enough, the color filtered out */
+            p_glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
+        else
+            p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        p_glBindVertexArray(g.s3.vao[1]);
+        p_glDrawElements(GL_TRIANGLES, fog_ni, GL_UNSIGNED_INT,
+                         (const void *)(sizeof(uint32_t) * (size_t)g.s3.spr_ni));
+        p_glBindVertexArray(g.vao);
+        p_glDisable(GL_BLEND);
+        p_glDepthMask(1);
+        p_glEnable(GL_DEPTH_TEST);
+        continue;
+    }
     if (pass) {
         models_draw(P, (const float (*)[2])copies, n_copies);
         continue;
@@ -2516,6 +2570,17 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                    black screen with text), so the 3D view would show a
                    map nobody sees */
                 !(st && !((st->main_enabled | st->sub_enabled) & 3));
+    /* How the console shows a room's third layer: 0 not, 1 as it is, 2 half
+       and half, 3 added, 4 taken away. */
+    fog_mode = fog_main = 0;
+    if (st && sc && sc->mode == CT_SCENE_FIELD && st->mode == 1) {
+        if (st->main_enabled & 4) {
+            fog_main = 1;
+            fog_mode = !(st->math_enabled & 4) || !st->add_subscreen ? 1
+                       : st->half_color ? 2 : st->subtract_color ? 1 : 3;
+        } else if ((st->sub_enabled & 4) && (st->math_enabled & 3) && st->add_subscreen)
+            fog_mode = st->subtract_color ? 4 : st->half_color ? 2 : 3;
+    }
     wide_now = aspect_mode == HD2D_ASPECT_WIDE && want3;
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);

@@ -183,7 +183,8 @@ uniform vec4 uOverlay;
 uniform vec4 uCloud;
 uniform vec2 uCloudClear;        // where it thins out (over the player)
 uniform float uTime;             // seconds
-uniform int uPassKind;           // 0: surfaces, 1: the overlay plane
+uniform int uPassKind;           // 0: surfaces, 1: the overlay plane, 2: a room's, all of it,
+                                 // 3: the same, only its tiles in front
 
 vec4 overlayTexel(vec2 p)
 {
@@ -192,6 +193,8 @@ vec4 overlayTexel(vec2 p)
     uint e = texelFetch(uOverlayMap, t, 0).r;
     uint tile = ((uint(uOverlayChr) + (e & 0x3FFu) * 8u) & 0x7FFFu) | ((e >> 10u) & 7u) << 15u |
                 (1u << 18u);
+    if (uPassKind == 3 && (e & 0x2000u) == 0u)
+        return vec4(0.0);
     vec2 uv = q - vec2(t) * 8.0;
     if ((e & 0x4000u) != 0u)
         uv.x = 8.0 - uv.x;
@@ -235,6 +238,14 @@ float shadowAt(vec3 n, vec3 L)
 void main()
 {
 #ifdef WORLD_MAP
+    if (uPassKind >= 2) {   // a room's: where the console has it over the floor
+        vec4 c = overlayTexel(vWorld.xz);
+        if (c.a < 0.5)
+            discard;
+        oLit = vec4(c.rgb * uDepth.z * uCloud.z, uCloud.y);
+        oMat = vec4(0.0);
+        return;
+    }
     if (uPassKind == 1) {   // the overlay plane: blended over (alpha: its opacity)
         vec4 c = overlayTexel(vWorld.xz);
         if (c.a < 0.5)

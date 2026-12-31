@@ -161,7 +161,9 @@ typedef struct {
     uint16_t obj_chr[2];     /* VRAM word address of OBJ tiles 0 and 256 */
     uint8_t obj_size[2];     /* small and large OBJ size, px */
     uint8_t brightness;      /* 0-15; 0 also in forced blank */
-    /* Filled by the module, CT_SCENE_WORLD only (ABI 7). */
+    /* Filled by the module, CT_SCENE_WORLD only (ABI 7); overlay_w to
+       overlay_y also with CT_SCENE_FIELD (ABI 10), where the console's
+       color math says how layer 2 is blended. */
     uint8_t wrap;            /* the map wraps at both edges */
     uint8_t overlay_blend;   /* layer 2 is added at this many sixteenths over the rest
                                 (8: half-add); 0: no overlay */
