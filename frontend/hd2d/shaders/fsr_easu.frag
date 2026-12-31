@@ -30,23 +30,24 @@ ivec2 lim;
 vec4 tap(ivec2 p) { return texelFetch(uSrc, clamp(p, ivec2(0), lim), 0); }
 
 // As scene3d_pic.frag's aoAt.
-float aoAt(vec2 uv, float w)
+vec3 aoAt(vec2 uv, float w)
 {
     ivec2 size = textureSize(uAoTex, 0);
     vec2 t = uv * vec2(size) - 0.5;
     vec2 fr = fract(t);
     ivec2 b = ivec2(floor(t));
-    float sum = 0.0, wsum = 0.0;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
     for (int k = 0; k < 4; k++) {
         ivec2 o = ivec2(k & 1, k >> 1);
         vec4 s = texelFetch(uAoTex, clamp(b + o, ivec2(0), size - 1), 0);
         float bil = (o.x == 1 ? fr.x : 1.0 - fr.x) * (o.y == 1 ? fr.y : 1.0 - fr.y);
-        float dz = (s.g - w) * 80.0;
+        float dz = (s.a - w) * 80.0;
         float wt = s.r < 0.0 ? 0.0 : (bil + 1e-3) / (1.0 + dz * dz);
-        sum += s.r * wt;
+        sum += s.rgb * wt;
         wsum += wt;
     }
-    return wsum > 1e-4 ? sum / wsum : 1.0;
+    return wsum > 1e-4 ? sum / wsum : vec3(1.0);
 }
 
 void main()
@@ -67,7 +68,7 @@ void main()
         // The depth, bilinear from the four centre taps (no fetch of its own).
         float depth = mix(mix(tf.a, tg.a, fr.x), mix(tj.a, tk.a, fr.x), fr.y);
         if (na > 0.06 && na < 0.8)
-            c *= mix(1.0, aoAt(vUV, depth), uAo);
+            c *= mix(vec3(1.0), aoAt(vUV, depth), uAo);
     }
     oLit = vec4(FsrSrtmF(c), 0.0);
 }

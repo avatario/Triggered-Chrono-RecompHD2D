@@ -204,6 +204,26 @@ fair's round tents (a dome, two curtains, the dark back wall, a floor inside tha
 stand on, behind the hanging edge) and posts (boxes 8 px wide and 16 high, whole even where
 the art hides one behind another; `quads` in `game/ct/shapes.c` names their quarters).
 
+**Light.** What the scene says of a place (`ct_scene.sky`, `water`, `mood`, `lamp[]`, from
+`game/ct/scene.c`'s tables by tileset) decides how it is lit:
+
+- *Outdoors* soft clouds drift over: their shadows go over ground, walls and roofs, and shafts
+  of sun stand in the air between them (`rays.frag`, half size, a march through the shadow map).
+- *Windows* (the bright tiles a map has in its walls) let the sun in: a patch with the bars'
+  shadows on the floor, and the beam to it.
+- *Lamps, torches, hearths, candles* are listed by metatile. Each takes its color from its own
+  flame's pixels, flickers, glows in the air, and lights what is round it; what stands between
+  (the map seen from above, a height map; the people as posts) casts shadows. The rest of
+  such a room is a little darker.
+- *Dark art* is lifted until it can be seen; the void stays black.
+- *Bounced light*: the ambient occlusion pass also gathers the light of what is near, so a
+  sunlit carpet or a pool of lava colors the wall beside it.
+- *Water* gets a swell, caustics, glints and a little sky; *lava* glows by itself.
+- Each kind of place (`CT_MOOD_*`) has its own light, shade, tint and haze.
+- While a text box has the console's third layer, the light or fog that was on it stays.
+
+`CT_HD2D_3D` takes `clouds=`, `rays=`, `bounce=`, `water=`, `lava=` and `lamps=` (1 as it is, 0 off).
+
 **The third layer** (fog, snow, light shafts, water in front) lies on every surface with the
 console's own color math; only real text and boxes are laid flat over the picture.
 
@@ -273,7 +293,7 @@ ambient occlusion's reach, in map pixels), and for the world map `wtilt=40`,
    tiles were still loading). The sprites' quads are rebuilt every frame. VRAM (as a
    16-bit texture) and CGRAM are uploaded every frame, so animated tiles and palettes
    show as the console changes them.
-2. A 1024×1024 shadow map from the key light, low from the south-west, of the raised
+2. A 4096×4096 shadow map from the key light, low from the south-west, of the raised
    geometry and the sprites (cut-outs tested per pixel).
 3. The surfaces into a target with a depth buffer, at the render scale (the picture's
    size by default): each pixel decodes its tile's bitplanes and palette, is lit

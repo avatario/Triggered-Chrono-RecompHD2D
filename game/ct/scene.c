@@ -79,6 +79,72 @@ static uint8_t cell_class(unsigned c)
 }
 
 /* Expand the metatile grids into 8x8 tilemaps and decode the cells. */
+/* The metatiles that show something giving light, by tileset: the flame's
+   middle in it (px), how far it reaches, whether it flickers. */
+static const struct {
+    uint8_t tileset;
+    uint16_t meta;
+    int8_t x, y;
+    uint8_t reach, flicker;
+} lamp_tiles[] = {
+    {0x02, 0x010, 8, 12, 80, 1},                                 /* an oil lamp in its niche */
+    {0x05, 0x133, 8, 14, 120, 1},                                /* a hearth */
+    {0x05, 0x19D, 8, 0, 80, 1},   {0x04, 0x16E, 8, 6, 80, 1},    /* a stove */
+    {0x04, 0x192, 8, 6, 100, 1},                                 /* torches */
+    {0x0C, 0x100, 8, 8, 100, 1},  {0x0C, 0x120, 8, 8, 100, 1},  {0x0C, 0x140, 8, 8, 100, 1},
+    {0x2C, 0x14A, 8, 6, 100, 1},  {0x2C, 0x156, 15, 8, 130, 1},
+    {0x1B, 0x007, 8, 12, 110, 1},
+    {0x0C, 0x109, 0, 8, 110, 1},                                 /* fires */
+    {0x03, 0x1BF, 8, 8, 140, 1},  {0x1B, 0x11B, 2, 3, 140, 1},
+    {0x21, 0x0EE, 14, 8, 110, 1}, {0x21, 0x0EF, 2, 8, 110, 1},  {0x21, 0x1C3, 8, 8, 100, 1},
+    {0x23, 0x172, 8, 8, 110, 1},
+    {0x0F, 0x15D, 8, 4, 120, 1},  {0x0F, 0x170, 8, 10, 90, 1},  {0x0F, 0x1AB, 0, 12, 80, 1},
+    {0x32, 0x051, 8, 9, 80, 1},                                  /* candles */
+    {0x21, 0x125, 14, 12, 44, 0},                                /* lit windows, lamps */
+    {0x23, 0x0D4, 8, 8, 64, 0},   {0x0B, 0x0F5, 14, 8, 60, 0},
+    {0x2A, 0x166, 8, 12, 80, 0},  {0x1F, 0x1FE, 8, 4, 56, 0},
+};
+static ct_scene_lamp lamps[CT_SCENE_MAX_LAMPS];
+static unsigned n_lamps;
+
+static void find_lamps(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
+{
+    n_lamps = 0;
+    for (unsigned y = 0; y < mh; y++)
+        for (unsigned x = 0; x < mw; x++)
+            for (int l = 0; l < 2; l++) {
+                unsigned g = GRID + y * 256 + x, m = w[g + 0x40 * l] | ((w[g + 0xC0] >> l) & 1) << 8;
+                for (size_t k = 0; k < sizeof lamp_tiles / sizeof *lamp_tiles; k++) {
+                    if (lamp_tiles[k].tileset != tileset || lamp_tiles[k].meta != m)
+                        continue;
+                    int px = (int)(16 * x) + lamp_tiles[k].x, py = (int)(16 * y) + lamp_tiles[k].y;
+                    unsigned j = 0;   /* one drawn of several tiles is one light */
+                    while (j < n_lamps && (abs(lamps[j].x - px) > 12 || abs(lamps[j].y - py) > 12))
+                        j++;
+                    if (j == n_lamps && n_lamps < CT_SCENE_MAX_LAMPS)
+                        lamps[n_lamps++] = (ct_scene_lamp){(int16_t)px, (int16_t)py, (uint8_t)l,
+                                                           lamp_tiles[k].reach, lamp_tiles[k].flicker};
+                }
+            }
+}
+
+static uint8_t mood_of(int tileset)
+{
+    static const uint8_t moods[64] = {
+        [0x00] = CT_MOOD_DAY, [0x01] = CT_MOOD_DAY, [0x08] = CT_MOOD_DAY, [0x0E] = CT_MOOD_DAY,
+        [0x14] = CT_MOOD_DAY, [0x15] = CT_MOOD_DAY, [0x16] = CT_MOOD_DAY, [0x1B] = CT_MOOD_DAY,
+        [0x28] = CT_MOOD_DAY, [0x2D] = CT_MOOD_DAY, [0x2F] = CT_MOOD_DAY,
+        [0x03] = CT_MOOD_NIGHT, [0x07] = CT_MOOD_NIGHT, [0x0D] = CT_MOOD_NIGHT, [0x1E] = CT_MOOD_NIGHT,
+        [0x02] = CT_MOOD_HOME, [0x05] = CT_MOOD_HOME, [0x32] = CT_MOOD_HOME,
+        [0x04] = CT_MOOD_STONE, [0x0B] = CT_MOOD_STONE, [0x2C] = CT_MOOD_STONE,
+        [0x0C] = CT_MOOD_CAVE, [0x23] = CT_MOOD_CAVE,
+        [0x18] = CT_MOOD_MACHINE, [0x19] = CT_MOOD_MACHINE, [0x1F] = CT_MOOD_MACHINE,
+        [0x20] = CT_MOOD_MACHINE, [0x2A] = CT_MOOD_MACHINE,
+        [0x0F] = CT_MOOD_HOT, [0x21] = CT_MOOD_HOT,
+    };
+    return tileset < 64 ? moods[tileset] : CT_MOOD_PLAIN;
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -86,6 +152,7 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
     /* The location's record (docs/SCENE.md A0.1): byte 1 is its tileset. */
     int tileset = bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1];
     have_shapes = ct_shapes_of(tileset, 0) != NULL;
+    find_lamps(w, tileset, mw, mh);
     for (unsigned y = 0; y < mh; y++)
         for (unsigned x = 0; x < mw; x++) {
             unsigned g = GRID + y * 256 + x, pb = w[g + 0xC0];
@@ -282,6 +349,15 @@ int ct_game_scene(ct_scene *out)
     out->map_h = (uint16_t)mh;
     out->map_id = u16at(w, LOCATION) & 0x1FF;
     out->map_generation = generation;
+    /* By tileset (the location's record, as in build). */
+    static const uint8_t outside[] = {0x00, 0x01, 0x03, 0x08, 0x0E, 0x14, 0x15, 0x16, 0x1B, 0x28, 0x2D, 0x2F};
+    static const uint8_t wet[] = {0x00, 0x01, 0x0D, 0x14, 0x16, 0x1E};
+    uint8_t ts = bus_rom()[0x360000 + 14 * out->map_id + 1];
+    out->sky = memchr(outside, ts, sizeof outside) != NULL;
+    out->mood = mood_of(ts);
+    out->n_lamps = (uint16_t)n_lamps;
+    out->lamp = lamps;
+    out->water = memchr(wet, ts, sizeof wet) != NULL;
     out->camera_x = w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7);
     out->camera_y = w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7);
     for (int l = 0; l < CT_SCENE_LAYERS; l++) {

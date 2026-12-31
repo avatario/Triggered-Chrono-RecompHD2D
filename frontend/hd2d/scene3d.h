@@ -118,6 +118,23 @@ int s3d_void_color(const ct_scene *s, uint16_t *color);
    has them stand on nothing). Not the way to an exit. */
 int s3d_off_floor(const ct_scene *s, int x, int y);
 
+/* Where the thing drawn at map px (x, y) stands in the last built map m:
+   the point of the frontmost surface there. 0: none. */
+int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos);
+
+/* The color (0-1) of what shines at map px (x, y) of a layer, off its
+   bright pixels; returns how bright those are (0: out). */
+float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
+
+/* How bright the art in the console's view is, black left out (0-1; < 0:
+   nothing to tell by). */
+float s3d_art_level(const ct_scene *s);
+
+/* The bright windows the last s3d_build_map found in the walls (a front's
+   tiles that are nearly white): x0, x1, h0, h1, z of each, px. */
+#define S3D_MAX_WINDOWS 64
+int s3d_windows(float (*out)[5]);
+
 /* The part of the map with pixels (map px), from the last s3d_build_map:
    the renderer keeps its camera from showing much beyond it. */
 void s3d_map_bounds(int *x0, int *z0, int *x1, int *z1);

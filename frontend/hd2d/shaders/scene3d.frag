@@ -221,6 +221,138 @@ const vec3 NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1
                                 vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0),
                                 vec3(0.0, 0.5, 0.866));
 
+uniform vec4 uSky;               // clouds' shadow, time (s), caustics, lava's glow
+// The clouds between a point and the sun (0: clear, 1: under one): soft
+// blobs that drift with the wind, seen where the sun's ray through the
+// point crosses their height, so a cloud's shadow climbs a wall with it.
+float hash2(vec2 p)
+{
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float noise2(vec2 p)
+{
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+               mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float cloudAt(vec3 p, vec3 L, float time)
+{
+    vec2 q = p.xz - L.xz / max(L.y, 0.2) * p.y + vec2(9.0, 3.5) * time;
+    float n = 0.55 * noise2(q / 170.0) + 0.3 * noise2(q / 75.0 + 17.0) + 0.15 * noise2(q / 32.0 + 5.0);
+    return smoothstep(0.5, 0.66, n);
+}
+// Bright windows (s3d_windows): each x0, x1, h0, h1 on a wall at z. The sun
+// comes in through them along uBeam: how much of it passes through p.
+uniform int uWins;
+uniform vec4 uWin[8];
+uniform float uWinZ[8];
+uniform vec3 uBeam;
+float beamAt(vec3 p)
+{
+    float sum = 0.0;
+    for (int k = 0; k < 8; k++) {
+        if (k >= uWins)
+            break;
+        float s = (p.z - uWinZ[k]) / uBeam.z;
+        if (s < 0.5)
+            continue;
+        vec2 q = p.xy - uBeam.xy * s;
+        vec4 w = uWin[k];
+        float soft = 0.6 + 0.03 * s;   // the sun is no point: edges blur with the way
+        vec2 lo = smoothstep(vec2(-soft), vec2(soft), q - w.xz), hi = smoothstep(vec2(-soft), vec2(soft), w.yw - q);
+        vec2 bar = abs(q - 0.5 * (w.xz + w.yw));   // its cross bars
+        float open = smoothstep(0.3, 1.0 + soft, bar.x) * smoothstep(0.3, 1.0 + soft, bar.y);
+        sum += lo.x * lo.y * hi.x * hi.y * mix(open, 1.0, clamp(s / 160.0, 0.0, 0.7)) * exp(-s / 110.0);
+    }
+    return min(sum, 1.0);
+}
+
+// Water, on half console pixels: a swell that tilts it, the net of light
+// the ripples cast on what is under it, the sun's glint and the sky on it.
+float caustic(vec2 q, float time)
+{
+    vec2 p = mod(q * 6.2831853 / 72.0, 6.2831853) - 250.0, i = p;
+    float c = 1.0;
+    for (int k = 0; k < 4; k++) {
+        float t = time * (1.0 - 3.5 / float(k + 1));
+        i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+        c += 1.0 / length(vec2(p.x * 0.005 / sin(i.x + t), p.y * 0.005 / cos(i.y + t)));
+    }
+    c = 1.17 - pow(c / 4.0, 1.4);
+    return clamp(pow(abs(c), 8.0), 0.0, 1.0);
+}
+vec3 waterLit(vec3 col, vec3 lit, float shade, vec3 L)
+{
+    float t = uSky.y;
+    vec2 p = floor(vWorld.xz * 2.0) * 0.5;
+    vec2 a = vec2(0.11, 0.05), b = vec2(-0.04, 0.13), c = vec2(0.21, -0.17), d = vec2(-0.33, -0.12);
+    vec2 g = a * cos(dot(p, a) + t * 1.1) + b * cos(dot(p, b) - t * 0.9) +
+             0.5 * c * cos(dot(p, c) + t * 1.7) + 0.35 * d * cos(dot(p, d) + t * 2.3);
+    vec3 n = normalize(vec3(-g.x * 1.4, 1.0, -g.y * 1.4));
+    vec3 V = normalize(uEye - vWorld);
+    float net = caustic(p + g * 14.0, t * 0.45);
+    lit *= 1.0 + 0.5 * (g.x + g.y);
+    lit += (col * 0.9 + vec3(0.02, 0.05, 0.06)) * net * shade * uSky.z;
+    vec3 R = reflect(-V, n);
+    lit += vec3(1.0, 0.95, 0.8) * pow(max(dot(R, L), 0.0), 60.0) * 0.45 * shade * uSky.z;
+    float fres = 0.03 + 0.5 * pow(1.0 - max(dot(n, V), 0.0), 4.0);
+    return mix(lit, vec3(0.5, 0.66, 0.85) * (0.6 + 0.4 * shade), fres * uSky.z);
+}
+
+// The lamps, torches and fires near: where, their color, how far they
+// reach. What stands between one and p is found going along the way over
+// the map as seen from above (uTop: how high it is); the people and things
+// that are sprites (uStand: their feet) count as posts.
+uniform int uLamps, uStands;
+uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12], uStand[16];
+uniform highp sampler2D uTop;
+uniform vec3 uRoom;              // how much darker the rest is, the dark art's power, amount
+uniform vec3 uVoid;              // what is no place at all, in the art
+uniform vec3 uTint;              // the place's
+vec3 lampsAt(vec3 p, vec3 n, bool obj)
+{
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 12; k++) {
+        if (k >= uLamps)
+            break;
+        vec3 to = uLampPos[k] - p;
+        float d = max(length(to), 1.0), r = uLampEtc[k].x;
+        if (d >= r)
+            continue;
+        float face = obj ? 0.7 : clamp(0.75 * dot(n, to / d) + 0.25, 0.0, 1.0);
+        float near = d / r, fall = (1.0 - near * near) * (1.0 - near * near) / (1.0 + 2.5 * near);
+        if (face * fall < 0.004)
+            continue;
+        float open = 1.0;
+        for (int j = 1; j <= 18; j++) {
+            float t = float(j) / 19.0, way = t * d;
+            if (way < 2.5 || d - way < 8.0)
+                continue;
+            vec3 q = p + n * 1.5 + to * t;
+            float h = (1.0 - texture(uTop, q.xz / 1024.0).r) * 272.0 - 16.0;
+            open = min(open, 1.0 - smoothstep(0.5, 4.5, h - q.y));
+        }
+        if (!obj)
+            for (int j = 0; j < 16; j++) {
+                if (j >= uStands)
+                    break;
+                vec2 c = uStand[j].xz - p.xz, w = to.xz;
+                float t = clamp(dot(c, w) / max(dot(w, w), 1.0), 0.0, 1.0), y = p.y + to.y * t - uStand[j].y;
+                if (y > 30.0 || t > 0.93)
+                    continue;
+                float wide = 5.5 * (1.0 - 0.3 * smoothstep(16.0, 28.0, y)), soft = 1.0 + 3.0 * t;
+                open = min(open, 1.0 - 0.8 * (1.0 - smoothstep(wide - soft, wide + soft, length(c - w * t))) *
+                                           (1.0 - smoothstep(22.0, 30.0, y)));
+            }
+        sum += uLampCol[k] * face * fall * open;
+    }
+    float most = max(sum.r, max(sum.g, sum.b));   // close by, no brighter than the art can take
+    return sum / (1.0 + 0.55 * most);
+}
+
 float shadowAt(vec3 n, vec3 L)
 {
     vec3 s = vShadow.xyz / vShadow.w * 0.5 + 0.5;
@@ -228,11 +360,11 @@ float shadowAt(vec3 n, vec3 L)
         return 1.0;
     float bias = 0.0015 + 0.003 * (1.0 - max(dot(n, L), 0.0));
     float t = uMisc.w, v = 0.0;
-    for (int k = 0; k < 4; k++) {
-        vec2 o = vec2(float(k & 1) - 0.5, float(k >> 1) - 0.5) * 1.5 * t;
+    for (int k = 0; k < 16; k++) {   // a soft edge a map pixel or two wide
+        vec2 o = vec2(float(k & 3) - 1.5, float(k >> 2) - 1.5) * 2.2 * t;
         v += texture(uShadowMap, vec3(s.xy + o, s.z - bias));
     }
-    return v * 0.25;
+    return v * 0.0625;
 }
 
 void main()
@@ -287,7 +419,7 @@ void main()
     bool obj = (vTile & (1u << 19)) != 0u;
 
     int ni = int((vTile >> 20u) & 7u);
-    vec3 n = NORMALS[min(ni, 5)];
+    vec3 n = ni == 7 ? vec3(0.0, 1.0, 0.0) : NORMALS[min(ni, 5)];
 #ifndef WORLD_MAP
     if (ni == 6) {   // a model's curved face: its slope, towards the eye
         n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
@@ -309,9 +441,17 @@ void main()
     else if (ni == 7)
         n = vec3(0.0, 1.0, 0.0);
 #endif
+    if (!obj && uRoom.y < 0.999)   // dark art, light enough to see
+    {
+        vec3 texel = tex.rgb;
+        float m = dot(col, vec3(0.3, 0.55, 0.15));   // (what is meant to be black stays so)
+        col *= mix(1.0, pow(max(m, 0.02), uRoom.y - 1.0), smoothstep(0.012, 0.05, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+    }
     vec3 L = normalize(uLightDir);
     float vis = shadowAt(n, L);
     float shade = 1.0 - uDepth.w * (1.0 - vis);
+    if (uSky.x > 0.0)
+        shade *= 1.0 - uSky.x * cloudAt(vWorld, L, uSky.y);
 #ifdef WORLD_MAP
     if (uCloud.z > 0.0) {   // the clouds' shadows, soft: four taps where the sun ray meets them
         vec2 q = vWorld.xz + L.xz / max(L.y, 0.2) * (uCloud.x - vWorld.y);
@@ -323,7 +463,7 @@ void main()
 #elif defined(MODEL)
     float amb = mix(0.85, 1.0, clamp(n.y, 0.0, 1.0));
 #else
-    float amb = ni == 0 ? 1.0 : 0.85;
+    float amb = ni == 0 || ni == 7 ? 1.0 : 0.85;
 #endif
     // Relative to the sunlit floor, which keeps its colors.
     vec3 flat_ = uAmbient + uKey * max(L.y, 0.05);
@@ -331,19 +471,44 @@ void main()
     vec3 rel = light / flat_;
     if (obj)
         rel = mix(vec3(shade), rel, 0.4);   // sprites: mostly their own shading
-    vec3 lit = col * rel;
+    vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.6 : 1.0));
+    if (uLamps > 0) {
+        lit += (col + 0.045) * lampsAt(vWorld, n, obj) * 1.7 * uRoom.z;   // (dark ground too)
+        if (!obj)   // the flame itself
+            for (int k = 0; k < 12; k++) {
+                if (k >= uLamps)
+                    break;
+                vec2 q = vec2(vWorld.x - uLampPos[k].x, vWorld.z - vWorld.y - uLampPos[k].z + uLampPos[k].y + 6.0);
+                float m = max(col.r, max(col.g, col.b));
+                lit = max(lit, col * 1.45 * uRoom.z * smoothstep(0.55, 0.85, m) * (1.0 - smoothstep(8.0, 14.0, length(q))) *
+                                   max(uLampCol[k].r, max(uLampCol[k].g, uLampCol[k].b)));
+            }
+    }
 #ifdef WORLD_MAP
-    if (ni == 7) {   // water: a slow swell, and glints that twinkle, on the console's pixels
+    if (ni == 7) {   // water: glints that twinkle, on the console's pixels
         vec2 p = floor(vWorld.xz);
-        float w = sin(p.x * 0.05 + uTime * 0.9 + 1.5 * sin(p.y * 0.04 + uTime * 0.3)) *
-                  sin(p.y * 0.06 - uTime * 0.7);
-        lit *= 1.0 + 0.035 * w;
         vec2 cell = floor(p / 3.0);
         float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
         float tw = pow(max(sin(uTime * 1.7 + h * 40.0), 0.0), 24.0) * step(0.93, fract(h * 7.31));
-        lit += vec3(0.22, 0.26, 0.3) * tw * shade * (0.6 + 0.4 * w);
+        lit += vec3(0.22, 0.26, 0.3) * tw * shade * 0.8;
     }
 #endif
+#ifndef MODEL
+    if (ni == 7)
+        lit = waterLit(col, lit, shade, L);
+#endif
+    // Lava lights itself, in slow pulses that wander over it.
+    float hot = obj ? 0.0 : smoothstep(0.55, 0.7, col.r) * (1.0 - smoothstep(0.4, 0.46, col.g / max(col.r, 0.01))) *
+                            (1.0 - smoothstep(0.05, 0.09, col.b));
+    if (hot > 0.0)
+        lit = mix(lit, col * (1.35 + 0.35 * noise2(floor(vWorld.xz) / 14.0 + vec2(0.3, 0.2) * uSky.y) +
+                              0.1 * sin(uSky.y * 1.3)), hot * uSky.w);
+    // The sun through the windows, where it falls.
+    if (uWins > 0) {
+        float b = beamAt(vWorld);
+        lit += (col * 0.95 + 0.03) * vec3(1.0, 0.84, 0.55) * b *
+               (obj ? 0.55 : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
+    }
 
     // Point lights where the console drew this pixel (screen row = z - height).
     vec2 sp = vec2(vWorld.x - uCam.x, vWorld.z - vWorld.y - uCam.y) / vec2(256.0, 224.0);
@@ -371,7 +536,7 @@ void main()
         ao = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
     oMat = vec4(0.0, obj ? 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ao, 5) + 1) / 8.0);
 #else
-    oMat = vec4(0.0, obj ? 1.0 : 0.0, cls / 8.0, obj ? 0.0 : float(min(ni, 5) + 1) / 8.0);
+    oMat = vec4(0.0, obj ? 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ni, 5) + 1) / 8.0);
 #endif
 }
 #endif

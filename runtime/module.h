@@ -149,6 +149,19 @@ typedef struct {
     } part[CT_SCENE_MAX_PARTS];
 } ct_scene_object;
 
+/* Something in the map's picture that gives light: a torch, a hearth, a lamp. */
+typedef struct {
+    int16_t x, y;            /* the flame's middle, map px */
+    uint8_t layer;           /* whose tiles show it (its color is read off them) */
+    uint8_t reach;           /* how far it lights, px */
+    uint8_t flicker;         /* 1: a flame, 0: steady */
+} ct_scene_lamp;
+#define CT_SCENE_MAX_LAMPS 128
+
+/* The kind of place, for the colors of its light. */
+enum { CT_MOOD_PLAIN, CT_MOOD_DAY, CT_MOOD_NIGHT, CT_MOOD_HOME, CT_MOOD_STONE, CT_MOOD_CAVE,
+       CT_MOOD_MACHINE, CT_MOOD_HOT, CT_MOOD_COUNT };
+
 typedef struct {
     /* Filled by the module. With mode OTHER nothing else need be. */
     uint8_t mode;            /* CT_SCENE_FIELD, CT_SCENE_WORLD or CT_SCENE_OTHER */
@@ -182,6 +195,11 @@ typedef struct {
                                 (8: half-add); 0: no overlay */
     uint16_t overlay_w, overlay_h;     /* layer 2's tilemap, in tiles; it repeats */
     int32_t overlay_x, overlay_y;      /* its scroll: overlay px at the screen's top-left */
+    uint8_t sky;             /* CT_SCENE_FIELD: under the open sky (clouds' shadows, the sun) */
+    uint8_t water;           /* CT_SCENE_FIELD: its blue floor tiles are water */
+    uint8_t mood;            /* CT_SCENE_FIELD: CT_MOOD_* */
+    uint16_t n_lamps;        /* CT_SCENE_FIELD */
+    const ct_scene_lamp *lamp;
 } ct_scene;
 
 /* Module export (optional): describe this frame's scene. Returns 0 with

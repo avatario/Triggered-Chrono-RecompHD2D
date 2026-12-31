@@ -17,17 +17,24 @@
 // their own, and their flat billboards would darken the floor behind them.
 // All of it comes from aoprep.frag's texture, at this pass's size.
 //
-// Output (RG16F): r = openness (1: unoccluded), or -1 where this gets
-// none (the blur and the upsample skip those); g = the depth of field's
-// depth (scene3d.frag's: what they compare).
+// The light that bounces off what is around it (one bounce, of what the
+// picture has: sunlit walls and floors, windows, lava) is gathered the same
+// way, from further off, and added.
+//
+// Output (RGBA16F): rgb = what the surface's color is multiplied by, openness
+// plus bounced light; r = -1 where this gets none (the blur and the
+// upsample skip those); a = the depth of field's depth (scene3d.frag's:
+// what they compare).
 uniform highp sampler2D uPrep;    // aoprep.frag's: view depth - focus, normal + 1 (+ 8: sprite)
 uniform mat4 uView;
 uniform vec4 uProj;               // P[0][0], P[1][1], near, far
 uniform vec3 uRadius;             // radius (map px), samples, the focus distance
+uniform sampler2D uScene;         // the lit picture
+uniform float uBounce;            // the bounced light's strength (0: off)
 uniform float uRange;             // the depth of field's depth range
 uniform vec3 uKernel[16];         // the samples, in radii (tangent, bitangent, normal)
 in vec2 vUV;
-out vec2 oAo;
+out vec4 oAo;
 
 const vec3 NORMALS[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0),
                                 vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0),
@@ -57,7 +64,7 @@ void main()
     vec3 P = viewPos(vUV, w);
     float depth = clamp(0.5 + (length(P) - uRadius.z) / uRange, 0.0, 1.0);
     if (ni < 0 || ni > 5) {
-        oAo = vec2(-1.0, depth);
+        oAo = vec4(-1.0, 0.0, 0.0, depth);
         return;
     }
     vec3 n = normalize(mat3(uView) * NORMALS[ni]);
@@ -93,5 +100,31 @@ void main()
         float range = smoothstep(0.0, 1.0, radius / max(abs(w - sw), 1e-3));
         occ += step(0.02 * radius, in_front) * range;
     }
-    oAo = vec2(1.0 - occ / float(count), depth);
+    vec3 gi = vec3(0.0);
+    if (uBounce > 0.0) {
+        float far = radius * 3.2;
+        for (int k = 0; k < 16; k++) {
+            if (k >= count)
+                break;
+            vec3 h = uKernel[k];
+            h.xy *= 1.25;   // more from the sides: what stands beside it
+            vec3 s = P + (t * h.x + b * h.y + n * h.z) * far * 0.9;
+            vec2 uv = vec2(s.x * uProj.x, s.y * uProj.y) / -s.z * 0.5 + 0.5;
+            if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+                continue;
+            vec2 at = texture(uPrep, uv).rg;
+            if (at.g > 7.5)
+                continue;
+            vec3 Q = viewPos(uv, at.r + uRadius.z), to = Q - P;
+            float d = length(to), face = max(dot(to / max(d, 1e-3), n), 0.0);
+            int qi = int(at.g + 0.5) - 1;
+            float back = qi < 0 ? 0.5 : max(dot(normalize(mat3(uView) * NORMALS[qi]), -to / max(d, 1e-3)), 0.0);
+            vec3 c = texture(uScene, uv).rgb;
+            // what glows by itself does so to every side
+            float glow = smoothstep(0.75, 1.2, max(c.r, max(c.g, c.b)));
+            gi += c * c * face * max(back, glow) * (1.0 + 1.5 * glow) * (1.0 - smoothstep(far * 0.7, far * 1.4, d));
+        }
+        gi *= uBounce * 3.0 / float(count);
+    }
+    oAo = vec4(vec3(1.0 - occ / float(count)) + gi, depth);
 }

@@ -520,6 +520,8 @@ static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
     return (v & 31) + (v >> 5 & 31) + (v >> 10 & 31) < 14;
 }
 
+static int coverage(const ct_scene *s, int l, int x, int y);
+
 static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
 {
     const ct_scene_layer *L = layer_of(c->s, l);
@@ -538,7 +540,10 @@ static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
     if (k == CT_SHAPE_AUTO)
         k = !c->raised[y / 2][x / 2] ? CT_SHAPE_FLOOR
             : plain_dark(c->s, L, L->tiles[y * CT_SCENE_STRIDE + x]) ? CT_SHAPE_DECAL
-            : c->solid[y / 2][x / 2] ? '6' : CT_SHAPE_FLOOR;
+            : !c->solid[y / 2][x / 2] ? CT_SHAPE_FLOOR
+            /* something hung on the back layer's wall */
+            : !l && layer_of(c->s, 1) && coverage(c->s, 0, x, y) < 60 && coverage(c->s, 1, x, y) >= 48
+                ? CT_SHAPE_DECAL : '6';
     return k;
 }
 
@@ -1126,6 +1131,199 @@ static int free_front(const ct_scene *s, int x, int y)
     return 0;
 }
 
+/* Mean color (0-1) of the tile layer l has at (x, y), and how much of it is
+   blue; returns the pixels it has. */
+static int tile_mean(const ct_scene *s, int l, int x, int y, float *rgb, float *blue)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    int n = 0, b = 0, sum[3] = {0};
+    *blue = 0;
+    if (!L || L->bpp != 4)
+        return 0;
+    uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+    for (int k = 0; k < 64; k++) {
+        uint32_t a = tile_addr(L, e) + (uint32_t)(k >> 3);
+        unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (k & 7), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (k & 7);
+        unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+        if (!c)
+            continue;
+        uint16_t p = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
+        int r = p & 31, g = p >> 5 & 31, u = p >> 10 & 31;
+        sum[0] += r;
+        sum[1] += g;
+        sum[2] += u;
+        b += u > r + 2 && u >= g;
+        n++;
+    }
+    for (int k = 0; k < 3; k++)
+        rgb[k] = n ? (float)sum[k] / (31.0f * (float)n) : 0;
+    *blue = n ? (float)b / (float)n : 0;
+    return n;
+}
+
+int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos)
+{
+    int found = 0;
+    for (int q = 0; q + 6 <= m->ni; q += 6) {
+        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, r0 = 1e9f, r1 = -1e9f;
+        for (int k = 0; k < 6; k++) {
+            const s3d_vertex *p = &m->v[m->idx[q + k]];
+            float r = p->z - p->y;
+            lo[0] = fminf(lo[0], p->x);
+            hi[0] = fmaxf(hi[0], p->x);
+            lo[1] = fminf(lo[1], p->y);
+            hi[1] = fmaxf(hi[1], p->y);
+            lo[2] = fminf(lo[2], p->z);
+            hi[2] = fmaxf(hi[2], p->z);
+            r0 = fminf(r0, r);
+            r1 = fmaxf(r1, r);
+        }
+        if (x < lo[0] || x > hi[0] || y < r0 || y > r1 || r1 - r0 < 0.5f)
+            continue;
+        float t = (y - r0) / (r1 - r0);   /* down the picture: south, and lower */
+        float P[3] = {x, hi[1] + (lo[1] - hi[1]) * t, lo[2] + (hi[2] - lo[2]) * t};
+        if (!found || P[2] + P[1] > pos[2] + pos[1]) {
+            memcpy(pos, P, sizeof P);
+            found = 1;
+        }
+    }
+    return found;
+}
+
+/* The color of pixel (x, y) of layer l, 0-1; 0 where it has none. */
+static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, float *rgb)
+{
+    if (x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h)
+        return 0;
+    uint16_t e = L->tiles[(y >> 3) * CT_SCENE_STRIDE + (x >> 3)];
+    int cx = x & 7, cy = y & 7;
+    cx = e & 0x4000 ? 7 - cx : cx;
+    cy = e & 0x8000 ? 7 - cy : cy;
+    uint32_t a = (uint32_t)(L->chr_base + (e & 0x3FF) * 16 + cy);
+    unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (7 - cx), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (7 - cx);
+    unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+    if (!c)
+        return 0;
+    uint16_t p = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
+    for (int k = 0; k < 3; k++)
+        rgb[k] = (float)(p >> (5 * k) & 31) / 31.0f;
+    return 1;
+}
+
+float s3d_glow_at(const ct_scene *s, int l, int x, int y, float *rgb)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    float sum[3] = {0}, top = 0, n = 0;
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    if (!L || L->bpp != 4 || !s->vram || !s->cgram)
+        return 0;
+    for (int dy = -7; dy < 8; dy++)
+        for (int dx = -7; dx < 8; dx++) {
+            float c[3];
+            if (!map_pixel(s, L, x + dx, y + dy, c))
+                continue;
+            float m = fmaxf(c[0], fmaxf(c[1], c[2])), w = m * m * m * m;
+            w *= w;
+            for (int k = 0; k < 3; k++)
+                sum[k] += w * c[k];
+            n += w;
+            top = m > top ? m : top;
+        }
+    float m = fmaxf(sum[0], fmaxf(sum[1], sum[2]));
+    if (n <= 0 || m <= 0)
+        return 0;
+    for (int k = 0; k < 3; k++)
+        rgb[k] = sum[k] / m;
+    return top;
+}
+
+float s3d_art_level(const ct_scene *s)
+{
+    float sum = 0;
+    int n = 0, all = 0;
+    if (!s->vram || !s->cgram)
+        return -1.0f;
+    for (int y = 4; y < 224; y += 9)
+        for (int x = 3; x < 256; x += 9)
+            for (int l = 0; l < 2; l++) {
+                const ct_scene_layer *L = layer_of(s, l);
+                float c[3];
+                if (!L || L->bpp != 4 || !map_pixel(s, L, s->camera_x + x, s->camera_y + y, c))
+                    continue;
+                float m = 0.3f * c[0] + 0.55f * c[1] + 0.15f * c[2];
+                all++;
+                if (m > 0.035f) {
+                    sum += m;
+                    n++;
+                }
+                break;
+            }
+    return n < 40 || n * 12 < all ? -1.0f : sum / (float)n;
+}
+
+static float windows[S3D_MAX_WINDOWS][5];
+static int n_windows;
+
+int s3d_windows(float (*out)[5])
+{
+    memcpy(out, windows, sizeof windows);
+    return n_windows;
+}
+
+static void find_windows(const ct_scene *s)
+{
+    static uint8_t lit[T][T];
+    static int16_t q[T * T][2];
+    memset(lit, 0, sizeof lit);
+    n_windows = 0;
+    if (s->sky)
+        return;
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            for (int l = 0; l < 2 && !lit[y][x]; l++) {
+                float c[3], b;
+                if (spots[l][y][x].kind == 'f' && spots[l][y][x].h >= 8 &&
+                    tile_mean(s, l, x, y, c, &b) >= 48 && c[0] > 0.6f && c[1] > 0.6f && c[2] > 0.45f)
+                    lit[y][x] = (uint8_t)(l + 1);
+            }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            if (!lit[y][x])
+                continue;
+            int n = 0, top = 1, x0 = x, x1 = x, y0 = y, y1 = y, z = spots[lit[y][x] - 1][y][x].z;
+            q[0][0] = (int16_t)x;
+            q[0][1] = (int16_t)y;
+            lit[y][x] = 0;
+            while (n < top) {
+                int cx = q[n][0], cy = q[n][1];
+                n++;
+                x0 = cx < x0 ? cx : x0;
+                x1 = cx > x1 ? cx : x1;
+                y0 = cy < y0 ? cy : y0;
+                y1 = cy > y1 ? cy : y1;
+                for (int k = 0; k < 9; k++) {
+                    int nx = cx + k % 3 - 1, ny = cy + k / 3 - 1;
+                    if (nx < 0 || ny < 0 || nx >= W || ny >= H || !lit[ny][nx] ||
+                        spots[lit[ny][nx] - 1][ny][nx].z != z)
+                        continue;
+                    lit[ny][nx] = 0;
+                    q[top][0] = (int16_t)nx;
+                    q[top++][1] = (int16_t)ny;
+                }
+            }
+            int w = x1 - x0 + 1, h = y1 - y0 + 1;
+            if (w < 2 || h < 2 || w > 8 || h > 8 || 2 * top < w * h || n_windows >= S3D_MAX_WINDOWS)
+                continue;
+            float *o = windows[n_windows++];
+            o[0] = 8.0f * (float)x0;
+            o[1] = 8.0f * (float)(x1 + 1);
+            o[2] = (float)(z - 8 * (y1 + 1));
+            o[3] = (float)(z - 8 * y0);
+            o[4] = (float)z;
+        }
+}
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1133,6 +1331,7 @@ static void build_shaped(build_ctx *c)
     static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
     place_shapes(c);
     find_tents(c->s);
+    find_windows(c->s);
     grow_trees(c->s);
     memset(top_h, 0, sizeof top_h);
     for (int y = 0; y < H; y++)
@@ -1162,7 +1361,9 @@ static void build_shaped(build_ctx *c)
                 } else {
                     float o[3] = {8.0f * (float)x, (float)p->h, (float)(8 * y + p->h)};
                     int flat = p->kind == '_';
-                    emit_tile(c, l, x, y, o, X, Z, S3D_N_UP,
+                    float mean[3], blue;
+                    int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;
+                    emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
                               flat ? (ground ? 0 : S3D_OPAQUE) : S3D_RAISED);
                     ground |= flat;
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
@@ -1222,6 +1423,7 @@ static const spot *spot_under(const ct_scene *s, int x, int y)
 
 int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
+    n_windows = 0;
     build_ctx *c = &ctx;
     memset(c, 0, sizeof *c);
     c->s = s;

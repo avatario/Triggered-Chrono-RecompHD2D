@@ -55,23 +55,24 @@ const float SRTM_MAX = 1.0 - 1.0 / 32768.0;
 
 // Openness at uv, whose depth of field depth is w: the 4 nearest AO
 // texels, bilinear weights times how close their depth is to this pixel's.
-float aoAt(vec2 uv, float w)
+vec3 aoAt(vec2 uv, float w)
 {
     ivec2 size = textureSize(uAoTex, 0);
     vec2 t = uv * vec2(size) - 0.5;
     vec2 fr = fract(t);
     ivec2 b = ivec2(floor(t));
-    float sum = 0.0, wsum = 0.0;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
     for (int k = 0; k < 4; k++) {
         ivec2 o = ivec2(k & 1, k >> 1);
         vec4 s = texelFetch(uAoTex, clamp(b + o, ivec2(0), size - 1), 0);
         float bil = (o.x == 1 ? fr.x : 1.0 - fr.x) * (o.y == 1 ? fr.y : 1.0 - fr.y);
-        float dz = (s.g - w) * 80.0;   // weight halved 2% of the view distance apart
+        float dz = (s.a - w) * 80.0;   // weight halved 2% of the view distance apart
         float wt = s.r < 0.0 ? 0.0 : (bil + 1e-3) / (1.0 + dz * dz);
-        sum += s.r * wt;
+        sum += s.rgb * wt;
         wsum += wt;
     }
-    return wsum > 1e-4 ? sum / wsum : 1.0;
+    return wsum > 1e-4 ? sum / wsum : vec3(1.0);
 }
 
 // The cross of 4 neighbours around picture pixel p, in 0..1 (FSR's
@@ -114,7 +115,7 @@ void planes(vec2 uv, out vec4 scene, out vec4 back, out vec4 here)
     if (uUp == 1)
         scene.a = uPicDepth == 1 ? texture(uLitBack, uv).a : 0.5;
     else if (uAo > 0.0 && here.a > 0.06 && here.a < 0.8)   // (below 1, EASU applied it)
-        scene.rgb *= mix(1.0, aoAt(uv, scene.a), uAo);
+        scene.rgb *= mix(vec3(1.0), aoAt(uv, scene.a), uAo);
     back = vec4(scene.rgb, 0.0);
 }
 
