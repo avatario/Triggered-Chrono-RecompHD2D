@@ -497,6 +497,8 @@ static int blank_cell(const ct_scene *s, int x, int y)
     return 1;
 }
 
+static int shaped;   /* its tiles say what they show, or are guessed at */
+
 static void find_runs(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -523,6 +525,30 @@ static void find_runs(build_ctx *c)
             }
             c->solid[y][x] = cl->cls == CT_CELL_SOLID || cl->cls == CT_CELL_WALLISH;
             c->raised[y][x] = !empty && !blank_cell(s, x, y) && (c->solid[y][x] || (cl->flags & CT_CELL_OVERHEAD));
+        }
+    /* What stands alone beside a way up, or beside its end, is that's own
+       (a ladder's rails), and no wall. */
+    for (int y = 0; y < s->map_h; y++)
+        for (int x = 0; x < s->map_w; x++)
+            for (int d = -1; d <= 1; d += 2) {
+                int up = y > 0 && s->cells[(y - 1) * CT_SCENE_MAX_CELLS + x].raw == 0x1E, n = x + d;
+                if ((up || s->cells[y * CT_SCENE_MAX_CELLS + x].raw == 0x1E) && n >= 0 && n < s->map_w && c->raised[y][n] &&
+                    (n + d < 0 || n + d >= s->map_w || !c->raised[y][n + d] ||
+                     (up && !c->raised[y - 1][n] && (y + 1 >= s->map_h || !c->raised[y + 1][n]))))
+                    c->raised[y][n] = 0;
+            }
+    /* A way up a wall is part of the wall. */
+    for (int y = 0; !shaped && y < s->map_h; y++)
+        for (int x = 0; x < s->map_w; x++) {
+            int e = x, wall = 0;
+            while (e < s->map_w && s->cells[y * CT_SCENE_MAX_CELLS + e].raw == 0x1E)
+                e++;
+            if (e == x)
+                continue;
+            wall = (x > 0 && c->raised[y][x - 1] && c->solid[y][x - 1]) || (e < s->map_w && c->raised[y][e] && c->solid[y][e]);
+            for (; x < e; x++)
+                if (wall && !c->empty[y][x])
+                    c->raised[y][x] = c->solid[y][x] = 1;
         }
 }
 
@@ -684,7 +710,6 @@ static float ground_at(const ct_scene *s, float x, float y);
 static uint8_t rails[2][T][T];   /* banisters: 1, or the number of one beside stairs + 1 */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
 static uint8_t leaves[2][T][T];  /* foliage (1) or the trunks under it (2) */
-static int shaped;
 
 /* A tile that is one very dark color all over: the void between rooms. */
 static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
@@ -1918,6 +1943,8 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         s->map_h > MAXC)
         return 0;
     int hmax = p->hmax < 1 ? 1 : p->hmax > HMAX_CAP ? HMAX_CAP : p->hmax;
+    shaped = p->guess || (layer_of(s, 0) && s->layer[0].shapes) ||
+             (layer_of(s, 1) && s->layer[1].shapes);
     find_runs(c);
     mark_runs(c, hmax);
 
@@ -1926,8 +1953,6 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     static s3d_mesh tmp;
     tmp.nv = tmp.ni = 0;
     c->m = &tmp;
-    shaped = p->guess || (layer_of(s, 0) && s->layer[0].shapes) ||
-             (layer_of(s, 1) && s->layer[1].shapes);
     for (int y = 0; y < s->map_h; y++)
         for (int x = 0; x < s->map_w; x++)
             if (cell_hook && cell_hook(cell_hook_user, s, x, y, &tmp))
@@ -2541,7 +2566,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
-            (prio == 3 || !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))) {
+            (prio == 3 || s->cells[cy * CT_SCENE_MAX_CELLS + cx].raw == 0x1E ||
+             !(s->cells[cy * CT_SCENE_MAX_CELLS + cx].flags & CT_CELL_OVERHEAD))) {
             int b = ctx.run_b[cy][cx], h = ctx.run_h[cy][cx];
             float up = b - cy < h ? (float)((b + 1) * 16 + 2 - o->y) : (float)(h * 16);
             foot_z += up;

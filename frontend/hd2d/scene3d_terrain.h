@@ -236,6 +236,67 @@ static void straight_falls(int W, int H)
 
 static void find_plain(const ct_scene *s);
 
+/* A way up a face, a ladder or footholds: one straight sheet from the floor
+   it hangs from to the one it stands on, whatever is beside it. Where the
+   map ends first, as steep as it is drawn. */
+static uint8_t ter_climb[T][T];
+
+static int climbs(const ct_scene *s, int x, int y)
+{
+    return s->cells[(y / 2) * CT_SCENE_MAX_CELLS + x / 2].raw == 0x1E;
+}
+static void hang_climbs(const ct_scene *s, const float *lev, int W, int H)
+{
+    memset(ter_climb, 0, sizeof ter_climb);
+    for (int x = 0; x + 1 < W; x += 2)
+        for (int y = 0; y < H; y += 2) {
+            if (!climbs(s, x, y))
+                continue;
+            int y0 = y, y1 = y, x1 = x + 2;
+            while (y1 < H && climbs(s, x, y1))
+                y1 += 2;
+            y = y1;
+            int t = y0 - 1, b = y1;
+            while (t >= 0 && t >= y0 - 6 && !ter_reg[t][x] && !ter_reg[t][x + 1])
+                t--;
+            while (b < H && b < y1 + 6 && !ter_reg[b][x] && !ter_reg[b][x + 1])
+                b++;
+            int top = t >= 0 && t >= y0 - 6 ? ter_reg[t][x] ? ter_reg[t][x] : ter_reg[t][x + 1] : 0;
+            int foot = b < H && b < y1 + 6 ? ter_reg[b][x] ? ter_reg[b][x] : ter_reg[b][x + 1] : 0;
+            if (!top && !foot)
+                continue;
+            t = top ? t + 1 : y0;
+            b = foot ? b : y1;
+            float run = 8.0f * (float)(b - t);
+            float lo = foot ? lev[foot] : lev[top] - run, hi = top ? lev[top] : lo + run;
+            if (hi < lo || b <= t)
+                continue;
+            if (hi > lo + run)
+                hi = lo + run;
+            for (int v = t; v <= b; v++)
+                for (int u = x; u <= x1; u++) {
+                    ter_h[v][u] = hi + (lo - hi) * (float)(v - t) / (float)(b - t);
+                    ter_fix[v][u] = 1;
+                }
+            /* The posts it hangs from stand beside it on its floor. */
+            for (int v = t > 3 ? t - 3 : 0; v <= t; v++)
+                for (int u = x - 1; u <= x1 + 1; u++) {
+                    int free = u >= 0 && u <= W;
+                    for (int k = 0; free && k < 4; k++) {
+                        int j = v - (k >> 1), i = u - (k & 1);
+                        free = j < 0 || i < 0 || i >= W || ((!ter_reg[j][i] || ter_reg[j][i] == top) && ter_art[j][i] != A_WATER && ter_art[j][i] != A_FALL);
+                    }
+                    if (free && top) {
+                        ter_h[v][u] = hi;
+                        ter_fix[v][u] = 1;
+                    }
+                }
+            for (int v = t > 3 ? t - 3 : 0; v < b + 2 && v < H; v++)
+                for (int u = x > 0 ? x - 1 : 0; u <= x1 && u < W; u++)
+                    ter_climb[v][u] |= v <= t || (u >= x && u < x1);
+        }
+}
+
 static int find_terrain(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h, rock = 0, n_reg = 0;
@@ -319,7 +380,7 @@ static int find_terrain(const ct_scene *s)
                 continue;
             int b = ter_reg[e][x];
             if (faces && edge <= 4 && a != b)
-                ter_note(a, b, 2 * faces + edge, climb ? 12 : 1);   /* (in halves of a tile) */
+                ter_note(a, b, 2 * faces + edge, climb ? 40 : 1);   /* (in halves of a tile) */
             else if (!faces && edge <= 4 && a != b)
                 ter_note(a, b, -1, 1);
         }
@@ -398,6 +459,7 @@ static int find_terrain(const ct_scene *s)
     for (int y = 0; y <= H; y++)
         for (int x = 0; x <= W; x++)
             ter_fix[y][x] = ter_fix[y][x] != 0;
+    hang_climbs(s, lev, W, H);
     settle(W, H, 260);
     straight_falls(W, H);
     settle(W, H, 120);   /* the rock beside them follows */
@@ -553,7 +615,7 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
     if (l && own != CT_SHAPE_FALL && own != CT_SHAPE_WATER)   /* the rock at its edge */
         a = A_ROCK;
     int wet = a == A_WATER || a == A_FALL;
-    int pal = e >> 10 & 7, bare = wet || a == A_NONE ? 0 : plain_near(a == A_ROCK ? A_ROCK : A_GROUND, pal, x, y) + 32 * plain_near(A_ROCK, pal, x, y);
+    int pal = e >> 10 & 7, bare = wet || a == A_NONE || ter_climb[y][x] ? 0 : plain_near(a == A_ROCK ? A_ROCK : A_GROUND, pal, x, y) + 32 * plain_near(A_ROCK, pal, x, y);
     if (!l && px == x && py == y && !goes_over(c->s, x, y))
         flags |= S3D_MIXED;
     flags |= l ? S3D_BACK : 0;
