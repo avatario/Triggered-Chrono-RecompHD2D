@@ -443,12 +443,32 @@ static void emit_sides(build_ctx *c)
 #define T (2 * MAXC)
 typedef struct {
     char kind;       /* 'f' upright, 't' or 'b' flat, 's' leaning, '_' floor, 0 nothing */
-    uint8_t loose;   /* a cutout or a decal: no part of the box */
+    uint8_t loose;   /* a decal (1) or a cutout (2): no part of the box */
     int16_t h, z;    /* its height (lower edge); an upright one's plane, a
                         leaning one's lower edge */
 } spot;
 static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
 static int shaped;
+
+/* A tile that is one very dark color all over: the void between rooms. */
+static int plain_dark(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
+{
+    uint32_t a = tile_addr(L, e);
+    unsigned c = 0;
+    if (L->bpp != 4 || !s->cgram)
+        return 0;
+    for (int p = 0; p < 4; p++) {
+        unsigned b = s->vram[(a + (p >> 1) * 8u) & S3D_ADDR_MASK] >> (8 * (p & 1)) & 0xFF;
+        if (b && b != 0xFF)
+            return 0;
+        c |= (b & 1) << p;
+        for (uint32_t r = 1; r < 8; r++)
+            if ((s->vram[(a + (p >> 1) * 8u + r) & S3D_ADDR_MASK] >> (8 * (p & 1)) & 0xFF) != b)
+                return 0;
+    }
+    uint16_t v = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
+    return (v & 31) + (v >> 5 & 31) + (v >> 10 & 31) < 14;
+}
 
 static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
 {
@@ -466,7 +486,9 @@ static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
             return 0;
     }
     if (k == CT_SHAPE_AUTO)
-        k = c->raised[y / 2][x / 2] && c->solid[y / 2][x / 2] ? '6' : CT_SHAPE_FLOOR;
+        k = !c->raised[y / 2][x / 2] ? CT_SHAPE_FLOOR
+            : plain_dark(c->s, L, L->tiles[y * CT_SCENE_STRIDE + x]) ? CT_SHAPE_DECAL
+            : c->solid[y / 2][x / 2] ? '6' : CT_SHAPE_FLOOR;
     return k;
 }
 
@@ -483,7 +505,7 @@ static void place_shapes(build_ctx *c)
                 int empty = 0;
                 k[l] = shape_at(c, l, x, y, &empty);
                 spot *p = &spots[l][y][x];
-                int base = was[l] ? was[l] : was[!l];
+                int base = was[l] || (k[l] >= '1' && k[l] <= '9') ? was[l] : was[!l];
                 own[l] = 0;
                 if (k[l] >= '1' && k[l] <= '9')
                     k[l] = base < 8 * (k[l] - '0') ? CT_SHAPE_FRONT : CT_SHAPE_TOP;
@@ -529,7 +551,7 @@ static void place_shapes(build_ctx *c)
                 else
                     *p = (spot){'f', 1, (int16_t)(on ? o->h : 0),
                                 (int16_t)(8 * y + 8 + (on ? o->h : 0))};
-                p->loose = 1;
+                p->loose = k[l] == CT_SHAPE_CUTOUT ? 2 : 1;
             }
             if (k[!0] || k[0] != CT_SHAPE_DECAL)
                 cap = 0;
@@ -537,6 +559,46 @@ static void place_shapes(build_ctx *c)
             below[1] = k[1];
         }
     }
+    /* A cutout's columns that end higher (a flag beside its pole) stand
+       where the longest one does. */
+    int W = 2 * c->s->map_w, H = 2 * c->s->map_h;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < W; i++) {
+            int x = pass ? W - 1 - i : i, n = pass ? x + 1 : x - 1;
+            if (n < 0 || n >= W)
+                continue;
+            for (int l = 0; l < 2; l++)
+                for (int y = H - 1; y >= 0; y--) {
+                    int up = 0, top = y;
+                    for (; top >= 0 && spots[l][top][x].loose == 2; top--) {
+                        const spot *a = &spots[l][top][x], *b = &spots[l][top][n];
+                        if (b->loose == 2 && b->h - a->h > up)
+                            up = b->h - a->h;
+                    }
+                    for (int r = y; up && r > top; r--) {
+                        spots[l][r][x].h = (int16_t)(spots[l][r][x].h + up);
+                        spots[l][r][x].z = (int16_t)(spots[l][r][x].z + up);
+                    }
+                    if (top < y)
+                        y = top;
+                }
+        }
+}
+
+/* Pixels the tile at (x, y) of layer l draws, of 64. */
+static int coverage(const ct_scene *s, int l, int x, int y)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    uint32_t a = tile_addr(L, L->tiles[y * CT_SCENE_STRIDE + x]);
+    int n = 0;
+    for (uint32_t r = 0; r < 8; r++) {
+        unsigned w = s->vram[(a + r) & S3D_ADDR_MASK];
+        if (L->bpp == 4)
+            w |= s->vram[(a + 8 + r) & S3D_ADDR_MASK];
+        for (w = (w | w >> 8) & 0xFF; w; w &= w - 1)
+            n++;
+    }
+    return n;
 }
 
 static void emit_tile(build_ctx *c, int l, int x, int y, const float o[3], const float u[3],
@@ -588,9 +650,19 @@ static void emit_shape_sides(build_ctx *c)
                     for (int h = nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
                            next to them between. */
-                        int row, fx = !end && x - d >= 0 && x - d < W &&
-                                      front_of(s, x - d, y, h, &row) >= 0 ? x - d : x;
-                        int fl = front_of(s, fx, y, h, &row);
+                        /* A whole tile near the edge, if it has one (cloth). */
+                        int row = 0, fx = x, fl = -1;
+                        for (int k = 0; k < 4 && fl < 0; k++) {
+                            fx = x - k * d;
+                            fl = fx >= 0 && fx < W ? front_of(s, fx, y, h, &row) : -1;
+                            if (fl >= 0 && coverage(s, fl, fx, row) < 52)
+                                fl = -1;
+                        }
+                        if (fl < 0) {
+                            fx = !end && x - d >= 0 && x - d < W &&
+                                 front_of(s, x - d, y, h, &row) >= 0 ? x - d : x;
+                            fl = front_of(s, fx, y, h, &row);
+                        }
                         if (fl < 0)
                             continue;
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(h + 8),
@@ -662,7 +734,8 @@ static void build_shaped(build_ctx *c)
                     float o[3] = {8.0f * (float)x, (float)(p->h + 4), (float)(p->z - 4)};
                     emit_tile(c, l, x, y, o, X, LEAN, S3D_N_UP, S3D_RAISED);
                     int z = (p->z - 4) / 8;
-                    if (p->h + 4 > top_h[z][x])
+                    /* (its ragged edge is no place for a side wall) */
+                    if (coverage(s, l, x, y) >= 40 && p->h + 4 > top_h[z][x])
                         top_h[z][x] = (int16_t)(p->h + 4);
                 } else {
                     float o[3] = {8.0f * (float)x, (float)p->h, (float)(8 * y + p->h)};
@@ -733,7 +806,8 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     static s3d_mesh tmp;
     tmp.nv = tmp.ni = 0;
     c->m = &tmp;
-    shaped = (layer_of(s, 0) && s->layer[0].shapes) || (layer_of(s, 1) && s->layer[1].shapes);
+    shaped = p->guess || (layer_of(s, 0) && s->layer[0].shapes) ||
+             (layer_of(s, 1) && s->layer[1].shapes);
     for (int y = 0; y < s->map_h; y++)
         for (int x = 0; x < s->map_w; x++)
             if (cell_hook && cell_hook(cell_hook_user, s, x, y, &tmp))
@@ -1072,6 +1146,29 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             float up = (float)(on->z + 2 - o->y);
             foot_z += up;
             base_y = up;
+        }
+        /* Where the console drew it over a tile that now stands in front of
+           it (the edge of a tent over the man inside), it comes forward as
+           much as up, which keeps its place on the screen. */
+        if (ctx_ok && shaped && !lying && (!on || on->kind != 'f')) {
+            float up = 0;
+            for (int dy = 4; dy < 32; dy += 8)
+                for (int dx = -4; dx <= 4; dx += 8) {
+                    int tx = (o->x + dx) >> 3, ty = (o->y - dy) >> 3;
+                    if (tx < 0 || ty < 0 || tx >= 2 * s->map_w || ty >= 2 * s->map_h)
+                        continue;
+                    for (int l = 0; l < 2; l++) {
+                        const spot *q = &spots[l][ty][tx];
+                        if ((q->kind != 'f' && q->kind != 's') ||
+                            (prio < 3 && s->layer[l].tiles[ty * CT_SCENE_STRIDE + tx] & 0x2000))
+                            continue;
+                        float d = (float)q->z + 1.0f - foot_z;
+                        if (d > up && d <= 26)
+                            up = d;
+                    }
+                }
+            foot_z += up;
+            base_y += up;
         }
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&

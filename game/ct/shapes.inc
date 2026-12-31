@@ -10,7 +10,7 @@
     "ffffffffffff....ddddfFfFfFfFfFfF",   /* 06 slanted walls, sills */
     "ffffffffffff....ffffdddddddddddd",   /* 07 right half: the void */
     "ffffffffffff....ffffdddddddddddd",   /* 08 */
-    "ffffffff........ffffdddddddddddd",   /* 09 */
+    "dddddddd........dddddddddddddddd",   /* 09 */
     "__________dddd____dddddddddddddd",   /* 0A floors */
     "____________________dddddddddddd",   /* 0B */
     "____________________dddddddddddd",   /* 0C */
@@ -43,9 +43,9 @@
     "ccfF....fFfF....fFfFssssssss..dd",   /* 05 */
     "ccffffffffccccccffffffffffffdd..",   /* 06 flags, skull, balloon */
     "ccffffffffccccccffffffffffffdddd",   /* 07 */
-    "ccfDfffffffFfFfFccccssssssss....",   /* 08 big tent */
-    "ccffffffff......ccssssssssssssss",   /* 09 */
-    "ccfDdddd..ccccccccssssssssssssss",   /* 0A gate */
+    "ccccfffffffFfFfFccccssssssss....",   /* 08 big tent */
+    "ccccffffff......ccssssssssssssss",   /* 09 */
+    "ccccdddd..ccccccccssssssssssssss",   /* 0A gate */
     "..ffff....ccccccccssssssssssssss",   /* 0B */
     "ttfffftt..ccccccccffffffffffffff",   /* 0C fountain */
     "tttttttt..cccc..ccffffffffffffff",   /* 0D */
@@ -61,10 +61,44 @@
     "fFfFfFfFfFfFccccssss444444444444",   /* 17 */
     "ddddddddccddddddffff444444444444",   /* 18 */
     "ddccccccddddddddfFfF444444444444",   /* 19 */
-    "333333dd......dddd44ffffffffffff",   /* 1A posts */
-    "333333dddddddddddd44ffffffffffff",   /* 1B */
-    "333333dddddd..ssssssss__________",   /* 1C goods */
-    "333333________ssssssss__________",   /* 1D */
+    "333333dd....dddd4444666666666666",   /* 1A posts */
+    "333333dddddddddd4444666666666666",   /* 1B */
+    "333333ddddddssssssss____________",   /* 1C goods */
+    "333333______ssssssss____________",   /* 1D */
     "ffffff______F_F_F_F_ssssssF_F_..",   /* 1E bench, cart */
     "tFtFtF______........ffffff......",   /* 1F */
+}},
+{0x04, {   /* castles */
+    "..ccccddddffffffff....ffffffff..",   /* 00 */
+    "ffffffffffffffffffffffff....ffff",   /* 01 */
+    "ffffffffffffffffffffffff....ffff",   /* 02 */
+    "ffffffffffffffffffffffffddddcccc",   /* 03 */
+    "....fffFfFfffFfFfFfFfFfFddddcccc",   /* 04 */
+    "ffffddfFfFddffffffff..F_2222ffff",   /* 05 */
+    "ffffffffffffffcccc____..2222ffff",   /* 06 */
+    "ffffffffff....ffff______2222____",   /* 07 */
+    "ffffffffff....ffffcccccc2222____",   /* 08 */
+    "ffffffffffdddddd..cccccc..______",   /* 09 */
+    "fFfFfFfFfFdddd......____2222____",   /* 0A */
+    "ddfFfFddF_....ffff..____2222____",   /* 0B */
+    "ffff....ff....ffffddddddddff....",   /* 0C */
+    "ffffffffffff______dddddddd......",   /* 0D */
+    "ffffffffffff______dddddddddddddd",   /* 0E */
+    "fFfFfFfFfFfF______dddddddddddddd",   /* 0F */
+    "__________________________dddddd",   /* 10 */
+    "________cc________________cccccc",   /* 11 */
+    "__________________________cccccc",   /* 12 */
+    "__________________________ccddcc",   /* 13 */
+    "__________________________cc..cc",   /* 14 */
+    "______dd__________....cc..ffffff",   /* 15 */
+    "____________ccffffffffffccffffff",   /* 16 */
+    "ccccdd______ccfFfFffffffcctt..tt",   /* 17 */
+    "ccccdd______dddd..fFfFfFcc......",   /* 18 */
+    "..ffccffffffddddddccccddddtt..tt",   /* 19 */
+    "..ffccbbbbbbffffffccccddddff..ff",   /* 1A */
+    "ccttddbbbbbbffffffcccccccctttttt",   /* 1B */
+    "ccfF..fFfFfFcc..ffcccccccctttttt",   /* 1C */
+    "ccff..ccffffffccccffff__cctttttt",   /* 1D */
+    "cctFfFccfFfFfFccccffff__ccfFfFfF",   /* 1E */
+    "ffff..ff..ffffffffffffffffffcccc",   /* 1F */
 }},

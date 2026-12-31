@@ -61,6 +61,7 @@ typedef struct {
     int hmax;        /* wall height cap, cells */
     float stretch;   /* sprite billboards' height per screen px (upright things
                         look shorter from above than the floor does) */
+    int guess;       /* build maps without shapes tile by tile too (else by cells) */
 } s3d_params;
 
 void s3d_mesh_free(s3d_mesh *m);

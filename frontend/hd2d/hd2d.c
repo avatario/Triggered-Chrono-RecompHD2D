@@ -498,6 +498,7 @@ static struct {
         float tilt, fov, zoom, stretch;   /* camera: degrees from straight down, vertical fov,
                                              zoom; sprites' height scale */
         int hmax;
+        float look[2];   /* not 0: look here, not at the player */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
         GLuint t_world_nrm, t_overlay;
@@ -1564,6 +1565,8 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "fov")) g.s3.fov = v < 5 ? 5 : v > 90 ? 90 : v;
             else if (!strcmp(key, "zoom")) g.s3.zoom = v < 0.25f ? 0.25f : v > 4 ? 4 : v;
             else if (!strcmp(key, "hmax")) g.s3.hmax = (int)v;
+            else if (!strcmp(key, "camx")) g.s3.look[0] = v;   /* a fixed place, map px (to look at maps) */
+            else if (!strcmp(key, "camy")) g.s3.look[1] = v;
             else if (!strcmp(key, "stretch")) g.s3.stretch = v < 0.5f ? 0.5f : v > 2 ? 2 : v;
             else if (!strcmp(key, "aoradius")) g.s3.ao_radius = v < 2 ? 2 : v > 48 ? 48 : v;
             else if (!strcmp(key, "wtilt")) g.s3.wtilt = v < 0 ? 0 : v > 80 ? 80 : v;
@@ -1860,7 +1863,7 @@ static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
 /* Geometry and the console's state for this frame. */
 static void s3d_update(const ct_scene *sc)
 {
-    s3d_params p = {g.s3.hmax, 1.0f};
+    s3d_params p = {g.s3.hmax, 1.0f, 1};
     float tilt = g.s3.tilt * 3.14159265f / 180.0f;
     /* Upright things are foreshortened by sin(tilt), floors by cos(tilt):
        sprites taller by their ratio keep the proportions they were drawn
@@ -2222,6 +2225,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* wide: as far off as for the console's shape, so the height stays */
     float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * (wide_now ? (float)ui_w / (float)ph : aspect));
     float at[3] = {(float)sc->camera_x + 128.0f, 0.0f, (float)sc->camera_y + 120.0f};
+    if (g.s3.look[0] != 0 || g.s3.look[1] != 0) {
+        at[0] = g.s3.look[0];
+        at[2] = g.s3.look[1];
+    }
     if (world && sc->player < sc->n_objects) {
         at[0] = (float)sc->object[sc->player].x;
         at[2] = (float)sc->object[sc->player].y + 8.0f;
