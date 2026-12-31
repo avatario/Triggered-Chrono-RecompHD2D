@@ -88,6 +88,11 @@ void s3d_mesh_free(s3d_mesh *m);
    number of quads, or -1 out of memory. */
 int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 
+/* A vista (ct_scene.vista): where its picture's (x, y) is, and its camera's
+   place to look at and tilt. */
+void s3d_vista_point(const ct_scene *s, float x, float y, float out[3]);
+void s3d_vista_view(const ct_scene *s, float cy, float at[3], float *tilt);
+
 /* This frame's sprites: one quad per 8x8 piece of every visible OAM entry,
    standing at its object's foot point (entries no object owns stand at
    their own bottom edge). Returns the number of quads. */

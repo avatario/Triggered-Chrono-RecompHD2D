@@ -2214,6 +2214,10 @@ static void place_lamps(const ct_scene *sc)
     for (int k = 0; k < sc->n_lamps && k < CT_SCENE_MAX_LAMPS; k++) {
         lamp_ok[k] = (uint8_t)s3d_find_point(&g.s3.map, (float)sc->lamp[k].x + 0.5f,
                                              (float)sc->lamp[k].y + 0.5f, lamp_at[k]);
+        if (sc->vista) {
+            s3d_vista_point(sc, (float)sc->lamp[k].x, (float)sc->lamp[k].y, lamp_at[k]);
+            lamp_ok[k] = 1;
+        }
         lamp_at[k][1] = fmaxf(lamp_at[k][1] + 2.0f, 15.0f);
         lamp_at[k][2] += 6.0f;   /* off the wall it hangs on */
     }
@@ -2282,6 +2286,8 @@ static void light_lamps(const ct_scene *sc, const float *at)
         dim_sky = sc->sky && (m < 0.04f ? dim_sky : m < 0.17f);
         lift = m < 0.04f ? art_lift : m < dark ? logf(dark) / logf(m) : 1.0f;
         lift = lift < 0.5f ? 0.5f : lift;
+        if (sc->vista)   /* (most of it is the night sky: its lights are bright enough) */
+            lift = 1 - 0.3f * (1 - lift);
     }
     art_lift += (lift - art_lift) * 0.08f;
 }
@@ -2412,6 +2418,11 @@ static int painted_shade(const ct_scene *sc)
 }
 
 /* Geometry and the console's state for this frame. */
+static float vista_row(const ct_scene *sc)
+{
+    return g.s3.look[1] != 0 ? g.s3.look[1] : (float)sc->camera_y + 112.0f;
+}
+
 static void s3d_update(const ct_scene *sc)
 {
     math_update(sc);
@@ -2421,6 +2432,11 @@ static void s3d_update(const ct_scene *sc)
        sprites taller by their ratio keep the proportions they were drawn
        with (walls keep the map's grid instead). */
     float st = tilt > 0.1f ? cosf(tilt) / sinf(tilt) : 1.4f;
+    if (sc->mode == CT_SCENE_FIELD && sc->vista) {
+        float at[3];
+        s3d_vista_view(sc, vista_row(sc), at, &tilt);
+        st = cosf(tilt) / sinf(tilt);
+    }
     p.tilt = tilt;
     p.stretch = g.s3.stretch > 0 ? g.s3.stretch : st < 1.0f ? 1.0f : st > 1.4f ? 1.4f : st;
 
@@ -2905,6 +2921,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         at[0] = g.s3.look[0];
         at[2] = g.s3.look[1];
     }
+    int vista = !world && sc->vista;
+    if (vista)
+        s3d_vista_view(sc, vista_row(sc), at, &tilt);
     int follow = world && sc->player < sc->n_objects;
     if (follow) {   /* not where the game looks elsewhere (the opening) */
         float mw = (float)sc->map_w * 8, mh = (float)sc->map_h * 8;
@@ -2922,7 +2941,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
        sooner: the floor at the picture's edges stays on the map, give or
        take a margin the walls along an edge cover; a map smaller than the
        view is centered. */
-    if (!world) {
+    if (!world && !sc->vista) {
         int x0, z0, x1, z1;
         s3d_map_bounds(&x0, &z0, &x1, &z1);
         const float margin = 24.0f;
@@ -2946,7 +2965,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     static float floor_y;
     static uint32_t floor_map;
     float to = 0;
-    if (!world && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)) {
+    if (vista)
+        to = 0;
+    else if (!world && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)) {
         int k = sc->player;
         to = k < sc->n_objects && abs(sc->object[k].x - (int)sc->camera_x - 128) < 150 && abs(sc->object[k].y - (int)sc->camera_y - 112) < 130
                  ? s3d_ground(sc, k) : s3d_floor_at(sc, at[0], at[2]);

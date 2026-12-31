@@ -1771,6 +1771,7 @@ static void emit_fringe(build_ctx *c)
 #include "scene3d_levels.h"
 
 #include "scene3d_water.h"
+#include "scene3d_vista.h"
 
 static void build_shaped(build_ctx *c)
 {
@@ -1950,15 +1951,22 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     int hmax = p->hmax < 1 ? 1 : p->hmax > HMAX_CAP ? HMAX_CAP : p->hmax;
     shaped = p->guess || (layer_of(s, 0) && s->layer[0].shapes) ||
              (layer_of(s, 1) && s->layer[1].shapes);
-    find_runs(c);
-    mark_runs(c, hmax);
+    if (s->vista) {
+        shaped = have_levels = have_terrain = 0;
+        memset(c->run_b, -1, sizeof c->run_b);
+    } else {
+        find_runs(c);
+        mark_runs(c, hmax);
+    }
 
     /* Two passes over the cells: floor quads first, then raised ones, so
        the shadow pass can draw only the second range. */
     static s3d_mesh tmp;
     tmp.nv = tmp.ni = 0;
     c->m = &tmp;
-    for (int y = 0; y < s->map_h; y++)
+    if (s->vista)
+        build_vista(c);
+    for (int y = 0; y < s->map_h && !s->vista; y++)
         for (int x = 0; x < s->map_w; x++)
             if (cell_hook && cell_hook(cell_hook_user, s, x, y, &tmp))
                 c->hooked[y][x] = 1;
@@ -1966,7 +1974,8 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 emit_cell(c, x, y);
     if (shaped)
         build_shaped(c);
-    find_water(s);
+    if (!s->vista)
+        find_water(s);
     /* tmp holds every quad in cell order: copy the floor ones, then the
        raised ones (a hook's quads sort by their S3D_RAISED flag too). */
     for (int pass = 0; pass < 2; pass++) {
@@ -1989,7 +1998,7 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             m->ni_floor = m->ni;
     }
     c->m = m;
-    if (!shaped)
+    if (!shaped && !s->vista)
         emit_sides(c);
     ctx_ok = 1;
     return oom ? -1 : m->ni / 6;
@@ -2674,6 +2683,12 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             foot_z += up;
             base_y = up;
         }
+        if (s->vista && o->y < s->vista->foot) {   /* before the picture, as high as it is there */
+            float at[3];
+            s3d_vista_point(s, (float)o->x, (float)o->y, at);
+            base_y = at[1];
+            foot_z = at[2] > (float)s->vista->foot - 20 ? at[2] + 4 : (float)s->vista->foot - 16;
+        }
         if (o->fx > CT_FX_SHINE && p->fx &&
             ((!prio && o->fx != CT_FX_GATE) ||   /* behind it all: not to be seen */
              s3d_fx_object(s, k, foot_z, base_y, p->stretch, m))) {
@@ -2717,7 +2732,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         for (int j = v0; j < m->nv && o->fx && p->fx; j++)
             m->v[j].tile |= S3D_SHINE;
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
-        if (lying || !shaped)   /* (elsewhere tiles would jump out as someone comes near) */
+        if (lying || (!shaped && !s->vista))   /* (elsewhere tiles would jump out as someone comes near) */
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }
     lying = 0;

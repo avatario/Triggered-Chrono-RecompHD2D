@@ -693,3 +693,14 @@ drawn out, the map's own plain ground or rock is laid on it instead
 water in the air at their feet is particles (`s3d_fx_spray`, `drops.frag`):
 drops, spray, mist and rings, blended over the lit picture and soft where they
 meet it. The net of light in the water lies on its bed (`bedLight`).
+
+**Vistas.** A map that is one picture of something tall from its front
+(`ct_scene.vista`: the castle under the moon) stands up instead of lying on its
+back: `scene3d_vista.h` builds the solids the module lists (drums, fronts,
+wings) under their own picture, its sky far behind, and the camera looks up as
+the game's climbs.
+
+**Nobody is cut.** What a figure stands before never cuts into it: it is drawn
+as if nearer, just so far (`clear_of_ground`, on the world map
+`clear_of_models`), but never past what the console draws over it, so it still
+walks behind leaves, arches and roofs (`behind_what`).

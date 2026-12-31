@@ -968,6 +968,10 @@ void main()
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
     bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
     lit = nothing ? uAround.rgb : mix(uAround.rgb, lit, open);
+#ifndef MODEL
+    if (!obj && vRound.x > 8.0)   // a vista's sky: the moon has its own light
+        lit = 0.85 * tex.rgb * uDepth.z;
+#endif
     lit *= uDepth.z;   // the console's brightness (fades)
 
     // For the lens a thing is as far away as the ground it stands on, from its

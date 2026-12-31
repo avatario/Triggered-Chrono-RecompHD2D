@@ -175,6 +175,33 @@ enum { CT_FX_NONE, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, l
        CT_FX_SPLASH };
 
 /* Something in the map's picture that gives light: a torch, a hearth, a lamp. */
+/* A map that is one picture of something tall, from its front, with the ground
+   before it: the solids it is a picture of (layer 0), both sides of its middle
+   alike, and its sky (layer 1). All in map px; depths from the line where the
+   ground begins, towards whoever looks. */
+enum {
+    CT_SOLID_FLAT,    /* a front, out px before that line */
+    CT_SOLID_ROUND,   /* a drum: its axis at out, as deep as wide times deep */
+    CT_SOLID_SWEPT,   /* wings: back from out, by deep per px */
+    CT_SOLID_DENT     /* a front set into the others */
+};
+typedef struct {
+    uint8_t kind, outline;   /* outline: no wider than the picture there */
+    uint8_t on;              /* it goes on past the picture's sides */
+    int16_t y0, y1;          /* rows */
+    float x0, x1;            /* how far to either side of the middle, at the first row and the last */
+    float r0, r1;            /* half as wide */
+    float out, deep;
+    int16_t base;            /* the row it stands on; 0: foot */
+} ct_scene_solid;
+typedef struct {
+    int16_t mid, foot, end;  /* the middle; the ground's first row, and past its last */
+    int16_t sky0, sky1;      /* the sky's rows */
+    int16_t look;            /* the row in the middle of the screen at the top of the climb */
+    uint16_t n_parts;
+    const ct_scene_solid *part;
+} ct_scene_vista;
+
 typedef struct {
     int16_t x, y;            /* the flame's middle, map px */
     uint8_t layer;           /* whose tiles show it (its color is read off them) */
@@ -229,6 +256,7 @@ typedef struct {
     uint8_t vapor;           /* CT_SCENE_FIELD: what its third layer's picture is of: CT_VAPOR_* */
     uint16_t n_lamps;        /* CT_SCENE_FIELD */
     const ct_scene_lamp *lamp;
+    const ct_scene_vista *vista;   /* CT_SCENE_FIELD: what the map is a picture of; NULL: a place like any other */
 } ct_scene;
 
 /* Module export (optional): describe this frame's scene. Returns 0 with

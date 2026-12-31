@@ -522,6 +522,26 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     return 0;
 }
 
+/* The castle under the moon ($0A5), from its gate to the statue on its top. */
+static const ct_scene_solid night_parts[] = {
+    /* kind, outline, on, rows, side, half width, out, deep, base */
+    {CT_SOLID_ROUND, 1, 0, 286, 452, 0, 0, 104, 104, -84, 0.36f, 0},       /* the dark keep */
+    {CT_SOLID_ROUND, 1, 0, 186, 420, 0, 0, 36, 36, -64, 1.0f, 0},          /* the tower's drums */
+    {CT_SOLID_ROUND, 0, 0, 292, 452, 38, 53, 19, 21, -44, 1.0f, 0},        /* two round towers */
+    {CT_SOLID_SWEPT, 0, 0, 122, 176, 0, 0, 76, 76, -62, 0.45f, 0},         /* wings */
+    {CT_SOLID_ROUND, 0, 0, 136, 162, 0, 0, 12, 14, -58, 1.0f, 0},          /* the head */
+    {CT_SOLID_ROUND, 0, 0, 158, 192, 0, 0, 16, 25, -62, 0.7f, 0},          /* the body */
+    {CT_SOLID_FLAT, 0, 0, 351, 361, 0, 0, 32, 32, -20, 0, 0},              /* the balcony */
+    {CT_SOLID_FLAT, 0, 1, 450, 482, 0, 0, 128, 128, -6, 0, 482},           /* the wall */
+    {CT_SOLID_FLAT, 0, 0, 360, 372, 0, 0, 4, 14, 0, 0, 0},                 /* the gate's crest */
+    {CT_SOLID_FLAT, 0, 0, 372, 388, 0, 0, 14, 38, 0, 0, 0},
+    {CT_SOLID_FLAT, 0, 0, 388, 487, 0, 0, 40, 48, 0, 0, 0},
+    {CT_SOLID_DENT, 0, 0, 413, 424, 0, 0, 12, 21, -9, 0, 0},               /* its door */
+    {CT_SOLID_DENT, 0, 0, 424, 487, 0, 0, 21, 22, -9, 0, 0},
+};
+static const ct_scene_vista night_castle = {
+    128, 487, 616, 32, 264, 112, sizeof night_parts / sizeof *night_parts, night_parts};
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
@@ -566,6 +586,7 @@ int ct_game_scene(ct_scene *out)
     /* By the third layer's set. */
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
     out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
+    out->vista = ts == 0x1E ? &night_castle : NULL;
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
     out->water = memchr(wet, ts, sizeof wet) != NULL;
