@@ -455,6 +455,7 @@ typedef struct {
 } spot;
 static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
+static uint8_t leaves[2][T][T];  /* foliage (1) or the trunks under it (2) */
 static int shaped;
 
 /* A tile that is one very dark color all over: the void between rooms. */
@@ -503,6 +504,7 @@ static void place_shapes(build_ctx *c)
 {
     memset(spots, 0, sizeof spots);
     memset(posts, 0, sizeof posts);
+    memset(leaves, 0, sizeof leaves);
     for (int x = 0; x < 2 * c->s->map_w; x++) {
         int own[2] = {0, 0}, cap = 0;
         char below[2] = {0, 0};
@@ -520,6 +522,7 @@ static void place_shapes(build_ctx *c)
                         was[l] = was[!l];
                     k[l] = was[l] < most ? CT_SHAPE_FRONT : CT_SHAPE_TOP;
                     hedge = 1;
+                    leaves[l][y][x] = k[l] == CT_SHAPE_LEAVES || most == 32 ? 1 : 2;
                 }
                 int base = was[l] || (k[l] >= '1' && k[l] <= '9') ? was[l] : was[!l];
                 own[l] = 0;
@@ -553,7 +556,7 @@ static void place_shapes(build_ctx *c)
                 else if (k[l] == CT_SHAPE_FLOOR)
                     *p = (spot){'_', 0, 0, 0};
                 if (empty)
-                    p->kind = 0;
+                    p->kind = 0, leaves[l][y][x] = 0;
             }
             for (int l = 0; l < 2; l++) {
                 if (k[l] != CT_SHAPE_CUTOUT && k[l] != CT_SHAPE_DECAL)
@@ -688,8 +691,7 @@ static void emit_shape_sides(build_ctx *c)
             for (int l = 0; l < 2; l++) {
                 const spot *p = &spots[l][y][x];
                 int z = p->kind == 's' ? (p->z - 4) / 8 : y + p->h / 8, H1 = (p->h + 7) / 8 * 8;
-                if (!is_top(p->kind) || p->kind == 'r' || p->loose ||
-                    (p->kind == 'h' && coverage(s, l, x, y) < 48))
+                if (!is_top(p->kind) || p->kind == 'r' || p->kind == 'h' || p->loose)
                     continue;
                 /* A post's front where the art shows the next post instead. */
                 for (int h = 0; p->kind == 'P' && h < 16; h += 8) {
@@ -717,8 +719,8 @@ static void emit_shape_sides(build_ctx *c)
                             if (fl >= 0 && coverage(s, fl, fx, row) < 52)
                                 fl = -1;
                         }
-                        if (fl < 0 && (p->kind == 'h' || p->kind == 'P'))
-                            continue;   /* its ragged edge is no side */
+                        if (fl < 0 && p->kind == 'P')
+                            continue;
                         if (fl < 0) {
                             fx = !end && x - d >= 0 && x - d < W &&
                                  front_of(s, x - d, y, h, &row) >= 0 ? x - d : x;
@@ -742,7 +744,7 @@ static void emit_shape_sides(build_ctx *c)
         for (int x = 0; x < W; x++)
             for (int l = 0; l < 2; l++) {
                 const spot *p = &spots[l][y][x];
-                if (p->kind != 'f' || p->loose || l == 0)
+                if (p->kind != 'f' || p->loose || l == 0 || leaves[l][y][x])
                     continue;
                 int up = y;
                 while (up > 0 && spots[l][up][x].kind == 'f' && !spots[l][up][x].loose)
@@ -769,6 +771,192 @@ static void emit_shape_sides(build_ctx *c)
                         emit_tile(c, l, x, y, o, u, V, d > 0 ? S3D_N_EAST : S3D_N_WEST,
                                   S3D_RAISED);
                     }
+                }
+            }
+}
+
+/* A piece of the tile at (x, y) of layer l, from (px, py) in it, size d. */
+static void emit_patch(build_ctx *c, int l, int x, int y, float c4[4][3], float px, float py,
+                       float d)
+{
+    const ct_scene_layer *L = layer_of(c->s, l);
+    uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+    if (s3d_emit_corners(c->m, c4, pack(L, e, S3D_N_TERRAIN, S3D_RAISED), 0, 0))
+        return;
+    s3d_vertex *q = &c->m->v[c->m->nv - 4];
+    for (int k = 0; k < 4; k++) {
+        float u = px + (float)(k & 1) * d, v = py + (float)(k >> 1) * d;
+        q[k].u = e & 0x4000 ? 8 - u : u;
+        q[k].v = e & 0x8000 ? 8 - v : v;
+    }
+}
+
+/* ---- trees ----
+   Foliage is one rounded surface over the ground it covers: a height per 4
+   px, made of a dome per tree, each of its own height, falling off at the
+   edges. The picture is laid on it along the original's line of sight. */
+#define TG 4
+#define TN (T * 8 / TG)
+static float tree_h[TN + 40][TN + 1], tree_c[TN + 40][TN + 1];
+static int have_trees;
+
+static float tree_rand(int x, int z, int k)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)z * 668265263u + (uint32_t)k * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h ^ (h >> 16)) & 0xFFFF) / 65535.0f;
+}
+
+/* 0.6 to 1.35: how high the trees stand at (x, z), of their usual height. */
+static float tree_dome(float x, float z)
+{
+    const float S = 30;
+    int cx = (int)floorf(x / S), cz = (int)floorf(z / S);
+    float best = 0.6f;
+    for (int j = cz - 1; j <= cz + 1; j++)
+        for (int i = cx - 1; i <= cx + 1; i++) {
+            float dx = x - S * ((float)i + 0.25f + 0.5f * tree_rand(i, j, 0));
+            float dz = z - S * ((float)j + 0.25f + 0.5f * tree_rand(i, j, 1));
+            float d2 = (dx * dx + dz * dz) / (S * S), top = 0.85f + 0.5f * tree_rand(i, j, 2);
+            float h = d2 < 1 ? 0.45f + (top - 0.45f) * sqrtf(1 - d2) : 0;
+            best = h > best ? h : best;
+        }
+    return best;
+}
+
+static float tree_at(float g[][TN + 1], float x, float z)
+{
+    float fx = x / TG, fz = z / TG;
+    fx = fx < 0 ? 0 : fx > TN - 1 ? TN - 1 : fx;
+    fz = fz < 0 ? 0 : fz > TN + 38 ? TN + 38 : fz;
+    int i = (int)fx, j = (int)fz;
+    fx -= (float)i;
+    fz -= (float)j;
+    return (g[j][i] * (1 - fx) + g[j][i + 1] * fx) * (1 - fz) +
+           (g[j + 1][i] * (1 - fx) + g[j + 1][i + 1] * fx) * fz;
+}
+
+static void grow_trees(const ct_scene *s)
+{
+    /* The box each tile was given: how much ground, how high, over what. */
+    static struct { float n, lo, hi; } box[T + 40][T];
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    have_trees = 0;
+    memset(box, 0, sizeof box);
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                const spot *p = &spots[l][y][x];
+                if (leaves[l][y][x] != 1 || !p->kind)
+                    continue;
+                int up = p->kind == 'f', z = up ? p->z / 8 - 1 : y + p->h / 8;
+                float hi = (float)(p->h + 8 * up), lo = up ? (float)p->h : hi;
+                have_trees = 1;
+                if (z < 0)
+                    continue;
+                if (!box[z][x].n || lo < box[z][x].lo)
+                    box[z][x].lo = lo;
+                if (hi > box[z][x].hi)
+                    box[z][x].hi = hi;
+                box[z][x].n = 1;
+            }
+    if (!have_trees)
+        return;
+    /* (a top's own lower edge: its column's front's) */
+    for (int x = 0; x < W; x++)
+        for (int z = H + 38; z >= 0; z--)
+            if (box[z][x].n && box[z][x].lo >= box[z][x].hi)
+                box[z][x].lo = box[z + 1][x].n ? box[z + 1][x].lo : 0;
+    for (int j = 0; j < H * 8 / TG + 39; j++)
+        for (int i = 0; i <= W * 8 / TG; i++) {
+            float x = (float)(i * TG), z = (float)(j * TG);
+            int cx = i * TG / 8, cz = j * TG / 8;
+            float n = 0, all = 0, lo = 0, hi = 0;
+            for (int b = -2; b <= 2; b++)
+                for (int a = -2; a <= 2; a++) {
+                    float dx = fabsf((float)(cx + a) * 8 + 4 - x) / 4;
+                    float dz = fabsf((float)(cz + b) * 8 + 4 - z) / 4;
+                    float w = dx < 4 && dz < 4 ? expf(-0.18f * (dx * dx + dz * dz)) : 0;
+                    /* the map's edge cuts a wood, it doesn't end it */
+                    int bx = cx + a < 0 ? 0 : cx + a >= W ? W - 1 : cx + a;
+                    int bz = cz + b < 0 ? 0 : cz + b >= T + 39 ? T + 39 : cz + b;
+                    all += w;
+                    if (box[bz][bx].n) {
+                        n += w;
+                        lo += w * box[bz][bx].lo;
+                        hi += w * box[bz][bx].hi;
+                    }
+                }
+            float cov = all > 0 ? n / all : 0, h = 0;
+            if (n > 0) {
+                float e = (cov - 0.3f) / 0.6f;
+                e = e < 0 ? 0 : e > 1 ? 1 : e;
+                e = sqrtf(1 - (1 - e) * (1 - e));   /* a round shoulder */
+                lo /= n;
+                hi /= n;
+                h = lo + (hi - lo) * e * tree_dome(x, z) +
+                    e * 1.2f * (sinf(x * 0.8f) * sinf(z * 0.7f));   /* clumps of leaves */
+            }
+            tree_h[j][i] = h;
+            tree_c[j][i] = cov;
+        }
+}
+
+/* Where the line of sight through picture point (x, y) meets the trees. */
+static void tree_point(float x, float y, float o[3])
+{
+    float bz = y, best = -1e9f, z = y;
+    int hit = 0;
+    for (float h = 66; h >= 0 && !hit; h -= 2) {
+        z = y + h;
+        if (tree_at(tree_c, x, z) < 0.25f)
+            continue;
+        float d = tree_at(tree_h, x, z) - h;
+        if (d > best) {
+            best = d;
+            bz = z;
+        }
+        hit = d >= 0;
+    }
+    if (hit) {
+        float a = z, b = z + 2;
+        for (int k = 0; k < 4; k++) {
+            float m = 0.5f * (a + b);
+            if (tree_at(tree_h, x, m) >= m - y)
+                a = m;
+            else
+                b = m;
+        }
+        bz = a;
+    }
+    o[0] = x;
+    o[1] = bz - y;
+    o[2] = bz;
+}
+
+static void emit_trees(build_ctx *c)
+{
+    const float d = 4;
+    for (int l = 1; have_trees && l >= 0; l--)
+        for (int y = 0; y < 2 * c->s->map_h; y++)
+            for (int x = 0; x < 2 * c->s->map_w; x++) {
+                if (!leaves[l][y][x] || !spots[l][y][x].kind)
+                    continue;
+                for (int k = 0; k < 4; k++) {
+                    float px = (float)(k & 1) * d, py = (float)(k >> 1) * d, q[4][3];
+                    for (int j = 0; j < 4; j++) {
+                        float X = 8.0f * (float)x + px + (float)(j & 1) * d;
+                        float Y = 8.0f * (float)y + py + (float)(j >> 1) * d;
+                        if (leaves[l][y][x] == 1) {
+                            tree_point(X, Y, q[j]);
+                            q[j][1] += l ? 0.0f : 0.15f;
+                        } else {   /* trunks: a wavy dark wall, back under the leaves */
+                            q[j][0] = X;
+                            q[j][2] = (float)spots[l][y][x].z - 5 + 3 * fabsf(sinf(X * 0.2f));
+                            q[j][1] = (float)spots[l][y][x].z - Y;
+                        }
+                    }
+                    emit_patch(c, l, x, y, q, px, py, d);
                 }
             }
 }
@@ -807,22 +995,6 @@ static float tent_back(float x)
 {
     float n = fabsf(x - 32) / 16;
     return n < 1 ? 66 + 6 * n * n * n * n : 72 + 16 * (n - 1);
-}
-
-/* A piece of the tile at (x, y) of layer l, from (px, py) in it, size d. */
-static void emit_patch(build_ctx *c, int l, int x, int y, float c4[4][3], float px, float py,
-                       float d)
-{
-    const ct_scene_layer *L = layer_of(c->s, l);
-    uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
-    if (s3d_emit_corners(c->m, c4, pack(L, e, S3D_N_TERRAIN, S3D_RAISED), 0, 0))
-        return;
-    s3d_vertex *q = &c->m->v[c->m->nv - 4];
-    for (int k = 0; k < 4; k++) {
-        float u = px + (float)(k & 1) * d, v = py + (float)(k >> 1) * d;
-        q[k].u = e & 0x4000 ? 8 - u : u;
-        q[k].v = e & 0x8000 ? 8 - v : v;
-    }
 }
 
 static void find_tents(const ct_scene *s)
@@ -898,6 +1070,20 @@ static int tent_at(int x, int y)
     return -1;
 }
 
+/* Whether the front at (x, y) ends with the ground seen over it: nothing
+   behind it, nothing on it (a low wall, a railing). */
+static int free_front(const ct_scene *s, int x, int y)
+{
+    (void)s;
+    for (; y >= 0; y--) {
+        const spot *a = &spots[0][y][x], *b = &spots[1][y][x];
+        if ((a->kind == 'f' && !a->loose) || (b->kind == 'f' && !b->loose))
+            continue;
+        return (!a->kind || a->kind == '_' || a->loose) && (b->kind == '_' && !b->loose);
+    }
+    return 0;
+}
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -905,17 +1091,24 @@ static void build_shaped(build_ctx *c)
     static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
     place_shapes(c);
     find_tents(c->s);
+    grow_trees(c->s);
     memset(top_h, 0, sizeof top_h);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int ground = 0;
             for (int l = 1; l >= 0; l--) {   /* back to front */
                 const spot *p = &spots[l][y][x];
-                if (!p->kind || p->kind == 'R' || p->kind == 'I')
+                if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x])
                     continue;
                 if (p->kind == 'f') {
                     float o[3] = {8.0f * (float)x, (float)(p->h + 8), (float)p->z};
                     emit_tile(c, l, x, y, o, X, DOWN, S3D_N_SOUTH, S3D_RAISED);
+                    /* What stands free is solid: its outline goes back a way. */
+                    int thick = p->loose == 2 ? 3 : !p->loose && !posts[l][y][x] && free_front(s, x, y) ? 7 : 0;
+                    for (int k = 1; k <= thick; k++) {
+                        float b[3] = {o[0], o[1], o[2] - (float)k};
+                        emit_tile(c, l, x, y, b, X, DOWN, k < thick ? S3D_N_UP : S3D_N_NORTH, S3D_RAISED);
+                    }
                 } else if (p->kind == 's' || p->kind == 'r') {
                     static const float LEAN[3] = {0, -0.5f, 0.5f};
                     float o[3] = {8.0f * (float)x, (float)(p->h + 4), (float)(p->z - 4)};
@@ -930,8 +1123,7 @@ static void build_shaped(build_ctx *c)
                     emit_tile(c, l, x, y, o, X, Z, S3D_N_UP,
                               flat ? (ground ? 0 : S3D_OPAQUE) : S3D_RAISED);
                     ground |= flat;
-                    if (!flat && !p->loose && (p->kind != 'h' || coverage(s, l, x, y) >= 48) &&
-                        p->h > top_h[y + p->h / 8][x])
+                    if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
                         top_h[y + p->h / 8][x] = p->h;
                 }
             }
@@ -956,9 +1148,20 @@ static void build_shaped(build_ctx *c)
                         ground = 1;
                     }
             }
+            /* Under trees, no more boxes that hide it: the ground beside them. */
+            for (int k = 1; have_trees && !ground && k < 64; k++) {
+                int f = k & 1 ? x + (k + 1) / 2 : x - k / 2;
+                for (int l = 1; f >= 0 && f < W && l >= 0; l--)
+                    if (spots[l][y][f].kind == '_' && !spots[l][y][f].loose) {
+                        float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                        emit_tile(c, l, f, y, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
+                        ground = 1;
+                    }
+            }
         }
     emit_shape_sides(c);
     emit_tents(c);
+    emit_trees(c);
 }
 
 /* What is under map pixel (x, y): the raised tile drawn there, or NULL. */
@@ -1395,7 +1598,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
-        if (tent < 0)
+        if (lying || !shaped)   /* (elsewhere tiles would jump out as someone comes near) */
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }
     lying = 0;
