@@ -686,3 +686,10 @@ notice, the window shows how far it is. `CT_HD2D_SHADER_CACHE=0` turns the file 
 Where a room's third layer is a picture of clouds or mist (`ct_scene.vapor`), the layer
 isn't drawn: `shaders/rays.frag` marches through a slab of it over the floor, in the
 layer's color. The world map's clouds get their thickness in `scene3d.frag` the same way.
+
+**Slopes and spray.** Where a landscape is so steep that its picture would be
+drawn out, the map's own plain ground or rock is laid on it instead
+(`find_plain`, the shader's `landAt`). Falls have one even sheet of color. The
+water in the air at their feet is particles (`s3d_fx_spray`, `drops.frag`):
+drops, spray, mist and rings, blended over the lit picture and soft where they
+meet it. The net of light in the water lies on its bed (`bedLight`).

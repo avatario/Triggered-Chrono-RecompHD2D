@@ -234,6 +234,8 @@ static void straight_falls(int W, int H)
     }
 }
 
+static void find_plain(const ct_scene *s);
+
 static int find_terrain(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h, rock = 0, n_reg = 0;
@@ -411,6 +413,7 @@ static int find_terrain(const ct_scene *s)
         }
     find_steep(W, H);
     find_feet(W, H);
+    find_plain(s);
     have_terrain = 1;
     return 1;
 }
@@ -423,6 +426,113 @@ static float terrain_at(const ct_scene *s, float x, float y)
     int u = (int)x, v = (int)y;
     float a = x - (float)u, b = y - (float)v;
     return (ter_h[v][u] * (1 - a) + ter_h[v][u + 1] * a) * (1 - b) + (ter_h[v + 1][u] * (1 - a) + ter_h[v + 1][u + 1] * a) * b;
+}
+
+/* Plain pieces of the map's own ground and rock, each laid out over
+   16 x 16 tiles (mirrored, so that it has no seams): what the shader shows
+   where the skin is so steep that the picture on it would be drawn out. */
+enum { MAX_PLAIN = 24, PLAIN = 16 };
+static struct { int8_t art, pal; int16_t x, y; } plain[MAX_PLAIN];
+static int n_plain;
+static uint32_t plain_map[MAX_PLAIN * PLAIN][PLAIN];
+
+/* How much is drawn on a tile: steps from one pixel to the next. */
+static int tile_detail(const ct_scene *s, const ct_scene_layer *L, uint16_t e)
+{
+    uint32_t a = tile_addr(L, e);
+    int n = 0;
+    for (uint32_t r = 0; r < 8; r++) {
+        unsigned d = 0;
+        for (int p = 0; p < (L->bpp == 4 ? 2 : 1); p++) {
+            unsigned w = s->vram[(a + 8u * (uint32_t)p + r) & S3D_ADDR_MASK];
+            d |= (w ^ w >> 1) & 0x7F7F;
+        }
+        for (d = (d | d >> 8) & 0x7F; d; d &= d - 1)
+            n++;
+    }
+    return n;
+}
+
+static void find_plain(const ct_scene *s)
+{
+    static uint16_t many[2][0x400];
+    static const int8_t SIZE[2][2][2] = {{{6, 6}, {4, 4}}, {{8, 4}, {4, 4}}};
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    n_plain = 0;
+    memset(plain_map, 0, sizeof plain_map);
+    memset(many, 0, sizeof many);
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; y < H && layer_of(s, l); y++)
+            for (int x = 0; x < W; x++)
+                many[l][layer_of(s, l)->tiles[y * CT_SCENE_STRIDE + x] & 0x3FF]++;
+    for (int kind = 0; kind < 2; kind++) {
+        static const uint8_t ART[2] = {A_GROUND, A_ROCK};
+        int had = 0, best0 = 0;
+        for (int size = 0; size < 2 && !had; size++)
+            for (int w = SIZE[kind][size][0], h = SIZE[kind][size][1]; had < MAX_PLAIN / 2;) {
+                int best = 0, bx = 0, by = 0, bl = 0;
+                for (int l = 0; l < 2; l++) {
+                    const ct_scene_layer *L = layer_of(s, l);
+                    for (int y = 0; L && y + h <= H; y += 2)
+                        for (int x = 0; x + w <= W; x += 2) {
+                            int score = 0, pal = L->tiles[y * CT_SCENE_STRIDE + x] >> 10 & 7;
+                            for (int k = 0; k < n_plain && score >= 0; k++)   /* (one from each part of the map) */
+                                if (plain[k].art == ART[kind] && plain[k].pal == pal && abs(plain[k].x - x) + abs(plain[k].y - y) < 40)
+                                    score = -1;
+                            for (int k = 0; k < w * h && score >= 0; k++) {
+                                int u = x + k % w, v = y + k / w;
+                                uint16_t e = L->tiles[v * CT_SCENE_STRIDE + u];
+                                char own = L->shapes ? L->shapes[v * CT_SCENE_STRIDE + u] : 0;
+                                if (own != (kind ? CT_SHAPE_ROCK : CT_SHAPE_FLOOR) || ter_art[v][u] != ART[kind] || (e >> 10 & 7) != pal || coverage(s, l, u, v) < 64 ||
+                                    (!l && goes_over(s, u, v))) {
+                                    score = -1;
+                                    break;
+                                }
+                                int m = many[l][e & 0x3FF], d = tile_detail(s, L, e);
+                                score += (m > 60 ? 60 : m) + (kind ? d / 2 : 0);
+                                if (kind && d < 14)   /* (a dark hollow is no rock) */
+                                    score = -1;
+                            }
+                            if (score > best)
+                                best = score, bx = x, by = y, bl = l;
+                        }
+                }
+                if (!best || 2 * best < best0)
+                    break;
+                best0 = best0 ? best0 : best;
+                const ct_scene_layer *L = layer_of(s, bl);
+                for (int v = 0; v < PLAIN; v++)
+                    for (int u = 0; u < PLAIN; u++) {
+                        int a = u % (2 * w), b = v % (2 * h), fx = a >= w, fy = b >= h;
+                        uint16_t e = L->tiles[(by + (fy ? 2 * h - 1 - b : b)) * CT_SCENE_STRIDE + bx + (fx ? 2 * w - 1 - a : a)];
+                        plain_map[n_plain * PLAIN + v][u] = tile_addr(L, e) | (uint32_t)(e >> 10 & 7) << S3D_PAL_SHIFT |
+                            (L->bpp == 2 ? S3D_2BPP : 0) | (uint32_t)((e >> 14 & 1) ^ fx) << 30 | (uint32_t)((e >> 15 & 1) ^ fy) << 31;
+                    }
+                plain[n_plain].art = (int8_t)ART[kind];
+                plain[n_plain].pal = (int8_t)(L->tiles[by * CT_SCENE_STRIDE + bx] >> 10 & 7);
+                plain[n_plain].x = (int16_t)bx;
+                plain[n_plain++].y = (int16_t)by;
+                had++;
+            }
+    }
+}
+
+const uint32_t *s3d_plain_map(int *rows)
+{
+    *rows = MAX_PLAIN * PLAIN;
+    return plain_map[0];
+}
+
+/* The nearest plain piece of a kind, 1..; 0: none. In its own colors first. */
+static int plain_near(int art, int pal, int x, int y)
+{
+    int best = 0, far = 1 << 30;
+    for (int k = 0; k < n_plain; k++) {
+        int d = abs(plain[k].x - x) + abs(plain[k].y - y) + (plain[k].pal != pal ? 200 : 0);
+        if (plain[k].art == art && d < far)
+            best = k + 1, far = d;
+    }
+    return best;
 }
 
 /* Tile (px, py) of layer l laid on the skin where (x, y) is. */
@@ -443,37 +553,28 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
     if (l && own != CT_SHAPE_FALL && own != CT_SHAPE_WATER)   /* the rock at its edge */
         a = A_ROCK;
     int wet = a == A_WATER || a == A_FALL;
-    /* Over the back of a ledge the skin is long: the tile again and again
-       there, at its own size, never drawn out. */
-    float fall = 0.5f * (ter_h[y + 1][x] + ter_h[y + 1][x + 1] - ter_h[y][x] - ter_h[y][x + 1]);
-    int times = !wet && fall > 10 ? (int)(sqrtf(fall * fall + (8 + fall) * (8 + fall)) / 8.0f + 0.5f) : 1;
+    int pal = e >> 10 & 7, bare = wet || a == A_NONE ? 0 : plain_near(a == A_ROCK ? A_ROCK : A_GROUND, pal, x, y) + 32 * plain_near(A_ROCK, pal, x, y);
     if (!l && px == x && py == y && !goes_over(c->s, x, y))
         flags |= S3D_MIXED;
     flags |= l ? S3D_BACK : 0;
-    for (int t = 0; t < times; t++) {
-        float part[4][3], f0 = (float)t / (float)times, f1 = (float)(t + 1) / (float)times;
-        for (int j = 0; j < 4; j++)
-            for (int i = 0; i < 3; i++)
-                part[j][i] = c4[j & 1][i] + (c4[2 + (j & 1)][i] - c4[j & 1][i]) * (j < 2 ? f0 : f1);
-        if (s3d_emit_corners(c->m, part, pack(L, e, wet ? S3D_N_WATER : S3D_N_TERRAIN, times > 1 ? flags & ~(uint32_t)S3D_MIXED : flags),
-                             (e & 0x4000) != 0, (e & 0x8000) != 0))
-            return;
-        s3d_vertex *q = &c->m->v[c->m->nv - 4];
-        for (int j = 0; j < 4; j++) {
-            int u = x + (j & 1), v = y + (j >> 1);
-            if (wet) {   /* 2: level, to 3: it falls */
-                q[j].side = 2.0f + ter_steep[v][u];
-                q[j].up = 0;
-                continue;
-            }
-            int u0 = u > 0 ? u - 1 : u, u1 = u < W ? u + 1 : u, v0 = v > 0 ? v - 1 : v, v1 = v < H ? v + 1 : v;
-            float hx = (ter_h[v][u1] - ter_h[v][u0]) / (8.0f * (float)(u1 - u0));
-            float hy = (ter_h[v1][u] - ter_h[v0][u]) / (8.0f * (float)(v1 - v0));
-            /* across (1, hx, hx), down the picture (0, hy, 1 + hy) */
-            float n[3] = {hy * hx - hx * (1 + hy), 1 + hy, -hy};
-            float r = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            q[j].side = r > 0.01f ? n[0] / r : 0;
-            q[j].up = (r > 0.01f ? n[2] / r : 0) + 4.0f;   /* (4: said) */
+    if (s3d_emit_corners(c->m, c4, pack(L, e, wet ? S3D_N_WATER : S3D_N_TERRAIN, flags), (e & 0x4000) != 0, (e & 0x8000) != 0))
+        return;
+    s3d_vertex *q = &c->m->v[c->m->nv - 4];
+    for (int j = 0; j < 4; j++) {
+        int u = x + (j & 1), v = y + (j >> 1);
+        q[j].cell = (float)bare;
+        if (wet) {   /* 2: level, to 3: it falls */
+            q[j].side = 2.0f + ter_steep[v][u];
+            q[j].up = 0;
+            continue;
         }
+        int u0 = u > 0 ? u - 1 : u, u1 = u < W ? u + 1 : u, v0 = v > 0 ? v - 1 : v, v1 = v < H ? v + 1 : v;
+        float hx = (ter_h[v][u1] - ter_h[v][u0]) / (8.0f * (float)(u1 - u0));
+        float hy = (ter_h[v1][u] - ter_h[v0][u]) / (8.0f * (float)(v1 - v0));
+        /* across (1, hx, hx), down the picture (0, hy, 1 + hy) */
+        float n[3] = {hy * hx - hx * (1 + hy), 1 + hy, -hy};
+        float r = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        q[j].side = r > 0.01f ? n[0] / r : 0;
+        q[j].up = (r > 0.01f ? n[2] / r : 0) + 4.0f;   /* (4: said) */
     }
 }

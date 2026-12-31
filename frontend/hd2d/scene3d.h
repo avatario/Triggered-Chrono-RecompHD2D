@@ -44,7 +44,7 @@
 #define S3D_ALONE       (1u << 31)   /* always lit: nothing darkens it, not its own other half */
 /* An effect's quad (S3D_N_WATER with S3D_OBJ, in a room): the palette bits
    say which, the address bits a color or its size (scene3d_fx.c). */
-enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE, S3D_FX_MIST };
+enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE };
 /* Bits 29-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
@@ -178,10 +178,22 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
 void s3d_fx_ember(float x, float y, float z, float how_often);
 void s3d_fx_spray(float x, float y, float z, float high);
 void s3d_fx_end(s3d_mesh *m);
+/* The water in the air (drops.frag): two triangles each, towards a camera
+   whose right and up these are. Until the next call. */
+typedef struct {
+    float x, y, z, u, v;   /* u, v: -1 to 1 across it */
+    float amt, size, seed, kind;
+} s3d_drop;
+const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n);
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 /* What the last built map's water does (scene3d_water.h): 128 x 128 x 4. */
 const uint8_t *s3d_water_map(void);
+/* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16
+   tiles each, one under the other: as s3d_vertex.tile, flips in bits 30, 31.
+   A landscape's s3d_vertex.cell says which its quad takes (1..), + 32 x the
+   rock to take where it is steep. */
+const uint32_t *s3d_plain_map(int *rows);
 int s3d_is_water(int x, int y);   /* at map px (x, y): water, or a fall */
 
 /* The bright windows the last s3d_build_map found in the walls (a front's

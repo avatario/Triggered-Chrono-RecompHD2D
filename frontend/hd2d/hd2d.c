@@ -109,6 +109,7 @@ typedef char GLchar;
 #define GL_POLYGON_OFFSET_FILL      0x8037
 #define GL_DEPTH_COMPONENT24        0x81A6
 #define GL_R16UI                    0x8234
+#define GL_R32UI                    0x8236
 #define GL_TEXTURE_COMPARE_MODE     0x884C
 #define GL_TEXTURE_COMPARE_FUNC     0x884D
 #define GL_COMPARE_REF_TO_TEXTURE   0x884E
@@ -441,7 +442,7 @@ enum { P_EMIT, P_LIGHT, P_COC, P_DOFBLUR, P_BRIGHT, P_GAUSS, P_FINAL, P_COUNT,
        /* its ambient occlusion and blur, and FSR 1's EASU */
        P3_AOPREP, P3_AO, P3_AOBLUR, P3_EASU,
        /* the light in the air, and its adding on */
-       P3_RAYS, P3_ADD,
+       P3_RAYS, P3_DROPS, P3_ADD,
        /* the lens (depth of field) */
        P3_LENSPREP, P3_LENS,
        /* the world map's surfaces and shadow map (WORLD_MAP) */
@@ -486,6 +487,7 @@ static struct {
         const ct_scene *scene;      /* hd2d_set_scene's, for this render */
         float amt;                  /* 0: the 2D path, 1: 3D; eased between (crossfade) */
         GLuint t_vram, t_cgram;     /* the console's VRAM (R16UI 256x128) and CGRAM */
+        GLuint drops_vao, drops_vbo;     /* water in the air */
         GLuint vao[2], vbo[2], ebo[2];   /* 0: the map, 1: this frame's sprites */
         int map_ni, map_ni_floor, spr_ni;
         uint32_t map_gen;           /* scene generation the map mesh is from */
@@ -513,7 +515,7 @@ static struct {
         float look[2];   /* not 0: look here, not at the player */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
-        GLuint t_world_nrm, t_overlay, t_back, t_flow, t_shore;
+        GLuint t_world_nrm, t_overlay, t_back, t_flow, t_shore, t_plain;
         /* Console pixels the scene doesn't hold (s3d_box_mask): R8UI, the
            console's size; laid flat over the 3D picture with the UI. */
         GLuint t_box;
@@ -1729,6 +1731,7 @@ static int s3d_init(void)
         {P3_AO, NULL, NULL, hd2d_src_ssao_frag, "ssao.frag"},
         {P3_AOBLUR, NULL, NULL, hd2d_src_aoblur_frag, "aoblur.frag"},
         {P3_RAYS, NULL, NULL, hd2d_src_rays_frag, "rays.frag"},
+        {P3_DROPS, hd2d_src_drops_vert, NULL, hd2d_src_drops_frag, "drops.frag"},
         {P3_ADD, NULL, NULL, hd2d_src_add_frag, "add.frag"},
         {P3_LENSPREP, NULL, prep, hd2d_src_lens_frag, "lens.frag (first)"},
         {P3_LENS, NULL, NULL, hd2d_src_lens_frag, "lens.frag"},
@@ -1771,6 +1774,9 @@ static int s3d_init(void)
     g.s3.t_back = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_R16UI, GL_RED_INTEGER,
                            GL_UNSIGNED_SHORT, GL_NEAREST);
     g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+    int rows;
+    s3d_plain_map(&rows);
+    g.s3.t_plain = make_tex(16, rows, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
     g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
@@ -1818,6 +1824,15 @@ static int s3d_init(void)
         p_glVertexAttribPointer(7, 1, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
                                 (const void *)offsetof(s3d_vertex, cell));
     }
+    p_glGenVertexArrays(1, &g.s3.drops_vao);
+    p_glGenBuffers(1, &g.s3.drops_vbo);
+    p_glBindVertexArray(g.s3.drops_vao);
+    p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
+    for (GLuint k = 0; k < 3; k++)
+        p_glEnableVertexAttribArray(k);
+    p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, x));
+    p_glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, u));
+    p_glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(s3d_drop), (const void *)offsetof(s3d_drop, amt));
     p_glBindVertexArray(g.vao);
     /* The key light's shadow map: depth, compared on lookup. */
     g.s3.t_shadow = make_tex(S3D_SHADOW_SIZE, S3D_SHADOW_SIZE, GL_DEPTH_COMPONENT24,
@@ -1860,7 +1875,7 @@ static void s3d_free_targets(void)
 static void s3d_shutdown(void)
 {
     s3d_free_targets();
-    GLuint t[9] = {g.s3.t_shore, g.s3.t_back, g.s3.t_flow, g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
+    GLuint t[10] = {g.s3.t_plain, g.s3.t_shore, g.s3.t_back, g.s3.t_flow, g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
                    g.s3.t_box};
     p_glDeleteTextures(9, t);
     if (g.s3.fbo_shadow)
@@ -2474,6 +2489,10 @@ static void s3d_update(const ct_scene *sc)
             bind_tex(0, g.s3.t_flow);
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA, GL_UNSIGNED_BYTE,
                               s3d_water_map());
+            int rows;
+            const uint32_t *bare = s3d_plain_map(&rows);
+            bind_tex(0, g.s3.t_plain);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 16, rows, GL_RED_INTEGER, GL_UNSIGNED_INT, bare);
         } else {
             bind_tex(0, g.s3.t_shore);
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_RED,
@@ -3083,8 +3102,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P, "uBackMap"), 13);
         bind_tex(14, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniform1i(U(P, "uFlow"), 14);
+        bind_tex(15, g.s3.t_plain);
+        p_glUniform1i(U(P, "uPlain"), 15);
         p_glUniform2i(U(P, "uVeil"), veil[0], veil[1]);
-        p_glUniform3i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base, !(fog_mode && fog_on));
+        p_glUniform2i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base);
     }
     if (pass < 0) {
         bind_tex(7, g.s3.t_overlay);
@@ -3230,6 +3251,39 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         draw_to(g.s3.fbo_lit, rw, rh);
         p_glDisable(GL_BLEND);
         prof_mark("s3d_rays");
+    }
+
+    /* The water in the air, over it all (its depth read, not written). */
+    if (!world && g.s3.fx > 0) {
+        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        int n;
+        const s3d_drop *q = s3d_fx_drops(v.right, v.up, &n);
+        if (n) {
+            int P = P3_DROPS;
+            p_glUseProgram(g.prog[P]);
+            p_glUniform1i(U(P, "uDepth"), 0);
+            p_glUniform1i(U(P, "uShadowMap"), 2);
+            bind_tex(0, g.s3.t_depth);
+            bind_tex(2, g.s3.t_shadow);
+            p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
+            p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
+            p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
+            p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
+            p_glUniform4f(U(P, "uProj"), dist * 0.15f, dist * 5.0f, 1.0f / (float)rw, 1.0f / (float)rh);
+            s3d_light_uniforms(P, sc, world, a);
+            p_glUniform4f(U(P, "uAir"), bright, (float)(g.frame % 36000u) / 60.0f, 0.45f * s->shadow * a, 0.0f);
+            p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo_lit);
+            p_glViewport(0, 0, rw, rh);
+            p_glEnable(GL_BLEND);
+            p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            p_glBindVertexArray(g.s3.drops_vao);
+            p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
+            p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof *q * (size_t)n), q, GL_STREAM_DRAW);
+            p_glDrawArrays(GL_TRIANGLES, 0, n);
+            p_glBindVertexArray(g.vao);
+            p_glDisable(GL_BLEND);
+            prof_mark("s3d_drops");
+        }
     }
 
     /* Below a render scale of 1: FSR 1's EASU up to the picture size

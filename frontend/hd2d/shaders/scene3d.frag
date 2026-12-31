@@ -211,11 +211,44 @@ vec4 overlayTexel(vec2 p)
 }
 #endif
 
+#ifndef MODEL
+in vec2 vRound;                  // a sprite's: across it, up it
+bool landWater()   // a landscape's water (scene3d_terrain.h)
+{
+    return (vTile & (1u << 19)) == 0u && ((vTile >> 20u) & 7u) == 7u && vRound.x > 1.5;
+}
+// The dots and dashes of light drawn on its tiles: out, it has light of its
+// own. What is bright with dark near it both above and below, or both sides.
+vec3 calmTexel(uint tile, vec2 uv, vec3 col)
+{
+    const vec3 W = vec3(0.3, 0.55, 0.15);
+    vec3 best = col;
+    for (int way = 0; way < 2; way++) {
+        vec3 side[2];
+        for (int k = 0; k < 2; k++) {
+            side[k] = col;
+            for (int j = 1; j <= 2; j++) {
+                vec2 d = (way == 0 ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * float(k == 0 ? -j : j), q = uv + d;
+                if (min(q.x, q.y) < 0.0 || max(q.x, q.y) > 8.0)
+                    q = uv - d;
+                vec4 c = tileTexel(tile, clamp(q, 0.5, 7.5));
+                if (c.a > 0.5 && dot(c.rgb, W) < dot(side[k], W))
+                    side[k] = c.rgb;
+            }
+        }
+        vec3 calm = dot(side[0], W) > dot(side[1], W) ? side[0] : side[1];
+        if (dot(calm, W) < dot(best, W))
+            best = calm;
+    }
+    return dot(col - best, W) > 0.10 ? best : col;
+}
+#endif
+
 // The back layer's tiles by place, where the console adds it to the front one
 // (falls, glass): x: 0 it doesn't, 2 half and half, 3 added, 4 taken away;
 // y: its characters.
 uniform usampler2D uBackMap;
-uniform ivec3 uMix;             // z: the third layer is not there (a fight's windows have it)
+uniform ivec2 uMix;
 uniform bvec2 uVeil;             // the third layer is mixed with the front one; with the back one
 vec4 behind()
 {
@@ -231,7 +264,13 @@ vec4 behind()
         uv.x = 8.0 - uv.x;
     if ((e & 0x8000u) != 0u)
         uv.y = 8.0 - uv.y;
-    return tileTexel(((uint(uMix.y) + (e & 0x3FFu) * 16u) & 0x7FFFu) | ((e >> 10u) & 7u) << 15u, uv);
+    uint tile = ((uint(uMix.y) + (e & 0x3FFu) * 16u) & 0x7FFFu) | ((e >> 10u) & 7u) << 15u;
+    vec4 c = tileTexel(tile, uv);
+#ifndef MODEL
+    if (landWater() && c.a > 0.5)
+        c.rgb = calmTexel(tile, uv, c.rgb);
+#endif
+    return c;
 }
 
 uniform sampler2DShadow uShadowMap;
@@ -248,7 +287,6 @@ uniform float uMathAmt, uFight;
 uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
 uniform vec4 uAround;            // the void's color, whether there are rooms
 #if !defined(MODEL)
-in vec2 vRound;                  // a sprite's: across it, up it
 flat in int vCell;               // its tile in uEdges, 1.. (0: none)
 uniform usampler2D uEdges;       // figures' outer edges (s3d_edges)
 #endif
@@ -323,7 +361,22 @@ float caustic(vec2 q, float time)
     c = 1.17 - pow(c / 4.0, 1.4);
     return clamp(pow(abs(c), 8.0), 0.0, 1.0);
 }
-vec3 waterLit(vec3 col, vec3 lit, float shade, vec3 L)
+// The net of light on the bed, deep px down: where the line of sight, bent
+// at the surface and swayed by its ripples (g), comes to it. The way down and
+// up again takes its light, red first, and its sharpness.
+vec3 bedLight(vec3 col, float shade, vec2 g, float deep)
+{
+    vec3 V = normalize(uEye - vWorld);
+    vec3 down = refract(-V, normalize(vec3(-g.x * 0.5, 1.0, -g.y * 0.5)), 0.75);
+    vec2 bed = (vWorld.xz + down.xz / max(-down.y, 0.3) * deep) * 0.8;
+    float soft = 0.35 + 0.06 * deep, net = 0.0;
+    for (int k = 0; k < 4; k++)
+        net += caustic(bed + (vec2(float(k & 1), float(k >> 1)) - 0.5) * 2.0 * soft, uSky.y * 0.36);
+    net = smoothstep(0.02, 0.75, net * 0.25);
+    return (col * 1.7 + vec3(0.05, 0.085, 0.08)) * exp(-vec3(0.085, 0.022, 0.030) * deep) * net * shade * uSky.z;
+}
+// deep: how far down its bed is (px).
+vec3 waterLit(vec3 col, vec3 lit, float shade, vec3 L, float deep)
 {
     float t = uSky.y;
     vec2 p = floor(vWorld.xz * 2.0) * 0.5;
@@ -332,12 +385,11 @@ vec3 waterLit(vec3 col, vec3 lit, float shade, vec3 L)
              0.5 * c * cos(dot(p, c) + t * 1.7) + 0.35 * d * cos(dot(p, d) + t * 2.3);
     vec3 n = normalize(vec3(-g.x * 1.4, 1.0, -g.y * 1.4));
     vec3 V = normalize(uEye - vWorld);
-    float net = caustic(p + g * 14.0, t * 0.45);
-    lit *= 1.0 + 0.5 * (g.x + g.y);
-    lit += (col * 0.9 + vec3(0.02, 0.05, 0.06)) * net * shade * uSky.z;
+    lit *= 1.0 + 0.22 * (g.x + g.y);
+    lit += bedLight(col, shade, g, deep);
     vec3 R = reflect(-V, n);
     lit += vec3(1.0, 0.95, 0.8) * pow(max(dot(R, L), 0.0), 60.0) * 0.45 * shade * uSky.z;
-    float fres = 0.03 + 0.5 * pow(1.0 - max(dot(n, V), 0.0), 4.0);
+    float fres = 0.05 + 0.6 * pow(1.0 - max(dot(n, V), 0.0), 4.0);
     return mix(lit, vec3(0.5, 0.66, 0.85) * (0.6 + 0.4 * shade), fres * uSky.z);
 }
 
@@ -401,28 +453,66 @@ vec3 flowLit(vec3 col, float shade, vec3 L, vec2 dir, float speed, float fall, f
     return mix(lit, vec3(0.80, 0.88, 0.93) * sun, clamp(max(crest * mix(0.42, 0.34, fall), 0.8 * broken), 0.0, 1.0));
 }
 // White water on a surface: churned near the foot of a fall (0-1, 1 there),
-// in rings that run out from it; at a shore (0-1) lines that lap at it.
+// at a shore (0-1) lines that lap at it. Smooth: what flies off it is
+// s3d_fx_drops'.
 vec3 foamLit(vec3 lit, float shade, float foot, float shore)
 {
     float t = uSky.y;
-    vec2 p = floor(vWorld.xz * 2.0) * 0.5;
-    float n = noise2(p / 5.0 + vec2(0.3, 0.5) * t), m = noise2(p / 1.9 - vec2(0.7, 0.2) * t);
-    float grain = 0.55 * n + 0.45 * m, white = 0.0;
+    vec2 p = vWorld.xz, bend = vec2(noise2(p / 9.0 + 0.35 * t), noise2(p / 9.0 + 40.0 - 0.3 * t)) * 7.0;
+    float n = noise2(p / 6.0 + vec2(0.2, -0.5) * t), white = 0.0;
     if (foot > 0.0) {
-        float d = (1.0 - foot) * 44.0;
-        float ring = 0.5 + 0.5 * sin(d * 0.75 - t * 5.0 + 5.0 * n);
-        white = smoothstep(0.62, 0.95, grain + 0.75 * foot * foot + 0.3 * ring * foot - 0.05);
+        float body = smoothstep(0.42, 0.95, foot + 0.4 * (n - 0.5));
+        float flecks = 0.6 * noise2((p + bend) / 4.2 - vec2(0.0, 0.9) * t) + 0.4 * noise2((p - bend) / 2.1 - vec2(0.0, 1.4) * t);
+        white = max(body, 0.6 * smoothstep(0.0, 0.22, flecks - 1.02 + 0.75 * smoothstep(0.1, 0.8, foot)));   // it breaks up on its way out
     }
     if (shore > 0.0) {
         float d = (1.0 - shore) * 32.0 - 4.0 + 6.0 * (n - 0.5);
         float lap = 2.2 + 1.6 * sin(t * 0.9 + 6.0 * noise2(p / 40.0));      // the edge itself
         float in_ = mod(t * 3.2 + 9.0 * noise2(p / 34.0 + 7.0), 17.0);      // a wave on its way in
-        float w = 1.0 - smoothstep(0.6, 1.8, abs(d - lap));
-        w = max(w, (1.0 - smoothstep(0.4, 1.5, abs(d - (17.0 - in_)))) * smoothstep(0.0, 6.0, in_) * 0.7);
-        w = max(w, 0.5 * step(d, lap));
-        white = max(white, 0.7 * w * smoothstep(0.42, 0.7, m));
+        float w = 1.0 - smoothstep(0.4, 2.0, abs(d - lap));
+        w = max(w, (1.0 - smoothstep(0.2, 1.8, abs(d - (17.0 - in_)))) * smoothstep(0.0, 6.0, in_) * 0.7);
+        w = max(w, 0.45 * (1.0 - smoothstep(lap - 0.8, lap + 0.8, d)));
+        white = max(white, 0.7 * w * smoothstep(0.25, 0.7, noise2((p + 0.5 * bend) / 4.5)));
     }
     return mix(lit, vec3(0.80, 0.88, 0.92) * (0.45 + 0.55 * shade), 0.8 * white);
+}
+#endif
+
+#if !defined(WORLD_MAP) && !defined(MODEL)
+// A landscape's surface at its real size. Its picture is right where the
+// ground is level or upright, as the original saw it; on a slope away from
+// that or to the side it would be drawn out. There the map's own plain
+// ground or rock is laid on it instead (scene3d_terrain.h), rock
+// where it is steep, on the console's pixels, with a ragged edge. (On a side
+// face they are wider: it is seen from along it.)
+uniform usampler2D uPlain;
+vec4 plainAt(int which, vec2 p)
+{
+    ivec2 t = ivec2(floor(mod(p, 128.0) / 8.0));
+    uint e = texelFetch(uPlain, ivec2(t.x & 15, (which - 1) * 16 + (t.y & 15)), 0).r;
+    vec2 uv = mod(p, 8.0);
+    if ((e & 0x40000000u) != 0u)
+        uv.x = 8.0 - uv.x;
+    if ((e & 0x80000000u) != 0u)
+        uv.y = 8.0 - uv.y;
+    return tileTexel(e & 0x7FFFFu, uv);
+}
+vec4 landAt(vec3 n)
+{
+    float w = max(n.y + n.z, 0.05), hx = -n.x / w, hy = -n.z / w;   // its rise across the picture and down it
+    float a = 1.0 + 2.0 * hx * hx, b = hx * (1.0 + 2.0 * hy), c = hy * hy + (1.0 + hy) * (1.0 + hy);
+    float drawn = sqrt(0.5 * (a + c) + sqrt(0.25 * (a - c) * (a - c) + b * b));   // times as long
+    vec3 p = floor(vWorld);
+    float ragged = 0.6 * noise2((p.xz + vec2(p.y, -p.y)) / 6.0) + 0.4 * hash2(p.xz + p.y * 7.0);
+    if (drawn < 1.45 + 0.4 * ragged)
+        return vec4(0.0);
+    int own = vCell & 31, rock = vCell >> 5;
+    bool steep = n.y < 0.56 + 0.16 * ragged;
+    if (steep && rock != 0)
+        own = rock;
+    if (own == 0)
+        return vec4(0.0);
+    return plainAt(own, !steep ? vWorld.xz : abs(n.x) > abs(n.z) ? vec2(vWorld.z * 0.6, -vWorld.y) : vec2(vWorld.x, -vWorld.y));
 }
 #endif
 
@@ -503,15 +593,6 @@ vec3 gateColor(float v)
 }
 vec4 fxSurface(uint kind, uint what)
 {
-    if (kind == 4u) {   // a puff of mist: thin, on the console's pixels, let through in a grid
-        vec2 q = (floor(vUV * 3.0) + 0.5) / 12.0 - 1.0;
-        float age = float(what & 63u) / 63.0, seed = float(what >> 6u);
-        float n = 0.6 * noise2(q * 2.2 + seed * 3.7 + age) + 0.4 * noise2(q * 5.0 - seed + 2.0 * age);
-        float thick = (1.0 - dot(q, q)) * (0.35 + 0.9 * n) * sin(3.1416 * sqrt(age)) * 0.62;
-        ivec2 g_ = ivec2(gl_FragCoord.xy) & 3;
-        int b_ = ((g_.x ^ g_.y) & 1) * 8 + (g_.y & 1) * 4 + (((g_.x ^ g_.y) >> 1) & 1) * 2 + (g_.y >> 1);
-        return vec4(vec3(0.74, 0.82, 0.88), thick > (float(b_) + 0.5) / 16.0 ? 1.0 : 0.0);
-    }
     float t = floor(uSky.y * 20.0) / 20.0;
     if (kind == 0u)   // a cube's face
         return vec4(vec3(float(what & 31u), float((what >> 5u) & 31u), float((what >> 10u) & 31u)) / 31.0, 1.0);
@@ -583,8 +664,11 @@ void main()
         if (c.a < 0.5 || tileTexel(vTile, vUV).a < 0.5 || behind().a > 0.5 ||
             ((vTile & (1u << 19)) == 0u && !((vTile & (1u << 30)) != 0u ? uVeil.y : uVeil.x)))
             discard;
-        if (((vTile >> 20u) & 7u) == 7u)   // (water has a light of its own by now)
+        if (((vTile >> 20u) & 7u) == 7u) {   // (water has a light of its own by now)
+            if (vRound.x > 1.5 && (vTile & (1u << 19)) == 0u)
+                discard;   // (a landscape's sparkles are waterLit's and the drops' now)
             c.rgb *= 0.5;
+        }
         oLit = vec4(c.rgb * uDepth.z * uCloud.z, uCloud.y);
         oMat = vec4(0.0);
         return;
@@ -652,12 +736,14 @@ void main()
         discard;
     vec3 col = tex.rgb;
     bool obj = (vTile & (1u << 19)) != 0u;
+    if (landWater())
+        col = calmTexel(vTile, vUV, col);
     vec4 back = behind();
     if (back.a > 0.5)
         col = uMix.x == 2 ? 0.5 * (col + back.rgb) : uMix.x == 3 ? min(col + back.rgb, 1.0) : max(col - back.rgb, 0.0);
 #ifndef WORLD_MAP
-    else if (uMix.z != 0 && uMix.x == 3 && !obj && vRound.x > 2.35 && ((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 30)) == 0u)
-        col = min(col + vec3(0.42, 0.47, 0.50), 1.0);   // the water it would have put on a fall
+    else if (uMix.x == 3 && !obj && vRound.x > 2.1 && ((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 30)) == 0u)
+        col = min(col + vec3(0.42, 0.47, 0.50) * smoothstep(0.1, 0.75, vRound.x - 2.0), 1.0);   // the water the third layer has there
 #endif
     // Sprites are lit pixel by pixel, each all over as in its middle: their
     // steps stay as hard as they were drawn.
@@ -689,6 +775,9 @@ void main()
         if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
             vec2 s = vec2(vRound.x, vRound.y - 4.0);
             n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)), s.y));
+            vec4 own = !obj && vCell > 0 ? landAt(n) : vec4(0.0);
+            if (own.a > 0.5)
+                tex = own, col = own.rgb;
         } else {
             n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
             if (dot(n, uEye - vWorld) < 0.0)
@@ -785,7 +874,7 @@ void main()
 #ifndef MODEL
 #ifdef WORLD_MAP
     if (ni == 7) {
-        lit = waterLit(col, lit, shade, L);
+        lit = waterLit(col, lit, shade, L, 5.0);
         if (!obj)   // surf along the coast
             lit = foamLit(lit, shade, 0.0, texture(uFlow, vWorld.xz / 2048.0).r);
     }
@@ -798,14 +887,29 @@ void main()
         float run = max(smoothstep(0.1, 0.55, speed), smoothstep(0.0, 0.25, fall));
         float d = (1.0 - w.w) * 32.0 - 4.0 + 5.0 * (noise2(floor(vWorld.xz * 2.0) / 7.0) - 0.5);   // px to the bank
         float inside = smoothstep(-1.0, 7.0, d);
+        float all_ = 0.0;
         vec3 plain = lit, wet = lit;
+        float deep = 2.0 + 10.0 * smoothstep(0.0, 26.0, d);
         if (run < 1.0)
-            wet = waterLit(col, lit, shade, L);
+            wet = waterLit(col, lit, shade, L, deep);
         if (run > 0.0) {
             vec2 dir = normalize(mix(w.xy / max(speed, 0.01), vec2(0.0, 1.0), max(fall, speed < 0.05 ? 1.0 : 0.0)) + vec2(0.0, 1e-4));
-            wet = mix(wet, flowLit(col * uTint, shade, L, dir, max(speed, fall), fall, w.z * fall), run);
+            // (a fall's own colors, in broad threads: its tiles' never quite meet)
+            float x = floor(vWorld.x * 2.0) * 0.5, thread = 0.65 * noise2(vec2(x * 0.13, vWorld.y * 0.006)) + 0.35 * noise2(vec2(x * 0.37 + 9.0, vWorld.y * 0.011));
+            vec3 sheet = mix(vec3(0.34, 0.42, 0.44), vec3(0.86, 0.88, 0.90), smoothstep(0.46, 0.66, thread));
+            sheet = mix(sheet, col, 0.15);
+            float water = 1.0 - smoothstep(0.17, 0.25, col.r - col.b);
+            all_ = smoothstep(0.3, 0.9, fall) * water;
+            col = mix(col, sheet, all_);
+            plain = mix(plain, col * rel * uTint, all_);
+            vec3 flow = flowLit(col * uTint, shade, L, dir, max(speed, fall), fall, w.z * fall);
+            if (fall < 1.0) {   // (its bed shows through less, and shakes)
+                vec2 g = 0.35 * vec2(noise2(vWorld.xz / 5.0 - dir * uSky.y * 3.0), noise2(vWorld.xz / 5.0 + 9.0 - dir * uSky.y * 3.0)) - 0.17;
+                flow += bedLight(col, shade, g, deep) * 0.75 * (1.0 - fall);
+            }
+            wet = mix(wet, flow, run);
         }
-        lit = mix(plain, wet, mix(inside, 0.45 + 0.55 * inside, fall));
+        lit = mix(plain, wet, mix(vRound.x > 1.5 ? 0.6 + 0.4 * inside : inside, 1.0, all_));
         lit = mix(foamLit(lit, shade, w.z, w.w), lit, fall);
     }
 #endif

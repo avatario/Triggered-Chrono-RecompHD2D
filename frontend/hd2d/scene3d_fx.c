@@ -10,11 +10,11 @@
 #include <string.h>
 #include "scene3d.h"
 
-#define MAX_BITS 1600
+#define MAX_BITS 4000
 #define MAX_FX_LIGHTS 12
 
 typedef struct {
-    float x, y, z, vx, vy, vz, fall, drag, size, floor;
+    float x, y, z, vx, vy, vz, fall, drag, size, floor, seed;
     short age, life;
     unsigned char ramp;
 } bit;
@@ -35,7 +35,7 @@ static const unsigned char ramps[4][5][3] = {
     {{255, 255, 255}, {226, 240, 255}, {186, 214, 246}, {132, 170, 222}, {92, 124, 190}}, /* water */
 };
 
-enum { MIST = 4 };   /* (no color ramp: soft) */
+enum { DROP = 4, SPRAY, MIST, RING };   /* (no color ramp: water, s3d_fx_drops) */
 
 static float rnd(void)   /* 0-1 */
 {
@@ -50,7 +50,7 @@ static void throw_bit(float x, float y, float z, float vx, float vy, float vz, f
 {
     if (n_bits == MAX_BITS)
         return;
-    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, floor_, 0, (short)life, (unsigned char)ramp};
+    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, floor_, rnd(), 0, (short)life, (unsigned char)ramp};
 }
 
 static void add_glow(float x, float y, float z, const unsigned char *c, float amt, float reach)
@@ -220,7 +220,7 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
             for (int j = 0; j < 46; j++) {
                 float a = (float)j * 2.39996f, v = 0.35f + 0.75f * rnd();
                 throw_bit(x + 3 * cosf(a), y + 1, z + 3 * sinf(a), v * cosf(a), 1.3f + 1.5f * rnd(),
-                          0.7f * v * sinf(a), 0.11f, 0.995f, 1.5f + 0.8f * rnd(), 44, 3);
+                          0.7f * v * sinf(a), 0.11f, 0.995f, 0.5f + 0.6f * rnd(), 60, DROP);
             }
             was[k].wait = 12;
         }
@@ -238,18 +238,80 @@ void s3d_fx_ember(float x, float y, float z, float how_often)
                   0.3f + 0.3f * rnd(), 0.12f * rnd(), -0.001f, 0.99f, 0.9f, 30 + (int)(30 * rnd()), 0);
 }
 
-/* The foot of a fall, 8 px of it from x: spray thrown up and forward, and
-   mist that rolls out. */
+/* The foot of a fall, 8 px of it from x: drops thrown up and forward, that
+   fall back; the spray they come out of; mist that rolls out; and rings
+   over the water. */
 void s3d_fx_spray(float x, float y, float z, float high)
 {
     floor_ = y - 1.5f;   /* (it goes back into the water) */
-    float amt = high > 48 ? 1.0f : 0.35f + 0.65f * high / 48;
-    if (n_bits < MAX_BITS - 500 && rnd() < 0.3f * amt)
-        throw_bit(x + 8 * rnd(), y + 0.5f, z + 3 * rnd(), 0.7f * (rnd() - 0.5f), amt * (0.5f + 1.1f * rnd()),
-                  0.1f + 0.45f * rnd(), 0.065f, 0.99f, 0.7f + 0.7f * rnd(), 24 + (int)(16 * rnd()), 3);
-    if (n_bits < MAX_BITS - 500 && rnd() < 0.028f * amt)
-        throw_bit(x + 8 * rnd(), y + 3, z + 2 + 4 * rnd(), 0.16f * (rnd() - 0.5f), 0.07f + 0.09f * rnd(),
-                  0.05f + 0.12f * rnd(), 0, 1, amt * (8 + 6 * rnd()), 70 + (int)(50 * rnd()), MIST);
+    float amt = high > 64 ? 1.0f : 0.3f + 0.7f * high / 64;
+    if (n_bits > MAX_BITS - 600)
+        return;
+    if (rnd() < 0.55f * amt) {
+        float hard = rnd();
+        throw_bit(x + 8 * rnd(), y + 0.5f, z + 3 * rnd(), 0.8f * (rnd() - 0.5f), amt * (0.45f + 1.45f * hard * hard),
+                  0.08f + 0.5f * rnd(), 0.06f, 0.99f, 0.32f + 0.45f * rnd() * rnd(), 60, DROP);
+    }
+    if (rnd() < 0.10f * amt)
+        throw_bit(x + 8 * rnd(), y + 1, z + 1 + 3 * rnd(), 0.3f * (rnd() - 0.5f), amt * (0.25f + 0.3f * rnd()),
+                  0.08f + 0.2f * rnd(), 0.004f, 0.965f, amt * (3.5f + 4.5f * rnd()), 40 + (int)(30 * rnd()), SPRAY);
+    if (rnd() < 0.022f * amt)
+        throw_bit(x + 8 * rnd(), y + 5, z + 4 + 6 * rnd(), 0.14f * (rnd() - 0.5f), 0.05f + 0.07f * rnd(),
+                  0.05f + 0.10f * rnd(), 0, 1, amt * (11 + 9 * rnd()), 110 + (int)(60 * rnd()), MIST);
+    if (rnd() < 0.03f * amt)
+        throw_bit(x + 8 * rnd(), y + 0.25f, z + 5 + 14 * rnd(), 0, 0, 0.06f, 0, 1, 4 + 5 * rnd(), 60 + (int)(30 * rnd()), RING);
+}
+
+static void drop_quad(s3d_drop *q, const bit *b, const float *a, const float *c, float amt, float size, int kind)
+{
+    static const signed char at[6][2] = {{-1, 1}, {1, 1}, {-1, -1}, {-1, -1}, {1, 1}, {1, -1}};
+    for (int k = 0; k < 6; k++) {
+        float u = at[k][0], v = at[k][1];
+        q[k] = (s3d_drop){b->x + u * a[0] + v * c[0], b->y + u * a[1] + v * c[1], b->z + u * a[2] + v * c[2],
+                          u, v, amt, size, b->seed, (float)kind};
+    }
+}
+
+const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
+{
+    static s3d_drop q[6 * MAX_BITS];
+    int m = 0;
+    /* rings on the water, then what is soft, then the drops */
+    for (int kind = RING; kind >= DROP; kind--)
+        for (int k = 0; k < n_bits; k++) {
+            const bit *b = &bits[k];
+            if (b->ramp != kind)
+                continue;
+            float t = (float)b->age / (float)b->life, a[3], c[3];
+            if (kind == RING) {
+                float r = b->size * (0.25f + 0.95f * sqrtf(t));
+                const float A[3] = {r, 0, 0}, C[3] = {0, 0, -r};
+                drop_quad(q + 6 * m++, b, A, C, 0.5f * (1 - t), r, 2);
+                continue;
+            }
+            if (kind != DROP) {
+                float r = b->size * (kind == MIST ? 0.7f + 0.6f * t : 0.55f + 0.95f * t);
+                for (int i = 0; i < 3; i++)
+                    a[i] = r * right[i], c[i] = r * up[i];
+                float in_ = t < 0.18f ? t / 0.18f : 1.0f - (t - 0.18f) / 0.82f;
+                drop_quad(q + 6 * m++, b, a, c, (kind == MIST ? 0.15f : 0.34f) * in_, r, 1);
+                continue;
+            }
+            /* drawn out the way it flies */
+            const float v[3] = {b->vx, b->vy, b->vz};
+            float x = 0, y = 0;
+            for (int i = 0; i < 3; i++)
+                x += v[i] * right[i], y += v[i] * up[i];
+            float s = sqrtf(x * x + y * y), dx = s > 0.02f ? x / s : 0, dy = s > 0.02f ? y / s : 1;
+            float r = b->size, l = r + 0.9f * s;
+            for (int i = 0; i < 3; i++) {
+                c[i] = l * (dx * right[i] + dy * up[i]);
+                a[i] = r * (dy * right[i] - dx * up[i]);
+            }
+            drop_quad(q + 6 * m++, b, a, c, 0.85f * (t > 0.8f ? (1 - t) / 0.2f : 1.0f), r, 0);
+        }
+    *n = 6 * m;
+    return q;
 }
 
 /* An attack's own light, eased: its pictures come and go every few frames. */
@@ -310,18 +372,20 @@ void s3d_fx_end(s3d_mesh *m)
         b->vx *= b->drag;
         b->vy = b->vy * b->drag - b->fall;
         b->vz *= b->drag;
-        if (b->y < b->floor + 0.6f && b->vy < 0) {   /* on the floor: a small hop, then still */
+        if (b->ramp == DROP && b->y < b->floor && b->vy < 0) {   /* back in the water */
+            *b = bits[--n_bits];
+            k--;
+            continue;
+        }
+        if (b->ramp < DROP && b->y < b->floor + 0.6f && b->vy < 0) {   /* on the floor: a small hop, then still */
             b->y = b->floor + 0.6f;
             b->vy *= -0.3f;
             b->vx *= 0.6f;
             b->vz *= 0.6f;
         }
         float t = (float)b->age / (float)b->life, q = t * 4.99f;
-        if (b->ramp == MIST) {
-            face(m, b->x, b->y, b->z, b->size * (0.6f + 0.7f * t),
-                 fx_tile(S3D_FX_MIST, (unsigned)(t * 63.0f) | (unsigned)(b->life & 31) << 6));
+        if (b->ramp >= DROP)
             continue;
-        }
         cube(m, b, b->size * (t < 0.55f ? 1.0f : 1.0f - 0.85f * (t - 0.55f) / 0.45f), ramps[b->ramp][(int)q]);
     }
     for (int k = 0; k < 8; k++)
