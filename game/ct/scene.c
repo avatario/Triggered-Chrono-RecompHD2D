@@ -586,6 +586,8 @@ int ct_game_scene(ct_scene *out)
     /* By the third layer's set. */
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
     out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
+    if (out->map_id == 0x050 || out->map_id == 0x051)   /* the fair at night */
+        out->vapor = CT_VAPOR_LIGHTS;
     out->vista = ts == 0x1E ? &night_castle : NULL;
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;

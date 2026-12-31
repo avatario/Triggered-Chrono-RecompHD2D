@@ -35,7 +35,8 @@
 #define CT_MODULE_ABI 10
 
 /* Weather painted on a layer, for a view that has the air itself. */
-enum { CT_VAPOR_NONE, CT_VAPOR_CLOUDS, CT_VAPOR_MIST };
+enum { CT_VAPOR_NONE, CT_VAPOR_CLOUDS, CT_VAPOR_MIST,
+       CT_VAPOR_LIGHTS };   /* no weather: strings of little lamps, a pixel each */
 
 /* ---- the scene: what the game is showing, for renderers (docs/SCENE.md) ----
    A module may describe its current view as a map of cells, tile layers

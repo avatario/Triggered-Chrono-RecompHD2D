@@ -694,6 +694,10 @@ water in the air at their feet is particles (`s3d_fx_spray`, `drops.frag`):
 drops, spray, mist and rings, blended over the lit picture and soft where they
 meet it. The net of light in the water lies on its bed (`bedLight`).
 
+**Strings of lamps.** Where the third layer is little lamps, a pixel each
+(`CT_VAPOR_LIGHTS`: the fair at night), each is drawn soft and its color falls
+on what is behind it, neighbors' together (`scene3d.frag`, the overlay pass).
+
 **Vistas.** A map that is one picture of something tall from its front
 (`ct_scene.vista`: the castle under the moon) stands up instead of lying on its
 back: `scene3d_vista.h` builds the solids the module lists (drums, fronts,

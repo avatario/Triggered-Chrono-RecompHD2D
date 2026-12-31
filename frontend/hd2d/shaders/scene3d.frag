@@ -658,7 +658,33 @@ void main()
 #ifdef WORLD_MAP
     if (uPassKind >= 2) {   // a room's: where the console has it over the floor
         // (the mesh again: a point h above the floor is drawn h px further up)
-        vec4 c = overlayTexel(vec2(vWorld.x, vWorld.z - vWorld.y));
+        vec2 at = vec2(vWorld.x, vWorld.z - vWorld.y);
+        if (uCloud.w > 0.5) {   // strings of little lamps: each soft, and its light on what is behind it
+            vec4 own = tileTexel(vTile, vUV);
+            vec2 gx = dFdx(at), gy = dFdy(at);
+            float seen = min(length(gx) / max(length(dFdx(vWorld)), 1e-4), length(gy) / max(length(dFdy(vWorld)), 1e-4));
+            if (((vTile >> 20u) & 7u) == 7u || own.a < 0.5 || behind().a > 0.5 ||
+                !((vTile & (1u << 30)) != 0u ? uVeil.y : uVeil.x))
+                discard;
+            vec3 core = vec3(0.0), halo = vec3(0.0);
+            for (int j = -4; j <= 4; j++)
+                for (int i = -4; i <= 4; i++) {
+                    vec2 q = floor(at) + vec2(float(i), float(j)) + 0.5;
+                    vec4 l = overlayTexel(q);
+                    vec2 d = at - q;
+                    float r = dot(d, d);
+                    core += l.rgb * l.a * exp(-r * 1.6);
+                    halo += l.rgb * l.a * exp(-r * 0.2) * smoothstep(16.0, 9.0, r);
+                }
+            halo = 1.0 - exp(-halo * 0.55);
+            core = min(core, vec3(1.0)) * 0.3;
+            // (a face seen edge-on would draw them out into stripes)
+            vec3 sum = (core + halo * (0.05 + 0.6 * own.rgb)) * smoothstep(0.2, 0.6, seen);
+            oLit = vec4(sum * uDepth.z * uCloud.z, 0.0);
+            oMat = vec4(0.0);
+            return;
+        }
+        vec4 c = overlayTexel(at);
         if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u)   // an effect
             discard;
         if (c.a < 0.5 || tileTexel(vTile, vUV).a < 0.5 || behind().a > 0.5 ||

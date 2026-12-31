@@ -2539,7 +2539,7 @@ static void s3d_update(const ct_scene *sc)
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
         if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
-            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && !painted_shade(sc) && !sc->vapor) {
+            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && (sc->vapor == CT_VAPOR_LIGHTS || (!painted_shade(sc) && !sc->vapor))) {
             fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
                 fog_gen = sc->map_generation;
@@ -3136,12 +3136,12 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uOverlay"), (float)(sc->overlay_x - sc->camera_x),
                       (float)(sc->overlay_y - sc->camera_y), 8.0f * sc->overlay_w,
                       8.0f * sc->overlay_h);
-        p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, 0.0f);
+        p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, sc->vapor == CT_VAPOR_LIGHTS ? 1.0f : 0.0f);
         p_glUniform3f(U(P, "uOffset"), 0.0f, 0.0f, 0.0f);
         p_glDepthFunc(GL_LEQUAL);   /* the same surfaces */
         p_glDepthMask(0);
         p_glEnable(GL_BLEND);
-        if (fog_mode == 3)        /* added */
+        if (fog_mode == 3 || sc->vapor == CT_VAPOR_LIGHTS)        /* added */
             p_glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
         else if (fog_mode == 4)   /* taken away: near enough, the color filtered out */
             p_glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
@@ -3240,7 +3240,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* The light in the air, added on (the depth in its alpha stays). */
     float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (dim_sky ? 0.3f : 1.0f) : 0.0f;
     float in_ = !world && n_beams ? 0.75f * g.s3.rays * a : 0.0f;
-    float mist[3] = {0}, thick = !world && fog_mode && sc->vapor ? vapor_color(sc, mist) * a : 0.0f;
+    float mist[3] = {0}, thick = !world && fog_mode && sc->vapor && sc->vapor != CT_VAPOR_LIGHTS ? vapor_color(sc, mist) * a : 0.0f;
     if (out_ > 0.0f || in_ > 0.0f || (n_lit && !world) || thick > 0.0f) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         p_glUseProgram(g.prog[P3_RAYS]);
