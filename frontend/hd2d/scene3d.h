@@ -37,12 +37,14 @@
                                         object's own colors (part_pal), not a VRAM tile */
 #define S3D_SHINE       (1u << 28)   /* gives light: as bright as its colors in any dark */
 #define S3D_BODY        (1u << 29)   /* a fighter without the effect drawn into its picture, */
+#define S3D_MIXED       (1u << 29)   /* (not S3D_OBJ) a front tile the back one may be added to (uMix) */
 #define S3D_EFFECT      (1u << 30)   /* and that effect alone (its colors from S3D_FX_COLOR) */
+#define S3D_BACK        (1u << 30)   /* (not S3D_OBJ) of the back layer */
 #define S3D_FX_COLOR    13
 #define S3D_ALONE       (1u << 31)   /* always lit: nothing darkens it, not its own other half */
 /* An effect's quad (S3D_N_WATER with S3D_OBJ, in a room): the palette bits
    say which, the address bits a color or its size (scene3d_fx.c). */
-enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE };
+enum { S3D_FX_CUBE, S3D_FX_ORB, S3D_FX_GATE, S3D_FX_FIRE, S3D_FX_MIST };
 /* Bits 29-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
    can look a tile up by (VRAM address = character base + tile id * words
@@ -174,9 +176,13 @@ float s3d_art_level(const ct_scene *s);
 void s3d_fx_begin(const ct_scene *s);
 int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d_mesh *m);
 void s3d_fx_ember(float x, float y, float z, float how_often);
+void s3d_fx_spray(float x, float y, float z, float high);
 void s3d_fx_end(s3d_mesh *m);
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
+/* What the last built map's water does (scene3d_water.h): 128 x 128 x 4. */
+const uint8_t *s3d_water_map(void);
+
 /* The bright windows the last s3d_build_map found in the walls (a front's
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */
 #define S3D_MAX_WINDOWS 64

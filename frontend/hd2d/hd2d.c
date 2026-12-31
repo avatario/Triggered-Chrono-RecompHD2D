@@ -512,7 +512,7 @@ static struct {
         float look[2];   /* not 0: look here, not at the player */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
-        GLuint t_world_nrm, t_overlay;
+        GLuint t_world_nrm, t_overlay, t_back, t_flow;
         /* Console pixels the scene doesn't hold (s3d_box_mask): R8UI, the
            console's size; laid flat over the 3D picture with the UI. */
         GLuint t_box;
@@ -1767,6 +1767,9 @@ static int s3d_init(void)
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     g.s3.t_overlay = make_tex(CT_SCENE_WORLD_STRIDE, 128, GL_R16UI, GL_RED_INTEGER,
                               GL_UNSIGNED_SHORT, GL_NEAREST);
+    g.s3.t_back = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_R16UI, GL_RED_INTEGER,
+                           GL_UNSIGNED_SHORT, GL_NEAREST);
+    g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
     g.s3.t_box = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
@@ -1855,9 +1858,9 @@ static void s3d_free_targets(void)
 static void s3d_shutdown(void)
 {
     s3d_free_targets();
-    GLuint t[6] = {g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
+    GLuint t[8] = {g.s3.t_back, g.s3.t_flow, g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
                    g.s3.t_box};
-    p_glDeleteTextures(6, t);
+    p_glDeleteTextures(8, t);
     if (g.s3.fbo_shadow)
         p_glDeleteFramebuffers(1, &g.s3.fbo_shadow);
     p_glDeleteBuffers(2, g.s3.vbo);
@@ -2004,6 +2007,8 @@ static uint32_t s3d_empty_hash(const ct_scene *sc)
    clouds, or a room's third layer (fog, light, water). */
 static int cloud_first, cloud_ni;
 static int fog_on, fog_mode, fog_main;
+static int veil[2] = {1, 1};   /* the third layer is mixed with the front one; with the back one */
+static int mix_mode;   /* the back layer on the front one: 0 not, 2 half and half, 3 added, 4 taken away */
 /* The bright windows of the map the light comes in through. */
 static float beams[S3D_MAX_WINDOWS][5];
 static int n_beams;
@@ -2460,8 +2465,12 @@ static void s3d_update(const ct_scene *sc)
         s3d_upload(g.s3.vbo[0], g.s3.ebo[0], &g.s3.map, GL_STATIC_DRAW);
         g.s3.map_ni = g.s3.map.ni;
         n_beams = sc->mode == CT_SCENE_FIELD ? s3d_windows(beams) : 0;
-        if (sc->mode == CT_SCENE_FIELD)
+        if (sc->mode == CT_SCENE_FIELD) {
             place_lamps(sc);
+            bind_tex(0, g.s3.t_flow);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA, GL_UNSIGNED_BYTE,
+                              s3d_water_map());
+        }
         g.s3.map_ni_floor = g.s3.map.ni_floor;
         g.s3.map_gen = sc->map_generation;
         fresh = 1;
@@ -3057,6 +3066,18 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* (the console's bright spots: less where the lamps are known) */
     p_glUniform4f(U(P, "uMisc"), s->point_light * a * (0.25f + 0.75f * dark_amt) * (1.0f - 0.65f * lamp_amt), dist * 1.25f,
                   dist * 3.5f, 1.0f / S3D_SHADOW_SIZE);
+    if (pass <= 0) {
+        int mix = !world && mix_mode && sc->layer[1].present && sc->layer[1].bpp == 4;
+        bind_tex(13, g.s3.t_back);
+        if (!pass && mix)
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RED_INTEGER,
+                              GL_UNSIGNED_SHORT, sc->layer[1].tiles);
+        p_glUniform1i(U(P, "uBackMap"), 13);
+        bind_tex(14, g.s3.t_flow);
+        p_glUniform1i(U(P, "uFlow"), 14);
+        p_glUniform2i(U(P, "uVeil"), veil[0], veil[1]);
+        p_glUniform2i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base);
+    }
     if (pass < 0) {
         bind_tex(7, g.s3.t_overlay);
         p_glUniform1i(U(P, "uPassKind"), fog_main ? 3 : 2);
@@ -3275,6 +3296,15 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     /* How the console shows a room's third layer: 0 not, 1 as it is, 2 half
        and half, 3 added, 4 taken away. */
     fog_mode = fog_main = 0;
+    mix_mode = 0;
+    veil[0] = veil[1] = 1;
+    if (st && !fog_main && st->sub_enabled & 4 && st->math_enabled & 3) {
+        veil[0] = st->math_enabled & 1;
+        veil[1] = st->math_enabled >> 1 & 1;
+    }
+    if (st && sc && sc->mode == CT_SCENE_FIELD && st->mode == 1 && (st->main_enabled & 1) && (st->sub_enabled & 2) &&
+        (st->math_enabled & 1) && st->add_subscreen)
+        mix_mode = st->subtract_color ? 4 : st->half_color ? 2 : 3;
     if (st && sc && sc->mode == CT_SCENE_FIELD && st->mode == 1) {
         if (st->main_enabled & 4) {
             fog_main = 1;

@@ -260,6 +260,53 @@ static void emit_rail(build_ctx *c, int l, int x, int y)
     }
 }
 
+/* Everything goes up to the ground it stands on; what is one thing (a boulder,
+   a chest) all of it by as much, so a slope doesn't pull it apart. */
+static void lift_things(int W, int H)
+{
+    static uint8_t done[2][T][T];
+    static uint16_t q[2 * T * T];
+    memset(done, 0, sizeof done);
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                spot *p = &spots[l][y][x];
+                if (!p->kind || leaves[l][y][x] || done[l][y][x])
+                    continue;
+                int n = 0, top = 0, low = -1, c = 0;
+                float up = 0;
+                q[top++] = (uint16_t)(l << 14 | y << 7 | x);
+                done[l][y][x] = 1;
+                while (n < top) {
+                    int cl = q[n] >> 14, cy = q[n] >> 7 & 127, cx = q[n] & 127;
+                    const spot *o = &spots[cl][cy][cx];
+                    n++;
+                    int f = o->kind == 'f' ? o->z / 8 - 1 : cy;
+                    f = f < cy ? cy : f >= H ? H - 1 : f;
+                    if (f > low)
+                        low = f, up = 0, c = 0;
+                    if (f == low)
+                        up += lv_lo[f][cx], c++;
+                    if (o->kind != 'f')
+                        continue;
+                    for (int k = 0; k < 5; k++) {
+                        int nl = k == 4 ? !cl : cl, u = cx + (k == 0) - (k == 1), v = cy + (k == 2) - (k == 3);
+                        if (u < 0 || v < 0 || u >= W || v >= H || done[nl][v][u] || leaves[nl][v][u] ||
+                            spots[nl][v][u].kind != 'f')
+                            continue;
+                        done[nl][v][u] = 1;
+                        q[top++] = (uint16_t)(nl << 14 | v << 7 | u);
+                    }
+                }
+                int16_t by = (int16_t)(up / (float)c);
+                for (int k = 0; k < top; k++) {
+                    spot *o = &spots[q[k] >> 14][q[k] >> 7 & 127][q[k] & 127];
+                    o->h = (int16_t)(o->h + by);
+                    o->z = (int16_t)(o->z ? o->z + by : 0);
+                }
+            }
+}
+
 static void find_levels(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -277,18 +324,7 @@ static void find_levels(build_ctx *c)
     if (find_terrain(s)) {
         have_levels = 1;
         n_rails = 0;
-        for (int l = 0; l < 2; l++)
-            for (int y = 0; y < H; y++)
-                for (int x = 0; x < W; x++) {
-                    spot *p = &spots[l][y][x];
-                    if (!p->kind || leaves[l][y][x])
-                        continue;
-                    int f = p->kind == 'f' ? p->z / 8 - 1 : y;
-                    f = f < y ? y : f >= H ? H - 1 : f;
-                    int16_t up = (int16_t)lv_lo[f][x];
-                    p->h = (int16_t)(p->h + up);
-                    p->z = (int16_t)(p->z ? p->z + up : 0);
-                }
+        lift_things(W, H);
         return;
     }
     int any = 0;

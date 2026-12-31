@@ -14,12 +14,13 @@
 #define MAX_FX_LIGHTS 12
 
 typedef struct {
-    float x, y, z, vx, vy, vz, fall, drag, size;
+    float x, y, z, vx, vy, vz, fall, drag, size, floor;
     short age, life;
     unsigned char ramp;
 } bit;
 static bit bits[MAX_BITS];
 static int n_bits;
+static float floor_;   /* how high the ground is where bits are thrown */
 static struct { unsigned char fx, step; short wait; } was[CT_SCENE_MAX_OBJECTS];
 static struct { float at[3], col[3], reach; } glow[MAX_FX_LIGHTS];
 static int n_glow;
@@ -34,6 +35,8 @@ static const unsigned char ramps[4][5][3] = {
     {{255, 255, 255}, {226, 240, 255}, {186, 214, 246}, {132, 170, 222}, {92, 124, 190}}, /* water */
 };
 
+enum { MIST = 4 };   /* (no color ramp: soft) */
+
 static float rnd(void)   /* 0-1 */
 {
     rnd_ ^= rnd_ << 13;
@@ -47,7 +50,7 @@ static void throw_bit(float x, float y, float z, float vx, float vy, float vz, f
 {
     if (n_bits == MAX_BITS)
         return;
-    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, 0, (short)life, (unsigned char)ramp};
+    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, floor_, 0, (short)life, (unsigned char)ramp};
 }
 
 static void add_glow(float x, float y, float z, const unsigned char *c, float amt, float reach)
@@ -143,6 +146,7 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
 {
     const ct_scene_object *o = &s->object[k];
     float x = (float)o->x;
+    floor_ = y;
     int fresh = was[k].fx != o->fx || o->fx_step < was[k].step;
     was[k].fx = o->fx;
     was[k].step = o->fx_step;
@@ -228,9 +232,24 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch, s3d
 
 void s3d_fx_ember(float x, float y, float z, float how_often)
 {
+    floor_ = y - 200;
     if (rnd() < how_often)
         throw_bit(x + 5 * (rnd() - 0.5f), y + 3 * rnd(), z + 2 * rnd(), 0.22f * (rnd() - 0.5f),
                   0.3f + 0.3f * rnd(), 0.12f * rnd(), -0.001f, 0.99f, 0.9f, 30 + (int)(30 * rnd()), 0);
+}
+
+/* The foot of a fall, 8 px of it from x: spray thrown up and forward, and
+   mist that rolls out. */
+void s3d_fx_spray(float x, float y, float z, float high)
+{
+    floor_ = y - 1.5f;   /* (it goes back into the water) */
+    float amt = high > 48 ? 1.0f : 0.35f + 0.65f * high / 48;
+    if (n_bits < MAX_BITS - 500 && rnd() < 0.3f * amt)
+        throw_bit(x + 8 * rnd(), y + 0.5f, z + 3 * rnd(), 0.7f * (rnd() - 0.5f), amt * (0.5f + 1.1f * rnd()),
+                  0.1f + 0.45f * rnd(), 0.065f, 0.99f, 0.7f + 0.7f * rnd(), 24 + (int)(16 * rnd()), 3);
+    if (n_bits < MAX_BITS - 500 && rnd() < 0.028f * amt)
+        throw_bit(x + 8 * rnd(), y + 3, z + 2 + 4 * rnd(), 0.16f * (rnd() - 0.5f), 0.07f + 0.09f * rnd(),
+                  0.05f + 0.12f * rnd(), 0, 1, amt * (8 + 6 * rnd()), 70 + (int)(50 * rnd()), MIST);
 }
 
 /* An attack's own light, eased: its pictures come and go every few frames. */
@@ -291,13 +310,18 @@ void s3d_fx_end(s3d_mesh *m)
         b->vx *= b->drag;
         b->vy = b->vy * b->drag - b->fall;
         b->vz *= b->drag;
-        if (b->y < 0.6f && b->vy < 0) {   /* on the floor: a small hop, then still */
-            b->y = 0.6f;
+        if (b->y < b->floor + 0.6f && b->vy < 0) {   /* on the floor: a small hop, then still */
+            b->y = b->floor + 0.6f;
             b->vy *= -0.3f;
             b->vx *= 0.6f;
             b->vz *= 0.6f;
         }
         float t = (float)b->age / (float)b->life, q = t * 4.99f;
+        if (b->ramp == MIST) {
+            face(m, b->x, b->y, b->z, b->size * (0.6f + 0.7f * t),
+                 fx_tile(S3D_FX_MIST, (unsigned)(t * 63.0f) | (unsigned)(b->life & 31) << 6));
+            continue;
+        }
         cube(m, b, b->size * (t < 0.55f ? 1.0f : 1.0f - 0.85f * (t - 0.55f) / 0.45f), ramps[b->ramp][(int)q]);
     }
     for (int k = 0; k < 8; k++)

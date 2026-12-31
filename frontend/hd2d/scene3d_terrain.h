@@ -17,7 +17,7 @@ static uint8_t ter_art[T][T];
 static int16_t ter_reg[T][T];
 static float ter_h[T + 1][T + 1];
 static uint8_t ter_fix[T + 1][T + 1];
-static float ter_shore[T + 1][T + 1], ter_foot[T + 1][T + 1];   /* px to water's edge; to the foot of a fall */
+static float ter_steep[T + 1][T + 1];   /* how much the water there falls, 0-1 */
 #define MAX_TREG 1200
 #define MAX_TPAIR 6000
 static struct { int16_t a, b; uint16_t n, weak; uint8_t run[40]; } ter_pair[MAX_TPAIR];
@@ -62,6 +62,78 @@ static void ter_note(int a, int b, int run, int times)
     ter_pair[k].n = (uint16_t)(ter_pair[k].n + times);
     int n = ter_pair[k].run[run] + times;
     ter_pair[k].run[run] = (uint8_t)(n > 255 ? 255 : n);
+}
+
+/* What the falls near throw up at their feet. */
+static struct { int16_t x, y, high; } ter_feet[512];
+static int n_feet;
+
+static void find_feet(int W, int H)
+{
+    n_feet = 0;
+    for (int y = 1; y < H; y++)
+        for (int x = 0; x < W && n_feet < 512; x++) {
+            if (ter_art[y - 1][x] != A_FALL || ter_art[y][x] != A_WATER)
+                continue;
+            int up = y - 1;
+            while (up > 0 && ter_art[up - 1][x] == A_FALL)
+                up--;
+            float high = ter_h[up][x] - ter_h[y][x];
+            if (high < 12)
+                continue;
+            ter_feet[n_feet].x = (int16_t)x;
+            ter_feet[n_feet].y = (int16_t)y;
+            ter_feet[n_feet++].high = (int16_t)high;
+        }
+}
+
+static void spray_falls(const ct_scene *s)
+{
+    for (int k = 0; k < n_feet; k++) {
+        int x = ter_feet[k].x, y = ter_feet[k].y;
+        float h = 0.5f * (ter_h[y][x] + ter_h[y][x + 1]), dx = 8.0f * (float)x - (float)s->camera_x - 128;
+        float dy = 8.0f * (float)y - (float)s->camera_y - 112;
+        if (dx > -330 && dx < 330 && dy > -330 && dy < 230)
+            s3d_fx_spray(8.0f * (float)x, h, 8.0f * (float)y + h, ter_feet[k].high);
+    }
+}
+
+/* How steep the water lies at each corner, by the ground's own shape and by
+   what is drawn on it, eased over a tile or so: it bends over an edge. */
+static void find_steep(int W, int H)
+{
+    static float was[T + 1][T + 1];
+    for (int y = 0; y <= H; y++)
+        for (int x = 0; x <= W; x++) {
+            int y0 = y > 0 ? y - 1 : y, y1 = y < H ? y + 1 : y, n = 0, falls = 0;
+            float hy = (ter_h[y0][x] - ter_h[y1][x]) / (8.0f * (float)(y1 - y0));   /* 0: level, 1: upright */
+            for (int k = 0; k < 4; k++) {
+                int u = x - (k & 1), v = y - (k >> 1);
+                if (u < 0 || v < 0 || u >= W || v >= H || (ter_art[v][u] != A_WATER && ter_art[v][u] != A_FALL))
+                    continue;
+                n++;
+                falls += ter_art[v][u] == A_FALL;
+            }
+            hy = hy < 0 ? 0 : hy > 1 ? 1 : hy;
+            ter_steep[y][x] = n ? 0.5f * hy + 0.5f * (float)falls / (float)n : -1.0f;   /* (-1: no water) */
+        }
+    for (int pass = 0; pass < 2; pass++) {
+        memcpy(was, ter_steep, sizeof was);
+        for (int y = 0; y <= H; y++)
+            for (int x = 0; x <= W; x++) {
+                float sum = 2 * was[y][x], w = 2;
+                if (was[y][x] < 0)
+                    continue;
+                for (int k = 0; k < 4; k++) {
+                    int u = x + (k == 0) - (k == 1), v = y + (k == 2) - (k == 3);
+                    if (u < 0 || v < 0 || u > W || v > H || was[v][u] < 0)
+                        continue;
+                    sum += was[v][u];
+                    w++;
+                }
+                ter_steep[y][x] = sum / w;
+            }
+    }
 }
 
 static int find_terrain(const ct_scene *s)
@@ -219,38 +291,13 @@ static int find_terrain(const ct_scene *s)
         for (int x = 0; x <= W; x++)
             if (ter_h[y][x] > ter_h[y + 1][x] + 8)
                 ter_h[y][x] = ter_h[y + 1][x] + 8;
-    /* How far water is from its shore, and from the foot of a fall. */
-    for (int y = 0; y <= H; y++)
-        for (int x = 0; x <= W; x++) {
-            int wet = 0, dry = 0, fall = 0;
-            for (int k = 0; k < 4; k++) {
-                int u = x - (k & 1), v = y - (k >> 1);
-                int a = u < 0 || v < 0 || u >= W || v >= H ? A_WATER : ter_art[v][u];
-                wet += a == A_WATER;
-                fall += a == A_FALL && k >= 2;   /* (north of here) */
-                dry += a != A_WATER && a != A_FALL;
-            }
-            ter_shore[y][x] = dry ? 0.0f : 99.0f;
-            ter_foot[y][x] = fall && wet ? 0.0f : 99.0f;
-        }
-    for (int pass = 0; pass < 2; pass++)
-        for (int i = 0; i < (W + 1) * (H + 1); i++) {
-            int j = pass ? (W + 1) * (H + 1) - 1 - i : i, x = j % (W + 1), y = j / (W + 1), d = pass ? 1 : -1;
-            for (int k = 0; k < 4; k++) {
-                static const int8_t at[4][2] = {{1, 0}, {0, 1}, {1, 1}, {-1, 1}};
-                int u = x + d * at[k][0], v = y + d * at[k][1];
-                if (u < 0 || v < 0 || u > W || v > H)
-                    continue;
-                float w = k < 2 ? 8.0f : 11.3f;
-                ter_shore[y][x] = fminf(ter_shore[y][x], ter_shore[v][u] + w);
-                ter_foot[y][x] = fminf(ter_foot[y][x], ter_foot[v][u] + w);
-            }
-        }
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             lv_hi[y][x] = 0.5f * (ter_h[y][x] + ter_h[y][x + 1]);
             lv_lo[y][x] = 0.5f * (ter_h[y + 1][x] + ter_h[y + 1][x + 1]);
         }
+    find_steep(W, H);
+    find_feet(W, H);
     have_terrain = 1;
     return 1;
 }
@@ -279,15 +326,21 @@ static void emit_skin(build_ctx *c, int l, int px, int py, int x, int y, uint32_
         c4[j][1] = h;
         c4[j][2] = 8.0f * (float)(y + (j >> 1)) + h;
     }
+    char own = L->shapes ? L->shapes[py * CT_SCENE_STRIDE + px] : 0;
+    if (l && own != CT_SHAPE_FALL && own != CT_SHAPE_WATER)   /* the rock at its edge */
+        a = A_ROCK;
     int wet = a == A_WATER || a == A_FALL;
+    if (!l && px == x && py == y && !goes_over(c->s, x, y))
+        flags |= S3D_MIXED;
+    flags |= l ? S3D_BACK : 0;
     if (s3d_emit_corners(c->m, c4, pack(L, e, wet ? S3D_N_WATER : S3D_N_TERRAIN, flags), (e & 0x4000) != 0, (e & 0x8000) != 0))
         return;
     s3d_vertex *q = &c->m->v[c->m->nv - 4];
     for (int j = 0; j < 4; j++) {
         int u = x + (j & 1), v = y + (j >> 1);
-        if (wet) {   /* 2 and more: falling; else how near the shore and a fall's foot are */
-            q[j].side = a == A_FALL ? 2.0f + fmaxf(0, 1 - ter_foot[v][u] / 40.0f) : fmaxf(0, 1 - ter_foot[v][u] / 40.0f);
-            q[j].up = fmaxf(0, 1 - ter_shore[v][u] / 24.0f);
+        if (wet) {   /* 2: level, to 3: it falls */
+            q[j].side = 2.0f + ter_steep[v][u];
+            q[j].up = 0;
             continue;
         }
         int u0 = u > 0 ? u - 1 : u, u1 = u < W ? u + 1 : u, v0 = v > 0 ? v - 1 : v, v1 = v < H ? v + 1 : v;

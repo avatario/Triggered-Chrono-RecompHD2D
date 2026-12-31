@@ -951,6 +951,9 @@ static void emit_tile(build_ctx *c, int l, int x, int y, const float o[3], const
     /* As the console has it: a back tile with priority is over a front one without. */
     if (l && goes_over(c->s, x, y))
         lift = 0.12f;
+    if (!l && !goes_over(c->s, x, y))
+        flags |= S3D_MIXED;
+    flags |= l ? S3D_BACK : 0;
     for (int k = 0; k < 3; k++)
         tl[k] = o[k] + lift * nrm[normal][k];
     s3d_emit(c->m, tl, u, v, pack(L, e, normal, flags), e & 0x4000, e & 0x8000);
@@ -1736,6 +1739,8 @@ static void emit_fringe(build_ctx *c)
 
 #include "scene3d_levels.h"
 
+#include "scene3d_water.h"
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1749,15 +1754,13 @@ static void build_shaped(build_ctx *c)
     find_grass(c->s);
     memset(top_h, 0, sizeof top_h);
     memset(grass_laid, 0, sizeof grass_laid);
+    memset(water_kind, 0, sizeof water_kind);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int ground = 0;
             for (int l = 1; l >= 0; l--) {   /* back to front */
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x])
-                    continue;
-                /* What the console only mixes in behind a fall and its rock. */
-                if (have_terrain && l && coverage(s, 0, x, y) >= 60 && (ter_art[y][x] == A_ROCK || ter_art[y][x] == A_FALL))
                     continue;
                 if (rails[l][y][x] > 1) {
                     emit_rail(c, l, x, y);
@@ -1797,6 +1800,10 @@ static void build_shaped(build_ctx *c)
                         continue;
                     float mean[3], blue;
                     int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;
+                    if (wet && !ground)
+                        water_kind[y][x] = W_WATER;
+                    else if (flat && !wet && coverage(s, l, x, y) >= 32)
+                        water_kind[y][x] = W_DRY;   /* (something on it) */
                     if (flat && have_terrain)
                         emit_skin(c, l, x, y, x, y, ground || over ? 0 : S3D_OPAQUE);
                     else if (flat && have_levels && lv_kind[y][x] == L_STAIR)
@@ -1911,6 +1918,7 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 emit_cell(c, x, y);
     if (shaped)
         build_shaped(c);
+    find_water(s);
     /* tmp holds every quad in cell order: copy the floor ones, then the
        raised ones (a hook's quads sort by their S3D_RAISED flag too). */
     for (int pass = 0; pass < 2; pass++) {
@@ -2423,6 +2431,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         return 0;
     uint8_t owned[128] = {0};
     s3d_fx_begin(s);
+    if (p->fx && ctx_ok && shaped && have_terrain)
+        spray_falls(s);
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
         int parts = o->n_parts && s->part_chr;
