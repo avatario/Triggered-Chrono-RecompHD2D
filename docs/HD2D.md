@@ -187,6 +187,22 @@ independent decoding of the same WRAM and OAM (`scene_probe.py --text`).
 The game keeps no heights, so `frontend/hd2d/scene3d.c` infers them, per map column,
 from the cells (all of them generic: a cell's class and its tiles' priority bits):
 
+**Shapes.** What stands on a cell is read off the tileset by eye: `game/ct/shapes.inc` holds,
+per tileset, a grid of 32 rows of 16 metatiles with two letters each (its upper and lower 8
+px): floor, front, table top, bed, slope, cutout, thing lying on another
+(`CT_SHAPE_*` in `runtime/module.h`; no graphics and no game data). The picture is an oblique
+projection, so each screen column read from the south gives the 3D object: a front tile adds
+8 px of height, a top tile lies at the height reached, a floor tile starts again at 0. Every
+8x8 tile is drawn once, where it belongs, so the textures stay aligned. Black void tiles are
+never raised; behind a wall they are its top. People drawn on a bed lie on it. A tileset
+without a sheet goes through the same builder with guesses: blocked is a front up to 6 tiles
+high with a top behind it, anything else is floor. To add a tileset, add its sheet.
+
+**The third layer** (fog, snow, light shafts, water in front) lies over the map with the
+console's own color math; only real text and boxes are laid flat over the picture.
+
+The rules below are the older cell-based ones, used where the scene gives no shapes:
+
 1. A cell is *raised* if it is blocked (solid or wall-ish) or has overhead tiles, and has
    pixels at all (the empty void around a map is nothing).
 2. Each run of raised cells in a column, seen from the south, stands up from its south
@@ -221,9 +237,8 @@ Where these are wrong:
   the wall that should hold it up.
 - Shaped cells (wall-ish: corners, diagonals) count as blocked, so diagonal walls are
   stepped.
-- BG3 (in map views mostly fog, light shafts and other color-math overlays) and color
-  math in general aren't drawn in 3D; the UI from BG3's top level is laid flat over the
-  picture as in the 2D path. Translucent or tinted sprites are opaque.
+- Color math other than the third layer's isn't drawn in 3D. Translucent or tinted
+  sprites are opaque. A third layer that repeats does so across the whole wide view.
 - What the console draws into its BG1 tilemap only (a text box's window) isn't in the
   scene, which is the map as the game keeps it. Each frame, per 8x8 tile of BG1 on the
   screen, the console's BG1 pixels are compared with the scene's tile decoded from VRAM
