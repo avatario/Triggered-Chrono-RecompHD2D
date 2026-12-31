@@ -725,10 +725,26 @@ static const uint8_t *boxes_now(void)
     static uint8_t mask[SCHED_WIDTH * SCHED_HEIGHT];
     const sched_prov_px *q = sched_prov();
     int n = 0;
-    for (int k = 0; q && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+    if (!q)
+        return NULL;   /* no picture yet: the resume question */
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
         n += mask[k] = (q[k].layer & 7) == 0 && q[k].chr >> 8 == 0x1F;
-    if (n < 256)
-        return NULL;
+    if (n < 256) {
+        /* The menus, the name screen and the battle mode question build
+           their windows on BG2, from other tiles. No scene there: the
+           whole screen is one flat page, or the tilt would pull the
+           windows out from under their text. */
+        const ct_scene *sc = scene_capture_now();
+        int m = 0;
+        if (sc && sc->mode != CT_SCENE_OTHER)
+            return NULL;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            m += (q[k].layer & 7) == 1 && (q[k].chr >> 8 == 0x3D || q[k].chr >> 8 == 0x3E);
+        if (m < SCHED_WIDTH * SCHED_HEIGHT / 5)
+            return NULL;
+        memset(mask, 1, (size_t)SCHED_WIDTH * SCHED_HEIGHT);
+        return mask;
+    }
     /* A box is at least 8 rows high: less is a row of its tiles the game
        left at the picture's edge. */
     for (int y = 0, y0 = 0; y <= SCHED_HEIGHT; y++) {
