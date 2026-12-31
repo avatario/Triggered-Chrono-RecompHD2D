@@ -594,13 +594,16 @@ vec3 flameless(vec3 c)
     ivec2 t = p >> 3;
     uint f = texelFetch(uPlain, ivec2(t.x & 15, textureSize(uPlain, 0).y - 1024 + t.y * 8 + (t.x >> 4)), 0).r;
     int hue = int(f >> 28u) & 3;
-    if (hue == 0 || (p.y & 7) >= int((f >> 24u) & 15u) || (f >> 31u) != ((vTile >> 30u) & 1u))
+    bool mine = (f >> 31u) == ((vTile >> 30u) & 1u);
+    if (hue == 0 || (p.y & 7) >= int((f >> 24u) & 15u) || (!mine && (f & 1u) == 0u))
         return c;
     float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b));
-    bool hot = (lo > 0.6 && hi > 0.85) || (hue == 1 ? (c.r > 0.60 && c.r - c.b > 0.32) || (c.r > 0.36 && c.g < 0.3 * c.r && c.b < 0.3 * c.r) :
+    bool hot = (lo > 0.6 && hi > 0.85) || (hue == 1 ? (c.r > 0.60 && c.r - c.b > 0.32) || (c.r > 0.42 && c.r - c.b > 0.30 && c.g > 0.35 * c.r) || (c.r > 0.36 && c.g < 0.3 * c.r && c.b < 0.3 * c.r) :
                                            hue == 2 ? c.b > 0.45 && c.b - c.r > 0.22 : c.g > 0.28 && c.g - c.r > 0.13);
-    if (hot && (f & (1u << 30)) != 0u)
-        discard;
+    if (mine && (f & (1u << 30)) != 0u) {   // (its rim, too)
+        if (hot || (hue == 1 ? c.r > 0.2 && c.g < 0.45 * c.r && c.b < 0.45 * c.r : hue == 2 ? c.b > 0.3 && c.b > 1.7 * c.r : c.g > 0.16 && c.g > 1.6 * c.r && c.g > 1.3 * c.b))
+            discard;
+    }
     return hot ? vec3(f & 255u, (f >> 8u) & 255u, (f >> 16u) & 255u) / 255.0 * (0.82 + 0.3 * hash2(vec2(p))) : c;
 }
 #endif

@@ -2037,6 +2037,7 @@ static int n_beams;
 #define MAX_LAMPS 12
 static float lamp_at[CT_SCENE_MAX_LAMPS][3];
 static uint8_t lamp_ok[CT_SCENE_MAX_LAMPS];
+static float lamp_was[CT_SCENE_MAX_LAMPS][7];   /* color, how much, any yet, whose (x, y) */
 static float lamp_pos[MAX_LAMPS][3], lamp_col[MAX_LAMPS][3], lamp_etc[MAX_LAMPS][3];
 static int n_lit;
 static float lamp_amt;          /* eased: 1 with lamps in view */
@@ -2214,6 +2215,18 @@ static void rooms_update(const ct_scene *sc, int fresh)
 
 static void place_lamps(const ct_scene *sc)
 {
+    static float old[CT_SCENE_MAX_LAMPS][7];
+    static uint32_t on_map;
+    memcpy(old, lamp_was, sizeof old);
+    memset(lamp_was, 0, sizeof lamp_was);
+    for (int k = 0; k < sc->n_lamps && k < CT_SCENE_MAX_LAMPS; k++) {   /* the map built again: each as it was */
+        for (int j = 0; j < CT_SCENE_MAX_LAMPS && sc->map_id == on_map && !lamp_was[k][4]; j++)
+            if (old[j][4] > 0 && fabsf(old[j][5] - (float)sc->lamp[k].x) < 13 && fabsf(old[j][6] - (float)sc->lamp[k].y) < 13)
+                memcpy(lamp_was[k], old[j], sizeof lamp_was[k]);
+        lamp_was[k][5] = (float)sc->lamp[k].x;
+        lamp_was[k][6] = (float)sc->lamp[k].y;
+    }
+    on_map = sc->map_id;
     for (int k = 0; k < sc->n_lamps && k < CT_SCENE_MAX_LAMPS; k++) {
         lamp_ok[k] = (uint8_t)s3d_find_point(&g.s3.map, (float)sc->lamp[k].x + 0.5f,
                                              (float)sc->lamp[k].y + 0.5f, lamp_at[k]);
@@ -2258,6 +2271,13 @@ static void light_lamps(const ct_scene *sc, const float *at)
                 continue;
             float on = s3d_glow_at(sc, sc->lamp[k].layer, sc->lamp[k].x, sc->lamp[k].y, c);
             on = (on - 0.5f) / 0.35f;
+            on = on < 0 ? 0 : on > 1 ? 1 : on;
+            /* eased: the art changes in steps, a few times a second */
+            float *was = lamp_was[k], e = was[4] > 0 ? on < 0.05f ? 0.15f : 0.03f : 1.0f;
+            was[4] = 1;
+            for (int i = 0; i < 3; i++)
+                c[i] = was[i] += (c[i] - was[i]) * e;
+            on = was[3] += (on - was[3]) * e;
             on *= room_at((float)sc->lamp[k].x, (float)sc->lamp[k].y);
             if (on <= 0)
                 continue;
@@ -2534,9 +2554,6 @@ static void s3d_update(const ct_scene *sc)
                               GL_RED_INTEGER, GL_UNSIGNED_SHORT, sc->layer[2].tiles);
     } else {
         p.fx = g.s3.fx > 0;
-        for (int k = 0; k < n_lit && p.fx; k++)   /* last frame's flames */
-            if (lamp_etc[k][1] > 0)
-                s3d_fx_ember(lamp_pos[k][0], lamp_pos[k][1], lamp_pos[k][2] - 3.0f, 0.03f);
         if (s3d_flames_step(sc, &g.s3.map, fresh)) {
             int rows;
             s3d_plain_map(&rows);

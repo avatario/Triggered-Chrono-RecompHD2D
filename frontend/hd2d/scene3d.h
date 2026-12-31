@@ -175,11 +175,10 @@ float s3d_art_level(const ct_scene *s);
 
 /* Effects (scene3d_fx.c), built by s3d_build_sprites into its mesh: begin,
    each object with an fx (1: done, its pictures aren't wanted) standing at
-   z on a floor y high, an ember off a flame now and then, end. Then the
+   z on a floor y high, end. Then the
    light they give, k from 0 until it returns 0. */
 void s3d_fx_begin(const ct_scene *s);
 int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch);
-void s3d_fx_ember(float x, float y, float z, float how_often);
 void s3d_fx_spray(float x, float y, float z, float high);
 void s3d_fx_end(void);
 /* The water and the light in the air (drops.frag): two triangles each, towards a camera
@@ -198,6 +197,7 @@ typedef struct {
     float at[3];             /* the foot of a flame, a lamp's middle */
     float w, h, col[3], on, seed;
     float px, py;            /* in the map's picture */
+    float ground;            /* how high it is under it */
     uint8_t kind, there, seen;   /* CT_LAMP_* */
 } s3d_flame;
 int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh);
@@ -205,7 +205,7 @@ const s3d_flame *s3d_flame_at(int k);   /* NULL: no more */
 /* A map tile's flame pixels, CT_SCENE_STRIDE a row: what to show instead
    (r, g, b), its first rows they are in (bits 24-27), their hue (28-29,
    0: none), bit 30: nothing at all, what is behind shows; bit 31: the
-   layer. */
+   layer; bit 0: the other layer has it, too. */
 const uint32_t *s3d_flame_map(void);
 /* Burn it, this frame. */
 void s3d_fx_flame(const s3d_flame *f, float on, float stretch);

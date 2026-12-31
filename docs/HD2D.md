@@ -703,6 +703,10 @@ the picture (`flameless`, `scene3d.frag`), and a fire with depth burns in
 their place. All that gives light in the air (fires, sparks, blasts, time
 gates, lamps, the glow about them) is drawn by `drops.frag`, over the lit
 picture, soft where it meets things (`put`, `scene3d_fx.c`).
+Fires move every frame and ease from one size, place and brightness to the
+next, whatever steps the art takes. Now and then one throws off a spark that
+falls and cools, or an ember that the wind carries off (`embers`, `wind`);
+each has a little glow, and lights the ground it comes near.
 
 **Vistas.** A map that is one picture of something tall from its front
 (`ct_scene.vista`: the castle under the moon) stands up instead of lying on its

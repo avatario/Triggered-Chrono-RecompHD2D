@@ -17,7 +17,7 @@
 typedef struct {
     float x, y, z, vx, vy, vz, fall, drag, size, floor, seed;
     short age, life;
-    unsigned char ramp;
+    unsigned char ramp, ember;   /* ember: 1 thrown off a fire, 2 so light that the air carries it */
 } bit;
 static bit bits[MAX_BITS];
 static int n_bits;
@@ -29,20 +29,22 @@ static struct { float at[3], col[3], reach; int age, life; } flash[8];
 static uint32_t on_map, rnd_ = 0x9E3779B9u;
 
 /* From when it is born to when it goes out. */
-static const unsigned char ramps[4][5][3] = {
+static const unsigned char ramps[6][5][3] = {
     {{255, 250, 214}, {255, 222, 96}, {255, 146, 32}, {214, 60, 16}, {104, 20, 12}},      /* fire */
     {{255, 255, 255}, {255, 190, 226}, {238, 70, 140}, {110, 60, 214}, {44, 36, 132}},    /* night */
     {{255, 255, 240}, {255, 236, 140}, {248, 186, 48}, {200, 104, 24}, {92, 40, 12}},     /* gold */
     {{255, 255, 255}, {226, 240, 255}, {186, 214, 246}, {132, 170, 222}, {92, 124, 190}}, /* water */
+    {{235, 250, 255}, {150, 215, 255}, {70, 150, 255}, {30, 70, 190}, {12, 24, 80}},      /* a blue fire */
+    {{240, 255, 225}, {170, 255, 150}, {70, 220, 90}, {24, 120, 50}, {8, 44, 22}},        /* a green one */
 };
 
-enum { DROP = 4, SPRAY, MIST, RING };   /* (no color ramp: water, s3d_fx_drops) */
+enum { DROP = 6, SPRAY, MIST, RING };   /* (no color ramp: water, s3d_fx_drops) */
 enum { K_DROP, K_CLOUD, K_RING, K_FIRE, K_SPARK, K_HALO, K_ORB, K_GATE, K_LAMP, K_PUFF };   /* drops.frag's */
 
 /* What burns or glows this frame, one quad each, about its middle: upright
    ones stand, the rest face the camera. */
-#define MAX_GLOWING 1024
-static struct { float at[3], w, h, amt, seed, col[3]; unsigned char kind, upright; } glowing[MAX_GLOWING];
+#define MAX_GLOWING 3000
+static struct { float at[3], w, h, amt, seed, col[3], go[3]; unsigned char kind, upright; } glowing   /* upright 2: on the ground; go: where it flies */[MAX_GLOWING];
 static int n_glowing;
 
 static float rnd(void)   /* 0-1 */
@@ -58,7 +60,7 @@ static void throw_bit(float x, float y, float z, float vx, float vy, float vz, f
 {
     if (n_bits == MAX_BITS)
         return;
-    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, floor_, rnd(), 0, (short)life, (unsigned char)ramp};
+    bits[n_bits++] = (bit){x, y, z, vx, vy, vz, fall, drag, size, floor_, rnd(), 0, (short)life, (unsigned char)ramp, 0};
 }
 
 static void add_glow(float x, float y, float z, const unsigned char *c, float amt, float reach)
@@ -113,8 +115,50 @@ static void put(int kind, float x, float y, float z, float w, float h, float amt
     glowing[n_glowing].amt = amt;
     glowing[n_glowing].seed = seed;
     memcpy(glowing[n_glowing].col, col, sizeof glowing[n_glowing].col);
+    memset(glowing[n_glowing].go, 0, sizeof glowing[n_glowing].go);
     glowing[n_glowing].kind = (unsigned char)kind;
     glowing[n_glowing++].upright = (unsigned char)upright;
+}
+
+/* The air: a breeze that comes and goes, and turns over in little eddies
+   (px a frame). Out of doors there is more of it. */
+static float clock_, airy = 0.4f;
+static void wind(float x, float y, float z, float seed, float v[3])
+{
+    float t = clock_, gust = 0.55f + 0.3f * sinf(0.43f * t + 0.006f * x) + 0.25f * sinf(1.07f * t + 0.011f * z + 1.3f);
+    v[0] = airy * (0.42f * gust + 0.16f * sinf(1.9f * t + 0.07f * y + 6.3f * seed) + 0.09f * sinf(4.3f * t + 0.13f * z + 11 * seed));
+    v[1] = 0.17f + airy * 0.13f * sinf(1.5f * t + 0.05f * x + 9 * seed);
+    v[2] = airy * (0.10f * sinf(0.9f * t + 0.05f * x) + 0.13f * sinf(2.3f * t + 0.08f * y + 17 * seed));
+}
+
+/* What a fire w x h throws off: now and then it cracks, and a few sparks jump
+   out, fall as they cool and lie glowing; the light ones go up with the
+   smoke and away on the wind. hue: 0 warm, 1 blue, 2 green. */
+static void embers(float x, float y, float z, float w, float h, float ground, float on, int hue)
+{
+    float size = w * h / 400;
+    size = (size > 1.6f ? 1.6f : size) * on;
+    if (size < 0.08f || n_bits > MAX_BITS - 800)
+        return;
+    int ramp = hue ? 3 + hue : 0;
+    floor_ = ground;
+    /* Each fire has its own quiet spells and livelier ones, never in step. */
+    float t = clock_ + 13.7f * x + 7.3f * z, stir = 0.5f + 0.27f * sinf(0.37f * t) + 0.23f * sinf(0.83f * t + 1.9f);
+    size *= 2.4f * stir * stir * stir;
+    if (rnd() < 0.0035f * size) {
+        float r = rnd();
+        for (int k = 1 + (int)(4.6f * r * r * r + 0.5f * rnd()); k > 0; k--) {   /* mostly one, now and then a few */
+            float a = 6.2832f * rnd(), v = 0.12f + 0.8f * rnd() * rnd();
+            throw_bit(x + 0.3f * w * (rnd() - 0.5f), y + (0.15f + 0.25f * rnd()) * h, z + 2 * rnd(), v * cosf(a), 0.45f + 1.05f * rnd(),
+                      0.25f + 0.6f * v * sinf(a), 0.034f, 0.992f, 0.34f + 0.3f * rnd(), 55 + (int)(120 * rnd()), ramp);
+            bits[n_bits - 1].ember = 1;
+        }
+    }
+    if (rnd() < 0.0085f * size) {
+        throw_bit(x + 0.5f * w * (rnd() - 0.5f), y + (0.35f + 0.5f * rnd()) * h, z + 3 * (rnd() - 0.3f), 0.2f * (rnd() - 0.5f),
+                  0.35f + 0.3f * rnd(), 0.15f * (rnd() - 0.5f), 0, 1, 0.2f + 0.3f * rnd() * rnd(), 90 + (int)(230 * rnd()), ramp);
+        bits[n_bits - 1].ember = 2;
+    }
 }
 
 /* A fire w x h on its foot, and the glow in the air about it. */
@@ -137,12 +181,18 @@ void s3d_fx_flame(const s3d_flame *f, float on, float stretch)
         return;
     }
     int small = f->w < 7 && f->h < 10;
+    if (!small)
+        embers(f->at[0], f->at[1], f->at[2] + 3, f->w, f->h * stretch, f->ground, on,
+               f->col[2] > f->col[0] + 0.15f && f->col[2] >= f->col[1] ? 1 : f->col[1] > f->col[0] + 0.15f ? 2 : 0);
     fire(f->at[0], f->at[1], f->at[2] + (small ? 1.0f : 3.0f), f->w < 3 ? 3 : f->w, (f->h < 5 ? 5 : f->h * 1.12f) * stretch, on, f->seed, f->col);
 }
 
 void s3d_fx_begin(const ct_scene *s)
 {
     n_glow = n_glowing = 0;
+    clock_ += 1.0f / 60;
+    clock_ = clock_ > 3000 ? 0 : clock_;
+    airy = s->sky ? 1.0f : 0.4f;
     if (s->map_id != on_map) {
         on_map = s->map_id;
         n_bits = 0;
@@ -191,10 +241,7 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
         int big = o->fx == CT_FX_FIRE, w = big ? 26 : 12, h = big ? 38 : 19;
         fire(x, y, z, (float)w, (float)h * stretch, 1, (float)(k & 15) * 0.73f, (const float[3]){1.0f, 0.62f, 0.2f});
         add_glow(x, y + 0.45f * (float)h, z + 5, ramps[0][2], big ? 1.0f : 0.6f, big ? 120 : 64);
-        if (rnd() < (big ? 0.22f : 0.07f))
-            throw_bit(x + (rnd() - 0.5f) * 0.6f * (float)w, y + 0.6f * (float)h, z + (rnd() - 0.5f) * 8,
-                      (rnd() - 0.5f) * 0.25f, 0.45f + 0.4f * rnd(), (rnd() - 0.5f) * 0.2f, -0.002f, 0.99f,
-                      1.1f, 34 + (int)(26 * rnd()), 0);
+        embers(x, y, z, (float)w, (float)h, y, 1, 0);
         return 1;
     }
     case CT_FX_BLAST:
@@ -237,14 +284,6 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
     default:
         return 0;
     }
-}
-
-void s3d_fx_ember(float x, float y, float z, float how_often)
-{
-    floor_ = y - 200;
-    if (rnd() < how_often)
-        throw_bit(x + 5 * (rnd() - 0.5f), y + 3 * rnd(), z + 2 * rnd(), 0.22f * (rnd() - 0.5f),
-                  0.3f + 0.3f * rnd(), 0.12f * rnd(), -0.001f, 0.99f, 0.9f, 30 + (int)(30 * rnd()), 0);
 }
 
 /* The foot of a fall, 8 px of it from x: drops thrown up and forward, that
@@ -330,6 +369,23 @@ const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
                 a[i] = glowing[k].w * right[i];
                 c[i] = glowing[k].h * (glowing[k].upright ? i == 1 : up[i]);
             }
+            if (glowing[k].upright == 2)
+                c[1] = 0, c[2] = -glowing[k].h;
+            if (kind == K_FIRE) {   /* it gives with the wind */
+                float v[3];
+                wind(glowing[k].at[0], 0, glowing[k].at[2], 0, v);
+                c[0] += 0.35f * v[0] * glowing[k].h;
+            }
+            const float *go = glowing[k].go;
+            float sx = 0, sy = 0;
+            for (int i = 0; i < 3; i++)
+                sx += go[i] * right[i], sy += go[i] * up[i];
+            float fast = sqrtf(sx * sx + sy * sy);
+            if (fast > 0.02f)   /* drawn out the way it flies */
+                for (int i = 0; i < 3; i++) {
+                    c[i] = (glowing[k].h + 0.9f * fast) * (sx * right[i] + sy * up[i]) / fast;
+                    a[i] = glowing[k].w * (sy * right[i] - sx * up[i]) / fast;
+                }
             const bit at = {.x = glowing[k].at[0], .y = glowing[k].at[1], .z = glowing[k].at[2], .seed = glowing[k].seed};
             drop_quad(q + 6 * m, &at, a, c, glowing[k].amt, glowing[k].h / glowing[k].w, kind);
             for (int j = 0; j < 6; j++) {
@@ -395,6 +451,15 @@ void s3d_fx_end(void)
             k--;
             continue;
         }
+        if (b->ember) {
+            float v[3];
+            wind(b->x, b->y, b->z, b->seed, v);
+            float e = b->ember == 2 ? 0.035f : 0.006f;
+            b->vx += (v[0] - b->vx) * e;
+            b->vz += (v[2] - b->vz) * e;
+            if (b->ember == 2)
+                b->vy += (v[1] - b->vy) * e;
+        }
         b->x += b->vx;
         b->y += b->vy;
         b->z += b->vz;
@@ -418,6 +483,17 @@ void s3d_fx_end(void)
         for (int i = 0; i < 3; i++) {
             const unsigned char *c = &ramps[b->ramp][(int)q][i];
             col[i] = ((float)c[0] + ((float)c[3] - (float)c[0]) * (q - floorf(q))) / 255.0f;
+        }
+        if (b->ember) {   /* itself, the little glow about it, and its light on the ground */
+            float beat = 0.86f + 0.14f * sinf(17 * t * (1 + b->seed) + 50 * b->seed), lit = (t > 0.55f ? (1 - t) / 0.45f : 1.0f) * beat;
+            float in_ = b->age < 8 ? (float)b->age / 8 : 1.0f, high = b->y - b->floor, r = 1.0f + 1.3f * b->size;
+            put(K_SPARK, b->x, b->y, b->z, r, r, 1.15f * lit * in_, b->seed, col, 0);
+            glowing[n_glowing - (n_glowing > 0)].go[0] = b->vx, glowing[n_glowing - (n_glowing > 0)].go[1] = b->vy;
+            glowing[n_glowing - (n_glowing > 0)].go[2] = b->vz;
+            put(K_HALO, b->x, b->y, b->z + 0.5f, 4 + 6 * b->size, 4 + 6 * b->size, 0.20f * lit * in_, b->seed, col, 0);
+            if (high > -1 && high < 14)
+                put(K_HALO, b->x, b->floor + 0.4f, b->z, 5 + 0.5f * high, 5 + 0.5f * high, 0.55f * lit * in_ * (1 - high / 14) * (1 - high / 14), b->seed, col, 2);
+            continue;
         }
         float out = t > 0.6f ? (1 - t) / 0.4f : 1.0f;
         out *= b->age < 10 ? 0.12f + 0.088f * (float)b->age : 1.0f;   /* (still all in one place) */
