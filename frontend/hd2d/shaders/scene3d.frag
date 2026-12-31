@@ -239,6 +239,8 @@ void main()
 {
 #ifdef WORLD_MAP
     if (uPassKind >= 2) {   // a room's: where the console has it over the floor
+        if (any(lessThan(vWorld.xz, vec2(0.0))) || any(greaterThanEqual(vWorld.xz, uCloudClear)))
+            discard;    // (uCloudClear: the map's size here)
         vec4 c = overlayTexel(vWorld.xz);
         if (c.a < 0.5)
             discard;

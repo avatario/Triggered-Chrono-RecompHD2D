@@ -2405,6 +2405,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                       (float)(sc->overlay_y - sc->camera_y), 8.0f * sc->overlay_w,
                       8.0f * sc->overlay_h);
         p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, 0.0f);
+        p_glUniform2f(U(P, "uCloudClear"), 16.0f * sc->map_w, 16.0f * sc->map_h);
         p_glDisable(GL_DEPTH_TEST);
         p_glDepthMask(0);
         p_glEnable(GL_BLEND);
