@@ -103,6 +103,9 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                     char *sh = &shapes[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
                     sh[0] = sh[1] = r[0];
                     sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = r[1];
+                    const char *q4 = ct_shapes_quads(tileset, (int)m);
+                    for (int q = 0; q4 && q < 4; q++)
+                        sh[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = q4[q];
                 }
                 for (int q = 0; q < 4; q++) {   /* TL TR BL BR */
                     uint16_t e = (uint16_t)u16at(w, base + 2 * q);

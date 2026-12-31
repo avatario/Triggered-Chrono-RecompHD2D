@@ -8,4 +8,8 @@
    has no shapes yet (the renderer guesses from what is blocked). */
 const char *ct_shapes_of(int tileset, int row);
 
+/* Metatiles whose left and right halves differ: four letters, top left,
+   top right, bottom left, bottom right. NULL: as the sheet says. */
+const char *ct_shapes_quads(int tileset, int metatile);
+
 #endif

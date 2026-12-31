@@ -94,6 +94,18 @@ typedef struct {
 #define CT_SHAPE_FOOT     'F'   /* the same, and its bottom edge is on the floor */
 #define CT_SHAPE_TOP      't'   /* lies flat at the height reached below it */
 #define CT_SHAPE_SLOPE    's'   /* leans back at 45 degrees: a roof, a treetop */
+#define CT_SHAPE_ROUND    'r'   /* the same, of a round or hanging thing: no side walls */
+#define CT_SHAPE_LEAVES   'T'   /* a hedge or treetops: '4', on what either layer has below */
+#define CT_SHAPE_TRUNKS   'W'   /* the same up to 48 px */
+/* A round tent, 64 px wide: its cloth, and the dark inside of it that shows
+   through its opening. Built as a model, not tile by tile. */
+#define CT_SHAPE_TENT     'R'
+#define CT_SHAPE_INSIDE   'I'
+/* A post 16 px high and 8 px wide: its top, and the upper and lower half
+   of its front, each at its own height whatever is drawn below it. */
+#define CT_SHAPE_POST     'P'
+#define CT_SHAPE_POST_UP  'U'
+#define CT_SHAPE_POST_LOW 'L'
 /* 'A' to 'D': a front whose lower edge hangs at 1 to 4 times 8 px (the
    lintel of an opening) */
 /* '1' to '9': a front up to that many times 8 px, then a top (a wall seen

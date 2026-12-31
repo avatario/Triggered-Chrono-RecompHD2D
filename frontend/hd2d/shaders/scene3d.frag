@@ -288,6 +288,14 @@ void main()
 
     int ni = int((vTile >> 20u) & 7u);
     vec3 n = NORMALS[min(ni, 5)];
+#ifndef WORLD_MAP
+    if (ni == 6) {   // a model's curved face: its slope, towards the eye
+        n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        if (dot(n, uEye - vWorld) < 0.0)
+            n = -n;
+        ni = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
+    }
+#endif
 #endif
 #ifdef WORLD_MAP
     if (obj && (vTile & (1u << 25)) != 0u) {   // flat over the picture, as the UI

@@ -198,6 +198,12 @@ never raised; behind a wall they are its top. People drawn on a bed lie on it. A
 without a sheet goes through the same builder with guesses: blocked is a front up to 6 tiles
 high with a top behind it, anything else is floor. To add a tileset, add its sheet.
 
+**Models.** Things whose art shows a known body are built as that body, not tile by tile:
+each pixel of the picture is put where the original's line of sight meets it. So far: the
+fair's round tents (a dome, two curtains, the dark back wall, a floor inside that people
+stand on, behind the hanging edge) and posts (boxes 8 px wide and 16 high, whole even where
+the art hides one behind another; `quads` in `game/ct/shapes.c` names their quarters).
+
 **The third layer** (fog, snow, light shafts, water in front) lies on every surface with the
 console's own color math; only real text and boxes are laid flat over the picture.
 

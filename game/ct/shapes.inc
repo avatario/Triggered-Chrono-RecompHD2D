@@ -35,18 +35,18 @@
     "ffff........................cccc",   /* 1F chests */
 }},
 {0x00, {   /* the Millennial Fair */
-    "....ssssss..ssssssttssss....ssss",   /* 00 tents, stumps, awnings */
-    "ccssssssssssssssssffssss....ffff",   /* 01 */
-    "ccssssssssssssssssfFffff....ssss",   /* 02 */
-    "ccffffffffffffffffttssss....ffff",   /* 03 */
-    "ccfffBfBffffffffffffssssssss..dd",   /* 04 */
-    "ccfF....fFfF....fFfFssssssss..dd",   /* 05 */
-    "ccffffffffccccccffffffffffffdd..",   /* 06 flags, skull, balloon */
-    "ccffffffffccccccffffffffffffdddd",   /* 07 */
-    "ccccfffffffFfFfFccccssssssss....",   /* 08 big tent */
-    "ccccffffff......ccssssssssssssss",   /* 09 */
-    "ccccdddd..ccccccccssssssssssssss",   /* 0A gate */
-    "..ffff....ccccccccssssssssssssss",   /* 0B */
+    "....RRRRRR..RRRRRRttrrrr....rrrr",   /* 00 tents, stumps, awnings */
+    "ccRRRRRRRRRRRRRRRRffrrrr....ffff",   /* 01 */
+    "ccRRRRRRRRRRRRRRRRfFffff....rrrr",   /* 02 */
+    "ccRRIIIIRRRRIIIIRRttrrrr....ffff",   /* 03 */
+    "ccRRIIIIRRRRIIIIRRffrrrrrrrr..dd",   /* 04 */
+    "ccRR....RRRR....RRfFrrrrrrrr..dd",   /* 05 */
+    "ccffffffffccccccRRRRffffffffdd..",   /* 06 flags, skull, balloon */
+    "ccffffffffccccccRRRRffffffffdddd",   /* 07 */
+    "ccccfffffffFfFfFccccrrrrrrrr....",   /* 08 big tent */
+    "ccccffffff......ccrrrrrrrrrrrrrr",   /* 09 */
+    "ccccRRRR..ccccccccrrrrrrrrrrrrrr",   /* 0A gate */
+    "..ffff....ccccccccrrrrrrrrrrrrrr",   /* 0B */
     "ttfffftt..ccccccccffffffffffffff",   /* 0C fountain */
     "tttttttt..cccc..ccffffffffffffff",   /* 0D */
     "tttttttt..cccc..ccfBffffffffffff",   /* 0E */
@@ -57,12 +57,12 @@
     "____________66666666____44666644",   /* 13 */
     "tttttttttttt66666666dd..6666....",   /* 14 tables, brick */
     "tttttttttttt66666666____6666....",   /* 15 */
-    "ttttttttttttccccssss444444444444",   /* 16 trees */
-    "fFfFfFfFfFfFccccssss444444444444",   /* 17 */
-    "ddddddddccddddddffff444444444444",   /* 18 */
-    "ddccccccddddddddfFfF444444444444",   /* 19 */
-    "333333dd....dddd4444666666666666",   /* 1A posts */
-    "333333dddddddddd4444666666666666",   /* 1B */
+    "ttttttttttttccccrrrrTTTTTTTTTTTT",   /* 16 trees */
+    "fFfFfFfFfFfFccccrrrrTTTTTTTTTTTT",   /* 17 */
+    "ddddddddccddddddffffTTTTTTTTTTTT",   /* 18 */
+    "ddccccccddddddddfFfFTTTTTTTTTTTT",   /* 19 */
+    "333333dd....ddddTTTTWWWWWWWWWWWW",   /* 1A posts */
+    "333333ddddddddddTTTTWWWWWWWWWWWW",   /* 1B */
     "333333ddddddssssssss____________",   /* 1C goods */
     "333333______ssssssss____________",   /* 1D */
     "ffffff______F_F_F_F_ssssssF_F_..",   /* 1E bench, cart */

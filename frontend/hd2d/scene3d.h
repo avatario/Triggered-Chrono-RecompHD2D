@@ -40,7 +40,8 @@
    can look a tile up by (VRAM address = character base + tile id * words
    per tile, palette) or by a flag of its own set from s3d_set_cell_hook. */
 enum { S3D_N_UP, S3D_N_SOUTH, S3D_N_EAST, S3D_N_WEST, S3D_N_NORTH, S3D_N_SPRITE,
-       S3D_N_TERRAIN,   /* the world map's ground: the normal from its height map */
+       S3D_N_TERRAIN,   /* the world map's ground: the normal from its height map;
+                           elsewhere a model's curved face: from its own slope */
        S3D_N_WATER };   /* the world map's water: up, with a shimmer (with S3D_OBJ: an
                            entrance marker, drawn by the shader alone) */
 
