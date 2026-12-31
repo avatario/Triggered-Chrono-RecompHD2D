@@ -346,7 +346,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
    entries are whose is told by where they are. */
 enum { FIGHTERS = 11, FIGHTER_X = 0x1D0C, FIGHTER_Y = 0x1D23 };
 static ct_scene field_scene;
-static int have_field;
+static int have_field, in_battle;
 
 static int piece_box(const ct_scene *out, int e, int *x, int *y)
 {
@@ -405,6 +405,18 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                 moved = 1;
             }
     }
+    /* Each fighter's pictures keep to characters of its own: whose they are is
+       learned where only one can be meant, and holds where two overlap. */
+    static int8_t char_of[0x100];   /* fighter + 1 */
+    static int stood_[FIGHTERS];
+    int fresh = !in_battle;
+    for (int k = 0; k < FIGHTERS; k++) {
+        fresh |= stood_[k] != on[k] && on[k];
+        stood_[k] = on[k];
+    }
+    if (fresh)
+        memset(char_of, 0, sizeof char_of);
+    in_battle = 1;
     for (int g = 0; g < 128; g++) {
         int x0 = 999, y0 = 999, x1 = -999, y1 = -999, whose[FIGHTERS], n = 0;
         for (int e = 0; e < 128; e++)
@@ -418,14 +430,18 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             continue;
         /* The fighters standing in it; else the nearest one it is by (a
            weapon, a number over a head); else a thing of its own. */
+        unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = out->oam[2 * g + 1] >> 9 & 7;
+        int may[FIGHTERS];   /* colors 5-7: the party's, 1-3: the enemies' */
         for (int k = 0; k < FIGHTERS; k++)
-            if (on[k] && fx[k] > x0 && fx[k] < x1 && fy[k] > y0 + 8 && fy[k] <= y1 + 8)
+            may[k] = on[k] && !(k < 3 ? pal >= 1 && pal <= 3 : pal >= 5);
+        for (int k = 0; k < FIGHTERS; k++)
+            if (may[k] && fx[k] > x0 && fx[k] < x1 && fy[k] > y0 + 8 && fy[k] <= y1 + 8)
                 whose[n++] = k;
         if (!n) {
             int best = 1 << 30;
             for (int k = 0; k < FIGHTERS; k++) {
                 int dx = (x0 + x1) / 2 - fx[k], dy = (y0 + y1) / 2 - (fy[k] - 16);
-                if (on[k] && dx * dx + dy * dy < best && dx * dx + dy * dy < 40 * 40) {
+                if (may[k] && dx * dx + dy * dy < best && dx * dx + dy * dy < 40 * 40) {
                     best = dx * dx + dy * dy;
                     whose[0] = k;
                     n = 1;
@@ -435,7 +451,6 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         /* An attack's pictures, a spell's (their own characters, in two sets
            of colors), and the numbers and markers: things of their own, by
            whoever they are at, in their full colors. */
-        unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = out->oam[2 * g + 1] >> 9 & 7;
         int made = chr >= 0x100 && (pal == 0 || pal == 4);
         if (made && out->n_objects < CT_SCENE_MAX_OBJECTS) {
             ct_scene_object *o = &out->object[out->n_objects];
@@ -468,6 +483,12 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                     k = i;
                 }
             }
+            unsigned c = out->oam[2 * e + 1] & 0x1FF;
+            int learned = c < 0x100 ? char_of[c] - 1 : -1;
+            if (n == 1 && k < FIGHTERS && c < 0x100 && pal != 4 && !made)
+                char_of[c] = (int8_t)(k + 1);
+            else if ((n > 1 || pal == 4) && learned >= 0 && on[learned])
+                k = learned;
             ct_scene_object *o = &out->object[k];
             if (o->n_pieces < CT_SCENE_MAX_PIECES)
                 o->piece[o->n_pieces++] = (uint8_t)e;
@@ -491,6 +512,7 @@ int ct_game_scene(ct_scene *out)
     n_slots = 0;
     if (!memcmp(w + NMI_VECTOR, battle_nmi, sizeof battle_nmi))
         return battle_scene(w, out);
+    in_battle = 0;
     if (memcmp(w + NMI_VECTOR, field_nmi, sizeof field_nmi))
         return ct_world_scene(out);   /* the world map, or nothing */
     unsigned mw = w[L1_W] > w[L2_W] ? w[L1_W] : w[L2_W];
@@ -524,6 +546,9 @@ int ct_game_scene(ct_scene *out)
     uint8_t ts = bus_rom()[0x360000 + 14 * out->map_id + 1];
     out->sky = memchr(outside, ts, sizeof outside) != NULL;
     out->mood = mood_of(ts);
+    /* By the third layer's set. */
+    uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
+    out->vapor = set3 == 0x0B ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
     out->water = memchr(wet, ts, sizeof wet) != NULL;

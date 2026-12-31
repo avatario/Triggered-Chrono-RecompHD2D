@@ -31,6 +31,7 @@ uniform vec4 uProj;               // P[0][0], P[1][1], near, far
 uniform vec3 uRadius;             // radius (map px), samples, the focus distance
 uniform sampler2D uScene;         // the lit picture
 uniform float uBounce;            // the bounced light's strength (0: off)
+uniform float uEyeY;               // the eye's height
 uniform float uRange;             // the depth of field's depth range
 uniform vec3 uKernel[16];         // the samples, in radii (tangent, bitangent, normal)
 in vec2 vUV;
@@ -62,7 +63,8 @@ void main()
     int ni = int(c.g + 0.5) - 1;
     float w = c.r + uRadius.z;
     vec3 P = viewPos(vUV, w);
-    float depth = clamp(0.5 + (length(P) - uRadius.z) / uRange, 0.0, 1.0);
+    vec3 off = P * mat3(uView);   // (scene3d.frag's: to the ground under it)
+    float depth = clamp(0.5 + (length(vec3(off.x, uEyeY, off.z)) - uRadius.z) / uRange, 0.0, 1.0);
     if (ni < 0 || ni > 5) {
         oAo = vec4(-1.0, 0.0, 0.0, depth);
         return;

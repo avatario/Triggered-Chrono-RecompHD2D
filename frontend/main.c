@@ -1424,9 +1424,11 @@ static void set_render_scale(void *u, int v)
 }
 static int get_sharpen(void *u) { (void)u; return nearest_of(amount_of, 6, ini_sharpen); }
 static void set_sharpen(void *u, int v) { (void)u; hd2d_set_sharpen(ini_sharpen = amount_of[v]); }
-static int ini_blur = 100;   /* port: depth of field, percent */
+/* port: the tilt-shift's strength. 100% is what the older "blur" setting gave
+   at 60 (its saved values no longer count). */
+static int ini_blur = 50;
 static int get_blur(void *u) { (void)u; return ini_blur; }
-static void set_blur(void *u, int v) { (void)u; hd2d_set_blur((ini_blur = v) / 100.0f); }
+static void set_blur(void *u, int v) { (void)u; hd2d_set_blur(0.006f * (float)(ini_blur = v)); }
 static int get_ao(void *u) { (void)u; return nearest_of(amount_of, 6, ini_ao); }
 static void set_ao(void *u, int v) { (void)u; hd2d_set_ao(ini_ao = amount_of[v]); }
 static int get_ao_size(void *u) { (void)u; return ini_ao_size == 4 ? 2 : ini_ao_size == 2; }
@@ -1850,12 +1852,12 @@ static void register_settings(void)
                                  .enabled = on_hd2d,
                                  .help = "The picture's shape: a 4:3 TV, the console's own pixels (8:7), "
                                          "or the whole window. (F3, L3)"});
-    settings_register(&(setting){.key = "blur", .label = "Blur", .category = "Look",
-                                 .type = SETTING_INT, .min = 0, .max = 100, .step = 10,
+    settings_register(&(setting){.key = "tiltshift", .label = "Tilt-shift blur", .category = "Look",
+                                 .type = SETTING_INT, .min = 0, .max = 150, .step = 5,
                                  .format = "%d%%", .get = get_blur, .set = set_blur,
                                  .enabled = on_hd2d,
-                                 .help = "The depth of field blur towards the top and bottom of "
-                                         "the picture (0%: off, all sharp)."});
+                                 .help = "How much the lens blurs what is nearer or farther than the "
+                                         "party, as in a photo of a model (0%: off, all sharp)."});
     settings_register(&(setting){.label = "3D camera", .category = "Look", .type = SETTING_INFO,
                                  .flags = SETTING_HEADING});
     settings_register(&(setting){.key = "cam_tilt", .label = "Camera tilt", .category = "Look",
@@ -3165,6 +3167,13 @@ static int open_window(const char *title, int scale, int fullscreen)
         /* port: CT_HD2D_GLES=1 asks for OpenGL ES 3.0 only (tests the ES path
            on a desktop driver). */
         const char *es_only = getenv("CT_HD2D_GLES");
+        char *cache = ct_pref_path("ct-recomp", "hd2d");
+        if (cache) {
+            char file[1024];
+            snprintf(file, sizeof file, "%sshaders.bin", cache);
+            hd2d_set_shader_cache(file);
+            SDL_free(cache);
+        }
         for (size_t k = es_only && *es_only == '1' ? 1 : 0;
              k < sizeof want_gl / sizeof *want_gl && !glctx; k++) {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, want_gl[k].profile);

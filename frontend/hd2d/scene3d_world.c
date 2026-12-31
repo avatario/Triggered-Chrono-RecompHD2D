@@ -903,6 +903,23 @@ static void unproject(const s3d_view *v, float px, float py, float d, float out[
         out[k] = v->eye[k] + d * (v->fwd[k] + a * v->right[k] + b * v->up[k]);
 }
 
+/* An OAM entry's pixels, into its figure (s3d_figure_begin). */
+static void figure_entry(const ct_scene *s, int e)
+{
+    int x, y, size;
+    if (!oam_entry(s, e, &x, &y, &size))
+        return;
+    uint16_t w1 = s->oam[2 * e + 1];
+    int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8;
+    for (int ty = 0; ty < n; ty++)
+        for (int tx = 0; tx < n; tx++) {
+            int col = hf ? n - 1 - tx : tx, row = vf ? n - 1 - ty : ty;
+            int used = ((((w1 & 0xFF) >> 4) + row) << 4) | (((w1 & 0xF) + col) & 0xF);
+            s3d_figure_add(s->vram, S3D_ADDR_MASK, s->obj_chr[(w1 >> 8) & 1] + (uint32_t)used * 16,
+                           x + tx * 8, y + ty * 8, hf, vf, 16);
+        }
+}
+
 /* One OAM entry's 8x8 pieces as a camera-facing rectangle at depth d:
    console pixel (cx, cy) goes to target pixel (ox + cx * kx, oy + cy * ky). */
 static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e, float d,
@@ -932,6 +949,11 @@ static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e,
                              addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
                                  (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | flags,
                              hf, vf);
+            if (flags & S3D_RAISED) {
+                int cell = s3d_figure_cell(x + tx * 8, y + ty * 8, hf, vf);
+                for (int i = m->nv - 4; i >= 0 && i < m->nv; i++)
+                    m->v[i].cell = (float)cell;
+            }
         }
 }
 
@@ -940,6 +962,7 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
     m->nv = m->ni = m->ni_floor = 0;
     if (s->mode != CT_SCENE_WORLD || !s->oam || !s->vram || v->focal <= 0)
         return 0;
+    s3d_edges_begin();
     float mw = (float)s->map_w * s->cell_px, mh = (float)s->map_h * s->cell_px;
 
     /* Entrance marks: a small diamond in the middle of each entrance,
@@ -992,6 +1015,9 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
             fcy -= mh * roundf(fcy / mh);
         }
         float ox = floorf(sx + 0.5f) - fcx * kk, oy = floorf(sy + 0.5f) - fcy * kk;
+        s3d_figure_begin();
+        for (int j = 0; j < o->n_pieces; j++)
+            figure_entry(s, o->piece[j] & 127);
         for (int j = 0; j < o->n_pieces; j++) {
             int e = o->piece[j] & 127;
             /* Lower OAM entries draw in front: a hair toward the camera. */

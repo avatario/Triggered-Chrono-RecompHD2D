@@ -420,7 +420,7 @@ void hd2d_set_render_scale(float v) { user_render_scale = v > 0.0f ? clampf(v, 0
 float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_sharpen(void) { return user_sharpen; }
-static float user_blur = 1.0f;
+static float user_blur = 0.3f;
 static const uint8_t *boxes;
 void hd2d_set_boxes(const uint8_t *mask) { boxes = mask; }
 static int ui_mode;
@@ -441,6 +441,8 @@ enum { P_EMIT, P_LIGHT, P_COC, P_DOFBLUR, P_BRIGHT, P_GAUSS, P_FINAL, P_COUNT,
        P3_AOPREP, P3_AO, P3_AOBLUR, P3_EASU,
        /* the light in the air, and its adding on */
        P3_RAYS, P3_ADD,
+       /* the lens (depth of field) */
+       P3_LENSPREP, P3_LENS,
        /* the world map's surfaces and shadow map (WORLD_MAP) */
        P3_WSCENE, P3_WSHADOW,
        /* port: asset packs' models (MODEL) */
@@ -500,6 +502,8 @@ static struct {
         int pic_w, pic_h, scaled;     /* the last 3D frame: its picture size, upscaled */
         float ao_amt;                 /* and its occlusion strength */
         GLuint t_shadow, fbo_shadow;
+        GLuint t_edges;      /* the sprites' outer edges (s3d_edges), unit 5 */
+        float lens;          /* how wide open the lens is, 1: as it is */
         float dtilt, dyaw;   /* port: hd2d_set_camera_offset (gyro), degrees */
         float ao_radius;                  /* ambient occlusion's reach, map px */
         float tilt, fov, zoom, stretch;   /* camera: degrees from straight down, vertical fov,
@@ -893,6 +897,8 @@ static void osd_upload(void)
     free(mask);
 }
 
+#include "shadercache.h"
+
 /* lib: an optional source compiled in front of body (upscale.frag). */
 static GLuint compile(GLenum type, const char *lib, const char *body, const char *name)
 {
@@ -917,6 +923,12 @@ static GLuint compile(GLenum type, const char *lib, const char *body, const char
 
 static GLuint link_vs(const char *vert, const char *lib, const char *frag, const char *name)
 {
+    uint64_t key = shc_key(vert, lib, frag);
+    GLuint kept = shc_get(key);
+    shc.done++;
+    if (kept)
+        return kept;
+    shc_progress();
     GLuint vs = compile(GL_VERTEX_SHADER, NULL, vert, name);
     GLuint fs = compile(GL_FRAGMENT_SHADER, lib, frag, name);
     if (!vs || !fs)
@@ -924,6 +936,8 @@ static GLuint link_vs(const char *vert, const char *lib, const char *frag, const
     GLuint p = p_glCreateProgram();
     p_glAttachShader(p, vs);
     p_glAttachShader(p, fs);
+    if (shc.on)
+        shc.hint(p, GL_PROGRAM_BINARY_HINT, 1);
     p_glLinkProgram(p);
     p_glDeleteShader(vs);
     p_glDeleteShader(fs);
@@ -936,6 +950,7 @@ static GLuint link_vs(const char *vert, const char *lib, const char *frag, const
         p_glDeleteProgram(p);
         return 0;
     }
+    shc_keep(key, p);
     return p;
 }
 
@@ -990,6 +1005,46 @@ static int target_make(target *t, int w, int h, int fp)
     return fbo_for(&t->fbo, &t->tex, 1);
 }
 
+/* One dot drawn with every program, so what the driver leaves for a
+   program's first draw is done now and not in the middle of the game. Two
+   kinds of sampler on one unit would make the draw an error: each gets its
+   own, and its old value back. */
+static void warm_programs(void)
+{
+    p_glBindVertexArray(g.vao);
+    p_glBindFramebuffer(GL_FRAMEBUFFER, g.fbo_light);
+    p_glViewport(0, 0, 1, 1);
+    for (int k = 0; k < P_ALL; k++) {
+        if (!g.prog[k])
+            continue;
+        struct { GLint at, was; } s[16];
+        GLint n = 0;
+        int ns = 0;
+        p_glUseProgram(g.prog[k]);
+        p_glGetProgramiv(g.prog[k], 0x8B86 /* GL_ACTIVE_UNIFORMS */, &n);
+        for (GLint u = 0; shc.uniform && shc.value && u < n && ns < 16; u++) {
+            char name[64];
+            GLint size = 0;
+            GLenum type = 0;
+            shc.uniform(g.prog[k], (GLuint)u, sizeof name, NULL, &size, &type, name);
+            int sampler = (type >= 0x8B5D && type <= 0x8B64) || (type >= 0x8DC0 && type <= 0x8DD8);
+            GLint at = sampler ? p_glGetUniformLocation(g.prog[k], name) : -1;
+            if (at < 0)
+                continue;
+            s[ns].at = at;
+            shc.value(g.prog[k], at, &s[ns].was);
+            p_glUniform1i(at, 15 - ns++);
+        }
+        p_glDrawArrays(GL_TRIANGLES, 0, 3);
+        while (ns--)
+            p_glUniform1i(s[ns].at, s[ns].was);
+    }
+    p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    p_glFinish();
+    while (p_glGetError() != GL_NO_ERROR) {
+    }
+}
+
 int hd2d_init(int gles)
 {
     memset(&g, 0, sizeof g);
@@ -1000,6 +1055,8 @@ int hd2d_init(int gles)
     fprintf(stderr, "hd2d: %s / %s / %s\n", p_glGetString(GL_VENDOR), p_glGetString(GL_RENDERER),
             p_glGetString(GL_VERSION));
     prof_init(gles);
+    shc_init(P_ALL);
+    uint64_t t0 = SDL_GetPerformanceCounter();
 
     /* up: the pass reads the picture, so upscale.frag goes in front. */
     static const struct { const char *src, *name; int up; } fs[P_COUNT] = {
@@ -1075,7 +1132,20 @@ int hd2d_init(int gles)
         while (p_glGetError() != GL_NO_ERROR) {
         }
     }
+    warm_programs();
+    shc_write();
+    fprintf(stderr, "hd2d: %d programs ready in %.0f ms (%d compiled, %d kept from before)\n", shc.done,
+            (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency(),
+            shc.compiled, shc.done - shc.compiled);
     return 0;
+}
+
+void hd2d_set_shader_cache(const char *path)
+{
+    free(shc.path);
+    shc.path = path ? malloc(strlen(path) + 1) : NULL;
+    if (shc.path)
+        strcpy(shc.path, path);
 }
 
 /* Drivers (Mesa among them) build a program's final GPU code at its first
@@ -1406,7 +1476,26 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     const float fore_depth = 0.22f;   /* light.frag's depthOf(C_FORE) */
     dof_tilt *= user_blur;
     dof_depth *= user_blur;
-    if (s->effects) {
+    float lens = threeD ? dof_depth : 0.0f;   /* (its blur setting is in it) */
+    if (s->effects && threeD) {
+        /* 3: the lens. */
+        float R = 0.013f * (float)ph * (s->bloom_quarter_only ? 0.75f : 1.0f);   /* half-size texels */
+        p_glUseProgram(g.prog[P3_LENSPREP]);
+        bind_picture(P3_LENSPREP, pw, ph, tilt);
+        p_glUniform3f(U(P3_LENSPREP, "uLens"), 3.2f * g.s3.lens * lens, 0.045f, 1.6f);
+        draw_to(g.fbo_dof[0], g.half[0].w, g.half[0].h);
+        p_glUseProgram(g.prog[P3_LENS]);
+        p_glUniform1i(U(P3_LENS, "uSrc"), 0);
+        p_glUniform1i(U(P3_LENS, "uFg"), 1);
+        p_glUniform3f(U(P3_LENS, "uDisc"), R, s->bloom_quarter_only ? 32.0f : 72.0f, 1.0f);
+        for (int k = 0; k < 2; k++) {
+            p_glUniform1i(U(P3_LENS, "uStep"), k + 1);
+            bind_tex(0, g.half[k].tex);
+            bind_tex(1, g.fgh[k].tex);
+            draw_to(g.fbo_dof[1 - k], g.half[1 - k].w, g.half[1 - k].h);
+        }
+        prof_mark("dof");
+    } else if (s->effects) {
         /* 3: blur amount, then the variable blur, H and V, both planes. */
         p_glUseProgram(g.prog[pc]);
         bind_picture(pc, pw, ph, tilt);
@@ -1509,6 +1598,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     bind_tex(9, g.fgh[0].tex);
     p_glUniform4f(U(pf, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
     p_glUniform3f(U(pf, "uDof3"), dof_tilt, dof_depth, fore_depth);
+    p_glUniform1i(U(pf, "uLens"), threeD);
     p_glUniform4f(U(pf, "uRect"), (float)px, (float)py, (float)pw, (float)ph);
     p_glUniform2f(U(pf, "uOut"), (float)ow, (float)oh);
     p_glUniform1i(U(pf, "uFlip"), offscreen ? 0 : 1);
@@ -1567,7 +1657,7 @@ static void s3d_params_init(void)
     g.s3.wtilt = user_wtilt;   /* the world map's camera (port: hd2d_set_world_camera) */
     g.s3.wzoom = user_wzoom;
     g.s3.marks = 0;      /* world map entrance marks */
-    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = g.s3.rooms = 1.0f;
+    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = g.s3.rooms = g.s3.lens = 1.0f;
     /* CT_HD2D_3D=tilt=40,fov=30,zoom=0.75,hmax=3,stretch=1.2,aoradius=12 overrides them,
        and wtilt=,wzoom=,marks=1 for the world map. */
     const char *e = getenv("CT_HD2D_3D");
@@ -1593,6 +1683,7 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "water")) g.s3.water = v;
             else if (!strcmp(key, "lamps")) g.s3.lamps = v;
             else if (!strcmp(key, "fx")) g.s3.fx = v;
+            else if (!strcmp(key, "lens")) g.s3.lens = v;
             else if (!strcmp(key, "rooms")) g.s3.rooms = v;   /* 0: all of a map's at once */
             else if (!strcmp(key, "lava")) g.s3.lava = v;
             p += n;
@@ -1617,6 +1708,14 @@ static int s3d_init(void)
         return -1;
     memcpy(pic, hd2d_src_ffx_fsr1_cas_glsl, nf);
     memcpy(pic + nf, hd2d_src_scene3d_pic_frag, np + 1);
+    static const char def[] = "\n#define LENS_PREP\n";
+    char *prep = malloc(nf + np + sizeof def);
+    if (!prep) {
+        free(pic);
+        return -1;
+    }
+    memcpy(prep, pic, nf + np);
+    memcpy(prep + nf + np, def, sizeof def);
     const struct { int prog; const char *vert, *lib, *frag, *name; } ps[] = {
         {P3_SCENE, hd2d_src_scene3d_vert, NULL, hd2d_src_scene3d_frag, "scene3d.frag"},
         {P3_SHADOW, hd2d_src_scene3d_vert, "#define SHADOW_PASS\n", hd2d_src_scene3d_frag,
@@ -1630,6 +1729,8 @@ static int s3d_init(void)
         {P3_AOBLUR, NULL, NULL, hd2d_src_aoblur_frag, "aoblur.frag"},
         {P3_RAYS, NULL, NULL, hd2d_src_rays_frag, "rays.frag"},
         {P3_ADD, NULL, NULL, hd2d_src_add_frag, "add.frag"},
+        {P3_LENSPREP, NULL, prep, hd2d_src_lens_frag, "lens.frag (first)"},
+        {P3_LENS, NULL, NULL, hd2d_src_lens_frag, "lens.frag"},
         {P3_EASU, NULL, hd2d_src_ffx_fsr1_cas_glsl, hd2d_src_fsr_easu_frag, "fsr_easu.frag"},
         {P3_WSCENE, NULL, "#define WORLD_MAP\n", hd2d_src_scene3d_frag, "scene3d.frag (world)"},
         {P3_WSHADOW, NULL, "#define WORLD_MAP\n#define SHADOW_PASS\n", hd2d_src_scene3d_frag,
@@ -1652,10 +1753,12 @@ static int s3d_init(void)
                                      ps[k].frag, ps[k].name);
         if (!g.prog[ps[k].prog]) {
             free(pic);
+            free(prep);
             return -1;
         }
     }
     free(pic);
+    free(prep);
     g.s3.t_vram = make_tex(256, 128 + CT_SCENE_MAX_OBJECTS * PART_ROWS, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, GL_NEAREST);
     g.s3.t_cgram = make_tex(256, 1 + CT_SCENE_MAX_OBJECTS / 16, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     /* The world map's (units 6 and 7, bound for every 3D draw). */
@@ -1664,6 +1767,8 @@ static int s3d_init(void)
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     g.s3.t_overlay = make_tex(CT_SCENE_WORLD_STRIDE, 128, GL_R16UI, GL_RED_INTEGER,
                               GL_UNSIGNED_SHORT, GL_NEAREST);
+    g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
+                            GL_NEAREST);
     g.s3.t_box = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                           GL_NEAREST);
     p_glUseProgram(g.prog[P3_WSCENE]);
@@ -1704,6 +1809,9 @@ static int s3d_init(void)
         p_glEnableVertexAttribArray(6);
         p_glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
                                 (const void *)offsetof(s3d_vertex, side));
+        p_glEnableVertexAttribArray(7);
+        p_glVertexAttribPointer(7, 1, GL_FLOAT, GL_FALSE, sizeof(s3d_vertex),
+                                (const void *)offsetof(s3d_vertex, cell));
     }
     p_glBindVertexArray(g.vao);
     /* The key light's shadow map: depth, compared on lookup. */
@@ -2188,6 +2296,42 @@ static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
                    m->ni ? m->idx : NULL, usage);
 }
 
+/* The color of the clouds or the mist on a room's third layer, as the
+   console shows it. Returns how thick it is: how much of it is drawn. */
+static float vapor_color(const ct_scene *sc, float c[3])
+{
+    static uint32_t map = ~0u;
+    static float col[3], thick;
+    const ct_scene_layer *L = &sc->layer[2];
+    int W = sc->overlay_w < 32 ? sc->overlay_w : 32, H = sc->overlay_h < 32 ? sc->overlay_h : 32;
+    if (L->bpp == 2 && L->tiles && (map != sc->map_id || !(g.frame & 63))) {
+        double sum[3] = {0}, n = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+                for (int r = 0; r < 8; r += 2) {
+                    unsigned w = sc->vram[(L->chr_base + (e & 0x3FFu) * 8u + (unsigned)r) & 0x7FFF];
+                    for (int b = 0; b < 8; b += 2) {
+                        unsigned i = (w >> b & 1) | (w >> (b + 8) & 1) << 1;
+                        uint16_t k = sc->cgram[(L->pal_base + ((unsigned)e >> 10 & 7) * 4 + i) & 0xFF];
+                        if (!i)
+                            continue;
+                        for (int j = 0; j < 3; j++)
+                            sum[j] += (k >> (5 * j) & 31) / 31.0;
+                        n++;
+                    }
+                }
+            }
+        map = sc->map_id;
+        thick = W * H ? fminf(0.35f + (float)(n / (16.0 * W * H)) * 1.3f, 1.0f) : 0.0f;
+        for (int j = 0; j < 3; j++)
+            col[j] = n > 0 ? (float)(sum[j] / n) : 0.0f;
+    }
+    for (int j = 0; j < 3; j++)
+        c[j] = col[j];
+    return thick;
+}
+
 /* Whether a room's third layer is the shade of its things, painted for the
    flat view: here and there on the map, lying still on it, and taking light
    away. The things here are solid and the light makes that itself. */
@@ -2335,7 +2479,7 @@ static void s3d_update(const ct_scene *sc)
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
         if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
-            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && !painted_shade(sc)) {
+            CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && !painted_shade(sc) && !sc->vapor) {
             fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
                 fog_gen = sc->map_generation;
@@ -2855,6 +2999,16 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glUniform1i(U(P, "uCgram"), 1);
     p_glUniform1i(U(P, "uShadowMap"), 2);
     p_glUniform1i(U(P, "uLightMap"), 3);
+    p_glUniform1i(U(P, "uEdges"), 5);
+    if (pass == 0) {
+        int rows;
+        const uint8_t *px = s3d_edges(&rows);
+        bind_tex(5, g.s3.t_edges);
+        if (rows)
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, S3D_EDGE_ROW * 8, rows * 8, GL_RED_INTEGER,
+                              GL_UNSIGNED_BYTE, px);
+    }
+    bind_tex(5, g.s3.t_edges);
     bind_tex(0, g.s3.t_vram);
     bind_tex(1, g.s3.t_cgram);
     bind_tex(2, g.s3.t_shadow);
@@ -2973,6 +3127,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P3_AO, "uScene"), 1);
         bind_tex(1, g.s3.t_color);
         p_glUniform1f(U(P3_AO, "uBounce"), g.s3.bounce * a);
+        p_glUniform1f(U(P3_AO, "uEyeY"), eye[1]);
         p_glUniform1f(U(P3_AO, "uRange"), dist * 1.6f);   /* scene3d.frag's uDepth */
         draw_to(g.s3.ao[0].fbo, g.s3.ao[0].w, g.s3.ao[0].h);
         prof_mark("s3d_ao");
@@ -2990,7 +3145,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* The light in the air, added on (the depth in its alpha stays). */
     float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (dim_sky ? 0.3f : 1.0f) : 0.0f;
     float in_ = !world && n_beams ? 0.75f * g.s3.rays * a : 0.0f;
-    if (out_ > 0.0f || in_ > 0.0f || (n_lit && !world)) {
+    float mist[3] = {0}, thick = !world && fog_mode && sc->vapor ? vapor_color(sc, mist) * a : 0.0f;
+    if (out_ > 0.0f || in_ > 0.0f || (n_lit && !world) || thick > 0.0f) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         p_glUseProgram(g.prog[P3_RAYS]);
         p_glUniform1i(U(P3_RAYS, "uDepth"), 0);
@@ -3006,14 +3162,18 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P3_RAYS, "uLightDir"), L[0], L[1], L[2]);
         p_glUniform4f(U(P3_RAYS, "uAir"), out_, in_, bright, (float)(g.frame % 360000u) / 60.0f);
         s3d_light_uniforms(P3_RAYS, sc, world, a);
+        p_glUniform4f(U(P3_RAYS, "uVapor"), 0.034f * thick, sc->vapor == CT_VAPOR_MIST ? 46.0f : 62.0f,
+                      sc->vapor == CT_VAPOR_MIST ? 1.0f : 0.0f, fog_mode == 3 ? 0.35f : 1.0f);
+        if (thick > 0.0f)
+            p_glUniform3f(U(P3_RAYS, "uVaporCol"), mist[0], mist[1], mist[2]);
         draw_to(g.s3.air.fbo, g.s3.air.w, g.s3.air.h);
         p_glEnable(GL_BLEND);
-        p_glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
         p_glUseProgram(g.prog[P3_ADD]);
         p_glUniform1i(U(P3_ADD, "uSrc"), 0);
         p_glUniform1i(U(P3_ADD, "uMat"), 1);
         bind_tex(1, g.s3.t_mat);
-        p_glUniform1f(U(P3_ADD, "uActors"), 0.25f);   /* the haze is behind them, mostly */
+        p_glUniform1f(U(P3_ADD, "uActors"), thick > 0.0f ? 0.45f : 0.25f);   /* the haze is behind them, mostly */
         bind_tex(0, g.s3.air.tex);
         draw_to(g.s3.fbo_lit, rw, rh);
         p_glDisable(GL_BLEND);
@@ -3147,6 +3307,9 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     g.focus_y += (focus_target - g.focus_y) * 0.08f;
     /* Menus and full-screen text: ease the scene effects off. */
     float scene_amt = ui_frac > 0.3f ? 0.0f : ui_frac > 0.15f ? (0.3f - ui_frac) / 0.15f : 1.0f;
+    /* (a room's fog or clouds on the third layer are no menu) */
+    if (want3 && fog_mode && ui_mode != 2)
+        scene_amt = 1.0f;
     if (st && st->mode == 7)
         ui_z = -1;
     /* Tilt-shift only where there is a scene to look down on: none on

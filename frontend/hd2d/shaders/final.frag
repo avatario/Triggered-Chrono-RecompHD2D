@@ -12,6 +12,7 @@
 // coverage) at each pixel; uMat (r = UI, b = class / 8) is nearest.
 uniform sampler2D uDof;      // half size: background plane blurred, a = coc
 uniform sampler2D uFgDof;    // half size: foreground plane blurred, premultiplied
+uniform int uLens;           // 1: they are lens.frag's: behind the focus (a = disc), in front of it
 uniform vec4 uFocus;         // as coc.frag: for the foreground's blur amount
 uniform vec3 uDof3;
 uniform sampler2D uBloomA;   // quarter size
@@ -132,12 +133,19 @@ vec3 shade(vec2 fc)
     // foreground plane over it: sharp where it is in focus, otherwise its
     // blurred copy, whose soft edge lets the background through.
     vec4 dof = texture(uDof, uv);
+    vec3 c;
+    if (uLens == 1) {
+        vec4 near_ = texture(uFgDof, uv);
+        c = mix(scene.rgb, dof.rgb, smoothstep(0.03, 0.16, dof.a));
+        c = c * (1.0 - near_.a) + near_.rgb;
+    } else {
     vec3 bg = mix(back.rgb, dof.rgb, smoothstep(0.0, 0.6, dof.a));
     vec4 fg = vec4(scene.rgb * back.a, back.a);
     float fgBlur = smoothstep(0.0, 0.6, fgCoc(uv.y));
     if (fgBlur > 0.0)   // rows in focus skip the read
         fg = mix(fg, texture(uFgDof, uv), fgBlur);
-    vec3 c = bg * (1.0 - fg.a) + fg.rgb;
+    c = bg * (1.0 - fg.a) + fg.rgb;
+    }
     c += uGrade.x * (texture(uBloomA, uv).rgb * 0.6 + texture(uBloomB, uv).rgb * 0.8);
     c = grade(c, uv);
     c += (hash(fc + fract(uTime) * 61.0) - 0.5) * uGrade2.x;

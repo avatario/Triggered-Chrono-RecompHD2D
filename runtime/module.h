@@ -34,6 +34,9 @@
    (ct_music_hooks, ct_text: audio packs and HD text). */
 #define CT_MODULE_ABI 10
 
+/* Weather painted on a layer, for a view that has the air itself. */
+enum { CT_VAPOR_NONE, CT_VAPOR_CLOUDS, CT_VAPOR_MIST };
+
 /* ---- the scene: what the game is showing, for renderers (docs/SCENE.md) ----
    A module may describe its current view as a map of cells, tile layers
    and objects, so that a renderer can rebuild it in 3D (frontend/hd2d).
@@ -216,6 +219,7 @@ typedef struct {
     uint8_t water;           /* CT_SCENE_FIELD: its blue floor tiles are water */
     uint8_t mood;            /* CT_SCENE_FIELD: CT_MOOD_* */
     uint8_t battle;          /* CT_SCENE_FIELD: a fight on the map */
+    uint8_t vapor;           /* CT_SCENE_FIELD: what its third layer's picture is of: CT_VAPOR_* */
     uint16_t n_lamps;        /* CT_SCENE_FIELD */
     const ct_scene_lamp *lamp;
 } ct_scene;

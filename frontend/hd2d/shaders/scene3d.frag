@@ -226,6 +226,8 @@ uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_room
 uniform vec4 uAround;            // the void's color, whether there are rooms
 #if !defined(MODEL)
 in vec2 vRound;                  // a sprite's: across it, up it
+flat in int vCell;               // its tile in uEdges, 1.. (0: none)
+uniform usampler2D uEdges;       // figures' outer edges (s3d_edges)
 #endif
 uniform vec4 uMisc;              // point lights, haze start, haze end, shadow texel
 layout(location = 0) out vec4 oLit;
@@ -467,12 +469,37 @@ void main()
         return;
     }
     if (uPassKind == 1) {   // the overlay plane: blended over (alpha: its opacity)
-        vec4 c = overlayTexel(vWorld.xz);
-        if (c.a < 0.5)
+        // Its clouds with a body: the layer says where they are, the sight
+        // line goes down through them.
+        vec3 dir = normalize(vWorld - uEye), sum = vec3(0.0), tint = vec3(0.0);
+        dir /= max(-dir.y, 0.2);
+        float left = 1.0, some = 0.0;
+        for (int k = 0; k < 14; k++) {
+            float down = (float(k) + 0.5) / 14.0, up = 1.0 - down;   // 1: the top
+            vec3 p = vWorld + dir * down * 15.0;
+            float cov = 0.0;
+            for (int j = 0; j < 5; j++) {
+                vec2 o = j == 4 ? vec2(0.0) : vec2(float(j & 1), float(j >> 1)) * 11.0 - 5.5;
+                vec4 c = overlayTexel(p.xz + o);
+                cov += c.a * 0.2;
+                tint += c.rgb * c.a;
+                some += c.a;
+            }
+            vec2 q = p.xz + vec2(3.0, 1.0) * uTime;
+            float n = 0.6 * noise2(q / 9.0 + 0.8 * up) + 0.4 * noise2(q / 3.6 - 1.7 * up);
+            float dome = 0.25 + 0.75 * abs(2.0 * up - 0.7);   // widest low down
+            float dens = smoothstep(dome * 0.62, dome * 0.62 + 0.3, cov + 0.55 * (n - 0.5));
+            float a = 1.0 - exp(-dens * 0.55);
+            sum += left * a * vec3(mix(0.62, 1.06, up) * (0.9 + 0.2 * n));
+            left *= 1.0 - a;
+        }
+        if (left > 0.985 || some < 0.5)
             discard;
+        vec4 c = vec4(tint / some * sum / (1.0 - left), 1.0);
         float d = length(vWorld - uEye);
         vec3 l = mix(c.rgb, uFog.rgb, uFog.a * 0.5 * smoothstep(uMisc.y, uMisc.z, d));
         float a = uCloud.y * mix(0.25, 1.0, smoothstep(24.0, 72.0, distance(vWorld.xz, uCloudClear)));
+        a *= 1.0 - left;
         oLit = vec4(l * uDepth.z, a);
         oMat = vec4(0.0, 0.0, 2.0 / 8.0, a);
         return;
@@ -504,6 +531,28 @@ void main()
         discard;
     vec3 col = tex.rgb;
     bool obj = (vTile & (1u << 19)) != 0u;
+    // Sprites are lit pixel by pixel, each all over as in its middle: their
+    // steps stay as hard as they were drawn.
+    vec2 du = dFdx(vUV), dv = dFdy(vUV), to = floor(vUV) + 0.5 - vUV;
+    float det = du.x * dv.y - du.y * dv.x;
+    vec2 go = abs(det) > 1e-8 ? vec2(to.x * dv.y - to.y * dv.x, to.y * du.x - to.x * du.y) / det : vec2(0.0);
+    vec2 across = vRound + dFdx(vRound) * go.x + dFdy(vRound) * go.y;
+    vec3 mid = vWorld + dFdx(vWorld) * go.x + dFdy(vWorld) * go.y;
+    uint edge = 0u;
+    if (obj && vCell > 0) {
+        int k = vCell - 1;
+        edge = texelFetch(uEdges, ivec2(k % 64, k / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0).r;
+        // Full colors and contrast: the art's own steps, further apart.
+        float m = dot(col, vec3(0.3, 0.55, 0.15));
+        float s = mix(m, m * m * (3.0 - 2.0 * m), 0.5) * 1.06;
+        col = clamp(mix(vec3(s), col * (s / max(m, 0.004)), 1.22), 0.0, 1.0);
+        // The line round it is the darkest of it, in a trace of its color.
+        float top = max(col.r, max(col.g, col.b));
+        if (edge == 1u)
+            col = mix(vec3(1.0), col / max(top, 0.02), 0.7) * min(top, 0.045);
+        else if (edge == 2u)
+            col *= 0.6;
+    }
 
     int ni = int((vTile >> 20u) & 7u);
     vec3 n = ni == 7 ? vec3(0.0, 1.0, 0.0) : NORMALS[min(ni, 5)];
@@ -536,8 +585,8 @@ void main()
         vec2 e = vec2(dFdx(vUV.x) < 0.0 ? -1.0 : 1.0, 0.0);
         vec4 l_ = tileTexel(vTile, clamp(px - e, 0.5, 7.5)), r_ = tileTexel(vTile, clamp(px + e, 0.5, 7.5));
         float bump = l_.a > 0.5 && r_.a > 0.5 ? clamp(dot(l_.rgb - r_.rgb, vec3(0.4)), -0.35, 0.35) : 0.0;
-        n = normalize(vec3(0.85 * vRound.x - 0.6 * bump, 0.12 + 0.55 * vRound.y * vRound.y,
-                           sqrt(max(1.0 - 0.72 * vRound.x * vRound.x, 0.1))));
+        n = normalize(vec3(0.85 * across.x - 0.6 * bump, 0.12 + 0.55 * across.y * across.y,
+                           sqrt(max(1.0 - 0.72 * across.x * across.x, 0.1))));
     }
 #endif
     if (uRoom.y < 0.999)   // dark art, light enough to see
@@ -546,11 +595,17 @@ void main()
         float m = dot(col, vec3(0.3, 0.55, 0.15));   // (what is meant to be black stays so)
         col *= mix(1.0, pow(max(m, 0.02), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.05, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
     }
+#ifdef MODEL
+    vec3 at_ = vWorld;
+    uint edge = 0u;
+#else
+    vec3 at_ = obj ? mid : vWorld;
+#endif
     vec3 L = normalize(uLightDir);
     float vis = (vTile & (1u << 31)) != 0u ? 1.0 : shadowAt(n, L);
     float shade = 1.0 - uDepth.w * (1.0 - vis);
     if (uSky.x > 0.0)
-        shade *= 1.0 - uSky.x * cloudAt(vWorld, L, uSky.y);
+        shade *= 1.0 - uSky.x * cloudAt(at_, L, uSky.y);
 #ifdef WORLD_MAP
     if (uCloud.z > 0.0) {   // the clouds' shadows, soft: four taps where the sun ray meets them
         vec2 q = vWorld.xz + L.xz / max(L.y, 0.2) * (uCloud.x - vWorld.y);
@@ -573,7 +628,7 @@ void main()
         rel = min(mix(vec3(shade), (uAmbient * 1.06 + uKey * max(dot(n, L), 0.0) * 1.35 * shade) / flat_, 0.8), vec3(1.0));
     vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.85 : 1.0));
     if (uLamps > 0) {
-        lit += (col + 0.045) * lampsAt(vWorld, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
+        lit += (col + 0.045) * lampsAt(at_, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
         if (!obj)   // the flame itself
             for (int k = 0; k < 12; k++) {
                 if (k >= uLamps)
@@ -605,7 +660,7 @@ void main()
                               0.1 * sin(uSky.y * 1.3)), hot * uSky.w);
     // The sun through the windows, where it falls.
     if (uWins > 0) {
-        float b = beamAt(vWorld);
+        float b = beamAt(at_);
         lit += (col * 0.95 + 0.03) * vec3(1.0, 0.84, 0.55) * b *
                (obj ? 0.7 * clamp(0.6 * dot(n, -normalize(uBeam)) + 0.4, 0.0, 1.0) : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
     }
@@ -644,12 +699,18 @@ void main()
     if (top > knee)
         lit *= (knee + (lim - knee) * (1.0 - exp((knee - top) / (lim - knee)))) / top;
 
+    if (edge == 1u)   // no light turns the line round a sprite
+        lit = col * uTint;
+
     float dist = length(vWorld - uEye);
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
     bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
     lit = nothing ? uAround.rgb : mix(uAround.rgb, lit, open);
     lit *= uDepth.z;   // the console's brightness (fades)
 
+    // For the lens a thing is as far away as the ground it stands on, from its
+    // foot to its top: the blur changes evenly over the scene, never in patches.
+    dist = length(vec3(vWorld.x, 0.0, vWorld.z) - uEye);
     float depth = clamp(0.5 + (dist - uDepth.x) / uDepth.y, 0.0, 1.0);
     bool raised = (vTile & (1u << 24)) != 0u;
     float cls = obj ? 4.0 : raised ? 3.0 : 2.0;

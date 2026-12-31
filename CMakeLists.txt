@@ -22,6 +22,13 @@ endif()
 # build) at CT_GEN_OPT, -O1 by default: quick to build, fast enough to run a
 # replay to where a problem is.
 set(CT_GEN_OPT "-O1" CACHE STRING "Optimization for generated code in Debug builds")
+# port: the processor to build for: empty runs anywhere; x86-64-v3 (AVX2, BMI2,
+# FMA: Intel since 2013, AMD since 2015) or native for this one. No fused
+# multiply-add on its own accord: sound and replays stay the same to the bit.
+set(CT_ARCH "" CACHE STRING "Processor to build for (-march=), e.g. x86-64-v3")
+if(CT_ARCH)
+    add_compile_options(-march=${CT_ARCH} -mtune=native -ffp-contract=off)
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_C_FLAGS_DEBUG MATCHES "-O")
     # -Og: still debuggable, but replays run near Release speed
     set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -Og")
@@ -264,7 +271,7 @@ if(SDL2_FOUND)
     set(CT_HD2D_SHADERS fullscreen.vert emit.frag light.frag upscale.frag coc.frag dofblur.frag
         bright.frag gauss.frag final.frag
         scene3d.vert scene3d.frag scene3d_pic.frag ui3d.frag   # the 3D diorama (scene3d.h)
-        aoprep.frag ssao.frag rays.frag add.frag aoblur.frag fsr_easu.frag)   # its ambient occlusion and FSR 1 upscale
+        aoprep.frag ssao.frag rays.frag add.frag lens.frag aoblur.frag fsr_easu.frag)   # its ambient occlusion and FSR 1 upscale
     list(TRANSFORM CT_HD2D_SHADERS PREPEND ${CMAKE_SOURCE_DIR}/frontend/hd2d/shaders/)
     # AMD FidelityFX FSR 1 and CAS, ported to GLSL 3.30 / ES 3.00 (MIT).
     list(APPEND CT_HD2D_SHADERS ${CMAKE_SOURCE_DIR}/third_party/fidelityfx/ffx_fsr1_cas.glsl)

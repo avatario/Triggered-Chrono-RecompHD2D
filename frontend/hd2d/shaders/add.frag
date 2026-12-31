@@ -10,6 +10,8 @@ layout(location = 1) out vec4 oMat;
 void main()
 {
     float k = uActors < 1.0 ? mix(1.0, uActors, step(0.5, texture(uMat, vUV).g)) : 1.0;
-    oLit = vec4(texture(uSrc, vUV).rgb * k, 0.0);
+    // a: how much of what is behind it hides (vapor); none for a plain copy
+    vec4 s = texture(uSrc, vUV) * k;
+    oLit = vec4(s.rgb, uActors < 1.0 ? s.a : 0.0);
     oMat = vec4(0.0);
 }

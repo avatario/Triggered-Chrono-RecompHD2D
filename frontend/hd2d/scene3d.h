@@ -60,6 +60,7 @@ typedef struct {
     float near;      /* px towards the eye it counts as for what hides what: it is
                         drawn where it is, over what stands less than that before it */
     float side, up;  /* a sprite's roundness: -1 to 1 across it, 0 to 1 up it (0, 0: flat) */
+    float cell;      /* a sprite's tile in s3d_edges, 1..; 0: none */
 } s3d_vertex;
 
 typedef struct {
@@ -88,6 +89,21 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
    standing at its object's foot point (entries no object owns stand at
    their own bottom edge). Returns the number of quads. */
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
+
+/* Which pixels of this frame's sprites are the outer edge of the whole
+   figure (its tiles know nothing of each other): S3D_EDGE_ROW tiles of 8x8
+   a row, 1: edge, 2: edge of something one or two pixels thin. Returns the
+   rows of tiles in use. */
+#define S3D_EDGE_ROW 64
+const uint8_t *s3d_edges(int *rows);
+void s3d_edges_begin(void);
+/* A figure: every pixel its tiles draw, on the console's screen, then its
+   edge for each tile (numbered from 1; 0: no room). addr, hf, vf as the
+   tile is drawn; from: colors from this on are not the figure's (16: all
+   are). */
+void s3d_figure_begin(void);
+void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, int hf, int vf, int from);
+int s3d_figure_cell(int x, int y, int hf, int vf);
 
 /* One textured quad: corner tl, then a step of 8 px along u (the tile's
    +x) and along v (its +y, downward in the image); tile is the packed

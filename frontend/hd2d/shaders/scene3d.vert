@@ -20,7 +20,9 @@ out vec4 vCol;
 layout(location = 2) in uint aTile;
 layout(location = 5) in float aNear;   // px nearer the eye it counts as (scene3d.h)
 layout(location = 6) in vec2 aRound;   // a sprite's roundness (scene3d.h)
+layout(location = 7) in float aCell;   // its tile in uEdges, 1..
 out vec2 vRound;
+flat out int vCell;
 uniform vec4 uNearEye;                 // the eye, 1 (not set for the light's view)
 #endif
 uniform mat4 uMVP;
@@ -47,6 +49,7 @@ void main()
 #else
     vTile = aTile;
     vRound = aRound;
+    vCell = int(aCell);
 #endif
     vWorld = POS;
     vShadow = uLightMVP * vec4(POS, 1.0);

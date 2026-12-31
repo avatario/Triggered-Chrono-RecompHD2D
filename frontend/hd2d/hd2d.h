@@ -68,6 +68,10 @@ int hd2d_ao_size(void);
    the fixed-size targets. gles: the context is OpenGL ES 3.0. Returns 0,
    or -1 with the reason printed to stderr. */
 int hd2d_init(int gles);
+/* The file the compiled shaders are kept in from one start to the next
+   (before hd2d_init; NULL: none). It is made anew after a change of the
+   graphics driver, the GPU or the shaders. */
+void hd2d_set_shader_cache(const char *path);
 void hd2d_shutdown(void);
 
 void hd2d_set_preset(int preset);

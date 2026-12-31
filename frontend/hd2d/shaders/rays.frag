@@ -13,6 +13,10 @@ uniform vec3 uLightDir;
 uniform vec4 uAir;               // outdoors, indoors, brightness, time
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+// Clouds and mist that lie in a place: how thick, how high, 1: in long
+// streaks, 1: they hide what is behind them (0: they only shine).
+uniform vec4 uVapor;
+uniform vec3 uVaporCol;
 in vec2 vUV;
 layout(location = 0) out vec4 oLit;
 layout(location = 1) out vec4 oMat;
@@ -113,5 +117,31 @@ void main()
     }
     if (z > 0.9999)   // past the map: nothing to see light by
         sum = vec3(0.0);
-    oLit = vec4(sum * uAir.z, 0.0);
+    float through = 1.0;
+    if (uVapor.x > 0.0) {
+        float hi = uVapor.y, v0 = clamp((hi - uEye.y) / min(dir.y, -0.05), 0.0, w), v1 = w;
+        if (z > 0.9999)
+            v1 = min(v1, -uEye.y / min(dir.y, -0.05));
+        const int M = 32;
+        float each = max(v1 - v0, 0.0) * length(dir) / float(M);
+        vec3 got = vec3(0.0);
+        for (int k = 0; k < M; k++) {
+            vec3 p = uEye + dir * (v0 + (v1 - v0) * (float(k) + 0.5) / float(M));
+            float h = clamp(p.y / hi, 0.0, 1.0);
+            // billows: every size drifts at its own pace, the small ones rise
+            vec2 q = p.xz * (uVapor.z > 0.5 ? vec2(0.32, 1.0) : vec2(1.0));
+            float t = uAir.w;
+            float n = 0.52 * noise2(q / 74.0 + vec2(0.055, 0.018) * t + 0.35 * h) +
+                      0.30 * noise2(q / 31.0 + vec2(0.11, -0.03) * t + vec2(7.0, 3.0) + 0.9 * h) +
+                      0.18 * noise2(q / 12.0 + vec2(0.17, 0.09) * t + vec2(1.7, 9.0) - 1.6 * h);
+            float d = smoothstep(0.40 + 0.22 * h, 0.72 + 0.12 * h, n) * (1.0 - smoothstep(0.55, 1.0, h));
+            d += 0.06 * (1.0 - h);   // a little everywhere low down
+            float a = 1.0 - exp(-d * uVapor.x * each);
+            got += through * a * uVaporCol * (0.72 + 0.5 * h);
+            through *= 1.0 - a;
+        }
+        sum = sum * through + got;
+        through = mix(1.0, through, uVapor.w);
+    }
+    oLit = vec4(sum * uAir.z, 1.0 - through);
 }

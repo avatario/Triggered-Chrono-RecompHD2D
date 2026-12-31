@@ -321,7 +321,9 @@ ambient occlusion's reach, in map pixels), and for the world map `wtilt=40`,
 6. The UI from the console frame on top, flat and sharp, at the picture's size.
 7. The 2D path's depth of field, bloom, grade and side fill, compiled again with
    `scene3d_pic.frag` in place of the upscale: one plane, real depth. The tilt-shift band
-   is turned down to a quarter, as depth does most of the blur. At the native render
+   is not used: the blur is a lens's (`shaders/lens.frag`), a disc whose size follows
+   from the distance, gathered separately for what is nearer and what is farther than
+   the party. The "Tilt-shift blur" setting (`tiltshift`, 50%) is how strong it is. At the native render
    scale this is where the occlusion is applied, and the final pass sharpens (RCAS after
    EASU, or CAS).
 
@@ -654,3 +656,17 @@ the renderer lays the box's tiles flat over the scene (below), and the text over
   tilt-shift only.
 - The renderer works under OpenGL ES 3.0 for Android, but that hasn't been tested on a
   device.
+
+## Compiled shaders
+
+`hd2d_init` compiles every program, draws one dot with each (drivers leave some of the
+work for the first draw), and keeps the results in `hd2d/shaders.bin` in the settings
+folder (`shadercache.h`). The next start loads them. The file is made anew when the
+driver's version, the GPU or a shader's source changes; if that takes long enough to
+notice, the window shows how far it is. `CT_HD2D_SHADER_CACHE=0` turns the file off.
+
+## Weather
+
+Where a room's third layer is a picture of clouds or mist (`ct_scene.vapor`), the layer
+isn't drawn: `shaders/rays.frag` marches through a slab of it over the floor, in the
+layer's color. The world map's clouds get their thickness in `scene3d.frag` the same way.
