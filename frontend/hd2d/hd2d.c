@@ -512,7 +512,7 @@ static struct {
         float look[2];   /* not 0: look here, not at the player */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
-        GLuint t_world_nrm, t_overlay, t_back, t_flow;
+        GLuint t_world_nrm, t_overlay, t_back, t_flow, t_shore;
         /* Console pixels the scene doesn't hold (s3d_box_mask): R8UI, the
            console's size; laid flat over the 3D picture with the UI. */
         GLuint t_box;
@@ -1769,6 +1769,7 @@ static int s3d_init(void)
                               GL_UNSIGNED_SHORT, GL_NEAREST);
     g.s3.t_back = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_R16UI, GL_RED_INTEGER,
                            GL_UNSIGNED_SHORT, GL_NEAREST);
+    g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
@@ -1858,9 +1859,9 @@ static void s3d_free_targets(void)
 static void s3d_shutdown(void)
 {
     s3d_free_targets();
-    GLuint t[8] = {g.s3.t_back, g.s3.t_flow, g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
+    GLuint t[9] = {g.s3.t_shore, g.s3.t_back, g.s3.t_flow, g.s3.t_vram, g.s3.t_cgram, g.s3.t_shadow, g.s3.t_world_nrm, g.s3.t_overlay,
                    g.s3.t_box};
-    p_glDeleteTextures(8, t);
+    p_glDeleteTextures(9, t);
     if (g.s3.fbo_shadow)
         p_glDeleteFramebuffers(1, &g.s3.fbo_shadow);
     p_glDeleteBuffers(2, g.s3.vbo);
@@ -2470,6 +2471,10 @@ static void s3d_update(const ct_scene *sc)
             bind_tex(0, g.s3.t_flow);
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA, GL_UNSIGNED_BYTE,
                               s3d_water_map());
+        } else {
+            bind_tex(0, g.s3.t_shore);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_RED,
+                              GL_UNSIGNED_BYTE, s3d_world_shores());
         }
         g.s3.map_ni_floor = g.s3.map.ni_floor;
         g.s3.map_gen = sc->map_generation;
@@ -3073,7 +3078,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RED_INTEGER,
                               GL_UNSIGNED_SHORT, sc->layer[1].tiles);
         p_glUniform1i(U(P, "uBackMap"), 13);
-        bind_tex(14, g.s3.t_flow);
+        bind_tex(14, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniform1i(U(P, "uFlow"), 14);
         p_glUniform2i(U(P, "uVeil"), veil[0], veil[1]);
         p_glUniform2i(U(P, "uMix"), mix ? mix_mode : 0, sc->layer[1].chr_base);

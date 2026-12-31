@@ -95,7 +95,8 @@ void main()
                              ? 1.0 : texture(uShadowMap, vec3(c.xy, c.z - 0.002));
             air += shaft * open * (1.0 - cloudAt(p, L, uAir.w)) * (0.35 + 0.65 * p.y / top);
         }
-        sum += vec3(1.0, 0.9, 0.68) * air / float(N) * uAir.x;
+        // (less air over high ground)
+        sum += vec3(1.0, 0.9, 0.68) * air / float(N) * uAir.x * clamp((top - end.y) / top, 0.15, 1.0);
     }
     if (uAir.y > 0.0 && uWins > 0) {
         float air = 0.0;

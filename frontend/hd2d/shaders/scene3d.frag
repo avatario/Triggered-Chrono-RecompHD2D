@@ -341,7 +341,7 @@ vec3 waterLit(vec3 col, vec3 lit, float shade, vec3 L)
     return mix(lit, vec3(0.5, 0.66, 0.85) * (0.6 + 0.4 * shade), fres * uSky.z);
 }
 
-#if !defined(MODEL) && !defined(WORLD_MAP)
+#ifndef MODEL
 // What the water here does (scene3d_water.h), by place in the picture: the way
 // it runs and how fast, how near a fall's foot is, and the shore.
 uniform sampler2D uFlow;
@@ -780,8 +780,11 @@ void main()
 #endif
 #ifndef MODEL
 #ifdef WORLD_MAP
-    if (ni == 7)
+    if (ni == 7) {
         lit = waterLit(col, lit, shade, L);
+        if (!obj)   // surf along the coast
+            lit = foamLit(lit, shade, 0.0, texture(uFlow, vWorld.xz / 2048.0).r);
+    }
 #else
     if (ni == 7) {
         // One water: standing, running, bending over an edge, falling, by how

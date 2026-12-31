@@ -203,6 +203,37 @@ static void distances(int cls)
             }
 }
 
+/* How near each cell of water is to land, for the surf (0-255: 32 px away
+   to there). */
+static uint8_t shore_map[WS * WS];
+
+static void find_shores(void)
+{
+    static float d[WS][WS];
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            d[y][x] = wcls[y][x] == S3D_W_WATER ? 40.0f : 0.0f;
+    for (int pass = 0; pass < 5; pass++)
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                for (int k = 0; k < 9; k++) {
+                    int nx = x + k % 3 - 1, ny = y + k / 3 - 1;
+                    if (!gwrap && (nx < 0 || ny < 0 || nx >= gw || ny >= gh))
+                        continue;
+                    float v = d[cell_y(ny)][cell_x(nx)] + (k & 1 ? 8.0f : k == 4 ? 0.0f : 11.3f);
+                    d[y][x] = v < d[y][x] ? v : d[y][x];
+                }
+    memset(shore_map, 0, sizeof shore_map);
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            shore_map[y * WS + x] = d[y][x] >= 32 ? 0 : (uint8_t)(255.0f * (1 - d[y][x] / 32.0f));
+}
+
+const uint8_t *s3d_world_shores(void)
+{
+    return shore_map;
+}
+
 static void classify(const ct_scene *s)
 {
     static uint8_t water[WS][WS];
@@ -259,6 +290,7 @@ static void classify(const ct_scene *s)
 
 static void heights(void)
 {
+    find_shores();
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
             cellh[y][x] = wcls[y][x] == S3D_W_WATER ? WATER_Y
