@@ -1852,7 +1852,7 @@ static uint32_t s3d_empty_hash(const ct_scene *sc)
 /* The overlay plane, in the sprite mesh after the sprites: the world map's
    clouds, or a room's third layer (fog, light, water). */
 static int cloud_first, cloud_ni;
-static int fog_ni, fog_mode, fog_main;
+static int fog_on, fog_mode, fog_main;
 static uint32_t fog_gen, fog_id = ~0u;
 
 static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
@@ -1950,16 +1950,12 @@ static void s3d_update(const ct_scene *sc)
                               GL_RED_INTEGER, GL_UNSIGNED_SHORT, sc->layer[2].tiles);
     } else {
         s3d_build_sprites(sc, &p, &g.s3.spr);
-        /* its third layer, on a plane over all of the view */
+        /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
-        fog_ni = 0;
+        fog_on = 0;
         if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
             CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE) {
-            float cx = (float)sc->camera_x + 128.0f, cz = (float)sc->camera_y + 112.0f, r = 1600.0f;
-            float c[4][3] = {{cx - r, 0, cz - r}, {cx + r, 0, cz - r}, {cx - r, 0, cz + r},
-                             {cx + r, 0, cz + r}};
-            if (!s3d_emit_corners(&g.s3.spr, c, 0, 0, 0))
-                fog_ni = 6;
+            fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
                 fog_gen = sc->map_generation;
                 fog_id = sc->map_id;
@@ -2365,8 +2361,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     p_glClearColor(0, 0, 0, 0);
     /* port: the models' program gets the same (asset packs) */
-    /* pass -1: a room's third layer over it all, blended as the console does */
-    for (int pass = g.m_ni ? 1 : 0; pass >= (fog_mode && fog_ni ? -1 : 0); pass--) {
+    /* pass -1: a room's third layer on every surface, blended as the console does */
+    for (int pass = g.m_ni ? 1 : 0; pass >= (fog_mode && fog_on ? -1 : 0); pass--) {
     int P = pass > 0 ? P3_MSCENE : world || pass < 0 ? P3_WSCENE : P3_SCENE;
     p_glUseProgram(g.prog[P]);
     p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
@@ -2405,8 +2401,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                       (float)(sc->overlay_y - sc->camera_y), 8.0f * sc->overlay_w,
                       8.0f * sc->overlay_h);
         p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, 0.0f);
-        p_glUniform2f(U(P, "uCloudClear"), 16.0f * sc->map_w, 16.0f * sc->map_h);
-        p_glDisable(GL_DEPTH_TEST);
+        p_glUniform3f(U(P, "uOffset"), 0.0f, 0.0f, 0.0f);
+        p_glDepthFunc(GL_LEQUAL);   /* the same surfaces */
         p_glDepthMask(0);
         p_glEnable(GL_BLEND);
         if (fog_mode == 3)        /* added */
@@ -2415,13 +2411,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             p_glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
         else
             p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-        p_glBindVertexArray(g.s3.vao[1]);
-        p_glDrawElements(GL_TRIANGLES, fog_ni, GL_UNSIGNED_INT,
-                         (const void *)(sizeof(uint32_t) * (size_t)g.s3.spr_ni));
-        p_glBindVertexArray(g.vao);
+        s3d_draw(0, P3_SCENE);   /* (one copy, no offset) */
         p_glDisable(GL_BLEND);
         p_glDepthMask(1);
-        p_glEnable(GL_DEPTH_TEST);
+        p_glDepthFunc(GL_LESS);
         continue;
     }
     if (pass) {

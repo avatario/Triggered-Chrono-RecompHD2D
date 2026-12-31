@@ -31,6 +31,7 @@ out vec2 vUV;
 out vec3 vWorld;
 out vec4 vShadow;
 flat out uint vTile;
+invariant gl_Position;   // a room's light layer is drawn on the same surfaces again
 
 void main()
 {
