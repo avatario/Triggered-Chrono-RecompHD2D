@@ -130,6 +130,8 @@
  *                  the HD-2D renderer does, to measure what it costs
  * --prov           also draw the PPU's provenance G-buffer (sched_prov), as
  *                  asset packs do (port)
+ * --force-wram16 PC:ADDR=V  port: at every entry of PC, write the word V
+ *                  at WRAM ADDR (all hex)
  * --save-state F:PATH  port: write a save state (runtime/savestate.h) at
  *                  the first frame edge from F on where one can be taken
  *                  (any, unless the SPC700 is in SLEEP or STOP), and print
@@ -210,6 +212,7 @@ static long max_stack_allowed = -1;
 static long poke_frame = -1;
 static uint32_t poke_addr;
 static uint8_t poke_val;
+static unsigned force_pc, force_addr, force_val;   /* port: --force-wram16 */
 
 #define MAX_WATCH 8
 static struct {
@@ -307,6 +310,10 @@ static void trace(const CPU *c, uint32_t at)
             }
             printf("\n");
         }
+    if (force_pc && at == force_pc) {
+        bus_wram()[force_addr] = (uint8_t)force_val;
+        bus_wram()[force_addr + 1] = (uint8_t)(force_val >> 8);
+    }
     for (int k = 0; k < n_at; k++)
         if (at == at_pc[k] && at_seen[k]++ < 20)
             printf("at $%06X: frame %ld line %d clock %llu\n", at, sched_frame_count(), sched_line(),
@@ -872,13 +879,22 @@ int main(int argc, char **argv)
             }
             poke_addr = a;
             poke_val = (uint8_t)v;
+        } else if (!strcmp(argv[k], "--force-wram16") && k + 1 < argc) {
+            /* port: PC:ADDR=VALUE, hex: at every entry of PC, write the word
+               there (a research aid: load any map, tools/map_scan.sh) */
+            if (sscanf(argv[++k], "%x:%x=%x", &force_pc, &force_addr, &force_val) != 3 ||
+                force_addr > 0x1FFFE || force_val > 0xFFFF || n_at >= MAX_AT) {
+                fprintf(stderr, "ct_boot: bad --force-wram16 %s\n", argv[k]);
+                return 2;
+            }
+            at_pc[n_at++] = force_pc;
         } else if (!strcmp(argv[k], "--expect-pc") && k + 1 < argc && n_expect < MAX_EXPECT)
             expect_pc[n_expect++] = (uint32_t)strtoul(argv[++k], NULL, 16);
         else {
             fprintf(stderr, "usage: ct_boot [--frames N] [--dump DIR] [--shot-every N DIR] [--thumbs FILE] [--resync REF LAG OUT] [--needed-hw FILE] "
                             "[--min-nmis K] [--require-render] [--wav FILE] [--audio-interp gaussian|cubic|sinc] [--music-pack DIR] [--music-log] "
                             "[--require-audio] [--input F1-F2:BUTTONS] [--script FILE] "
-                            "[--expect-pc ADDR] [--expect-wram F:ADDR=V] [--poke-wram F:ADDR^M] [--log-ppu LO:HI[@F] FILE] [--hash-log FILE] [--ref-log FILE] [--wram FILE] [--vram FILE] [--aram FILE] [--scene FILE] [--profile N[@F]] [--min-native P] [--max-stack N] [--watch A[:N]] [--at ADDR] [--log-entry ADDR[:MEM]] [--snap-at ADDR[@F] DIR] [--wram-entries FILE] [--overlay-strict|--overlay-fallback] [--first-exec FILE] [--trace LO:HI[@N] FILE] [--ref-quirk NAME] [--interp-only] [--module FILE] [--behind] [--coop] [--coop-chars L] [--coop-chars3 L] [--coop-split] [--always-run] [--log-rumble FILE] [--rumble-sound] [--shot F:PATH] [--prov] [--save-state F:PATH] [--load-state PATH] [--state-roundtrip N]\n");
+                            "[--expect-pc ADDR] [--expect-wram F:ADDR=V] [--poke-wram F:ADDR^M] [--force-wram16 PC:ADDR=V] [--log-ppu LO:HI[@F] FILE] [--hash-log FILE] [--ref-log FILE] [--wram FILE] [--vram FILE] [--aram FILE] [--scene FILE] [--profile N[@F]] [--min-native P] [--max-stack N] [--watch A[:N]] [--at ADDR] [--log-entry ADDR[:MEM]] [--snap-at ADDR[@F] DIR] [--wram-entries FILE] [--overlay-strict|--overlay-fallback] [--first-exec FILE] [--trace LO:HI[@N] FILE] [--ref-quirk NAME] [--interp-only] [--module FILE] [--behind] [--coop] [--coop-chars L] [--coop-chars3 L] [--coop-split] [--always-run] [--log-rumble FILE] [--rumble-sound] [--shot F:PATH] [--prov] [--save-state F:PATH] [--load-state PATH] [--state-roundtrip N]\n");
             return 2;
         }
     }

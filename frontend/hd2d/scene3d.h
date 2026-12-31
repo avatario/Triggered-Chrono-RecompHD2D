@@ -105,6 +105,10 @@ typedef struct {
 typedef int (*s3d_sprite_hook)(void *user, const ct_scene *s, int obj, s3d_sprite_image *out);
 void s3d_set_sprite_hook(s3d_sprite_hook fn, void *user);
 
+/* The color the map itself puts around its rooms (its top-left corner, when
+   that is one plain tile). Returns 0 when there is none. */
+int s3d_void_color(const ct_scene *s, uint16_t *color);
+
 /* The part of the map with pixels (map px), from the last s3d_build_map:
    the renderer keeps its camera from showing much beyond it. */
 void s3d_map_bounds(int *x0, int *z0, int *x1, int *z1);

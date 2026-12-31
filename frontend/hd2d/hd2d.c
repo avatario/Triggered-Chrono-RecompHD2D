@@ -2318,7 +2318,12 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
 
     /* The surfaces. */
     float fog[3] = {0.27f, 0.30f, 0.37f};   /* haze with distance */
-    const float void_[3] = {0.07f, 0.075f, 0.09f};   /* around the map */
+    float void_[3] = {0.07f, 0.075f, 0.09f};   /* around the map */
+    uint16_t vc;
+    if (!world && s3d_void_color(sc, &vc)) {   /* the map's own, where it has one */
+        for (int k = 0; k < 3; k++)
+            void_[k] = powf((float)(vc >> (5 * k) & 31) / 31.0f, 1.1f) * 0.9f;
+    }
     p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo);
     p_glViewport(0, 0, rw, rh);
     float bright = sc->brightness / 15.0f;

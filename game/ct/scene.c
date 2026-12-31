@@ -10,6 +10,7 @@
 
 #include "bus.h"
 #include "module.h"
+#include "shapes.h"
 #include "sprites.h"
 
 int ct_game_scene(ct_scene *out);
@@ -45,6 +46,8 @@ static const uint8_t field_nmi[4] = {0x5C, 0x63, 0xEA, 0xC0};
 enum { CHR_BG12 = 0x1000, CHR_BG3 = 0x5000 };
 
 static uint16_t tiles[CT_SCENE_LAYERS][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
+static char shapes[2][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
+static int have_shapes;
 static ct_scene_cell cells[CT_SCENE_MAX_CELLS * CT_SCENE_MAX_CELLS];
 static uint64_t last_hash;
 static uint32_t generation;
@@ -79,6 +82,9 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
     memset(cells, 0, sizeof cells);
+    /* The location's record (docs/SCENE.md A0.1): byte 1 is its tileset. */
+    int tileset = bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1];
+    have_shapes = ct_shapes_of(tileset, 0) != NULL;
     for (unsigned y = 0; y < mh; y++)
         for (unsigned x = 0; x < mw; x++) {
             unsigned g = GRID + y * 256 + x, pb = w[g + 0xC0];
@@ -90,6 +96,13 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                 else
                     base = META3 + w[g + 0x80] * 8;
                 uint16_t *t = &tiles[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
+                if (l < 2 && have_shapes) {
+                    unsigned m = w[g + 0x40 * l] | ((pb >> l) & 1) << 8;
+                    const char *r = ct_shapes_of(tileset, (int)(m >> 4)) + 2 * (m & 15);
+                    char *sh = &shapes[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
+                    sh[0] = sh[1] = r[0];
+                    sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = r[1];
+                }
                 for (int q = 0; q < 4; q++) {   /* TL TR BL BR */
                     uint16_t e = (uint16_t)u16at(w, base + 2 * q);
                     t[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = e;
@@ -274,6 +287,7 @@ int ct_game_scene(ct_scene *out)
             .chr_base = l < 2 ? CHR_BG12 : CHR_BG3,
             .pal_base = 0,
             .tiles = tiles[l],
+            .shapes = l < 2 && have_shapes ? shapes[l] : NULL,
         };
     }
     out->cells = cells;

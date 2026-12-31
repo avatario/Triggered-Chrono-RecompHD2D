@@ -32,7 +32,7 @@
    (rumble.h: the rumble_event API patches call, and the frame hook
    ct_module_info.rumble); 9 is the music and text exports
    (ct_music_hooks, ct_text: audio packs and HD text). */
-#define CT_MODULE_ABI 9
+#define CT_MODULE_ABI 10
 
 /* ---- the scene: what the game is showing, for renderers (docs/SCENE.md) ----
    A module may describe its current view as a map of cells, tile layers
@@ -86,6 +86,22 @@ typedef struct {
     uint8_t raw;             /* the game's own class value, for debugging */
 } ct_scene_cell;
 
+/* What a tile shows, for the 3D view: which way its surface faces. From
+   the south, a thing's pictures run up: its front, then its top. */
+#define CT_SHAPE_AUTO     '.'   /* not said: a wall where blocked, else floor */
+#define CT_SHAPE_FLOOR    '_'
+#define CT_SHAPE_FRONT    'f'   /* faces the camera, on whatever is below it */
+#define CT_SHAPE_FOOT     'F'   /* the same, and its bottom edge is on the floor */
+#define CT_SHAPE_TOP      't'   /* lies flat at the height reached below it */
+#define CT_SHAPE_SLOPE    's'   /* leans back at 45 degrees: a roof, a treetop */
+/* 'A' to 'D': a front whose lower edge hangs at 1 to 4 times 8 px (the
+   lintel of an opening) */
+/* '1' to '9': a front up to that many times 8 px, then a top (a wall seen
+   from above, running north) */
+#define CT_SHAPE_BED      'b'   /* a top that people lie on */
+#define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
+#define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
+
 typedef struct {
     uint8_t present;
     uint8_t bpp;             /* bits per pixel of its tiles: 2 or 4 */
@@ -98,6 +114,9 @@ typedef struct {
        CT_SCENE_WORLD_STRIDE; the overlay (layer 2): overlay_w x
        overlay_h, the same stride. */
     const uint16_t *tiles;
+    /* Optional (ABI 10, CT_SCENE_FIELD, layers 0 and 1): what each tile
+       shows, one CT_SHAPE_* letter per tile, as `tiles`. NULL: unknown. */
+    const char *shapes;
 } ct_scene_layer;
 
 typedef struct {
