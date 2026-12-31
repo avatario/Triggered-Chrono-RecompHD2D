@@ -3,6 +3,7 @@
  *
  * On-screen touch controller (touch.h). */
 #include "touch.h"
+#include "prefpath.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -270,7 +271,7 @@ static struct {
 
 static char *ini_path(void)
 {
-    char *dir = SDL_GetPrefPath("ct-recomp", "touch");
+    char *dir = ct_pref_path("ct-recomp", "touch");
     if (!dir)
         return NULL;
     size_t n = strlen(dir) + sizeof "touch.ini";

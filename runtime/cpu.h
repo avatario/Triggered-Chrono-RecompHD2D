@@ -19,6 +19,9 @@ void cpu_init(CPU *cpu);
 
 #if defined(__GNUC__)
 #define CT_NORETURN __attribute__((noreturn))
+#ifndef ct_longjmp   /* port: Windows has its own (win32/ct_win32.h) */
+#define ct_longjmp longjmp
+#endif
 #define CT_PRINTF(a, b) __attribute__((format(printf, a, b)))
 #else
 #define CT_NORETURN _Noreturn

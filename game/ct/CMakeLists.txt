@@ -99,6 +99,9 @@ if(SDL2_FOUND)
     target_compile_definitions(ct_sdl PRIVATE CT_GAME_ID="${ct_game_id}")
     target_link_libraries(ct_sdl ct_input ct_hd2d ct_packs ct_hdtext ct_menu)
     set_target_properties(ct_sdl PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+    if(WIN32)   # port: no console window beside the game
+        target_link_options(ct_sdl PRIVATE -mwindows)
+    endif()
 endif()
 
 # ---- tests (all ROM-dependent) ----
@@ -114,6 +117,9 @@ set_target_properties(ct_game_module PROPERTIES PREFIX "" OUTPUT_NAME ct_game
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR} C_VISIBILITY_PRESET hidden)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_options(ct_game_module PRIVATE ${CT_GEN_OPT})
+endif()
+if(WIN32)   # port: a DLL cannot leave symbols for the program to supply
+    set_target_properties(ct_game_module PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 add_dependencies(ct_game_module ct_gen)   # the generated sources
 

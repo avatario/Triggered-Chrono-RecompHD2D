@@ -31,6 +31,11 @@
 #include "settings.h"
 #include "timectl.h"
 #include "touch.h"
+#ifdef _WIN32
+#define run_sh(c) ct_win_sh(c)
+#else
+#define run_sh(c) system(c)
+#endif
 
 /* the runtime's save RAM, which a restore replaces */
 extern unsigned char *bus_sram(void);
@@ -577,7 +582,7 @@ int main(int argc, char **argv)
 
     char cmd[4300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmp);
-    if (system(cmd)) {
+    if (run_sh(cmd)) {
     }
     SDL_Quit();
     printf("test_quickmenu_tiles: %ld checks, %ld failures\n", checks, fails);

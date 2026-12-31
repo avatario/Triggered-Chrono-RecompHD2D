@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "actions.h"
+#include "prefpath.h"
 #include "bindings.h"
 #include "hd2d/hd2d.h"
 #include "input.h"
@@ -890,7 +891,7 @@ void qol_init(const qol_host *h, const char *game_id, int gm, int hd, int states
     if (states_dir_opt) {
         snprintf(states_dir, sizeof states_dir, "%s", states_dir_opt);
     } else {
-        char *dir = SDL_GetPrefPath("ct-recomp", game_id);
+        char *dir = ct_pref_path("ct-recomp", game_id);
         if (dir) {
             snprintf(states_dir, sizeof states_dir, "%sstates", dir);
             SDL_free(dir);

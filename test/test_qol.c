@@ -14,6 +14,11 @@
 #include "harness.h"
 #include "input.h"
 #include "qol.h"
+#ifdef _WIN32
+#define run_sh(c) ct_win_sh(c)
+#else
+#define run_sh(c) system(c)
+#endif
 
 static char tmp[4096];
 
@@ -157,7 +162,7 @@ int main(void)
     test_rect();
     char cmd[4200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmp);
-    if (system(cmd)) {
+    if (run_sh(cmd)) {
     }
     return th_report("qol");
 }

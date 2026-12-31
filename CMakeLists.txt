@@ -53,6 +53,19 @@ set(CT_WARN -Wall -Wextra -Wpedantic)
 
 enable_testing()
 
+# port: Windows (MinGW-w64, x64): the POSIX calls the code uses, force-included
+# and linked everywhere (runtime/win32/).
+if(WIN32)
+    # NON_SEH: longjmp without unwinding, as POSIX's: the runtime jumps out of
+    # recompiled frames and between coroutine stacks.
+    add_compile_definitions(__USE_MINGW_SETJMP_NON_SEH __USE_MINGW_ANSI_STDIO=1 SDL_MAIN_HANDLED _USE_MATH_DEFINES)
+    add_compile_options(-include ${CMAKE_SOURCE_DIR}/runtime/win32/ct_win32.h)
+    include_directories(runtime/win32)
+    add_link_options(-static)
+    add_library(ct_win32 STATIC runtime/win32/ct_win32.c)
+    link_libraries(ct_win32)
+endif()
+
 # The translator (recomp/), runtime, frontend, and engine tests are
 # game-agnostic; each game under game/ supplies its symbols, generated
 # code, and ROM-dependent tests. check_agnostic enforces the split.
@@ -95,7 +108,7 @@ endif()
 option(CT_COMPAT_UCONTEXT "Use runtime/compat's context switch, not <ucontext.h>" ${ct_compat_default})
 if(CT_COMPAT_UCONTEXT)
     target_sources(ct_runtime PRIVATE runtime/compat/ucontext_aarch64.c
-        runtime/compat/ucontext_x86_64.c)
+        runtime/compat/ucontext_x86_64.c runtime/compat/ucontext_win64.c)
     target_compile_definitions(ct_runtime PUBLIC CT_COMPAT_UCONTEXT)
     message(STATUS "CT_COMPAT_UCONTEXT: runtime/compat context switch")
 endif()
@@ -107,7 +120,7 @@ target_compile_options(ct_runtime PRIVATE ${CT_WARN})
 # empty ones. OBJECT libraries, so the tables are always on the link line
 # ahead of the interpreter that reads them.
 add_library(ct_tables_empty OBJECT runtime/func_table_empty.c runtime/func_table_static.c)
-target_compile_definitions(ct_tables_empty PRIVATE CT_TABLES_DEFINE)
+target_compile_definitions(ct_tables_empty PRIVATE CT_TABLES_DEFINE CT_NO_GAME)
 target_link_libraries(ct_tables_empty PUBLIC ct_runtime)
 target_compile_options(ct_tables_empty PRIVATE ${CT_WARN})
 
@@ -195,7 +208,7 @@ set_source_files_properties(frontend/hdtext_ttf.c PROPERTIES COMPILE_OPTIONS "-w
 target_link_libraries(ct_hdtext PUBLIC m)
 if(SDL2_FOUND)
     # port: the on-screen touch controller (touch.h) and its GL drawer.
-    add_library(ct_input STATIC frontend/input.c frontend/touch.c frontend/touch_gl.c
+    add_library(ct_input STATIC frontend/prefpath.c frontend/input.c frontend/touch.c frontend/touch_gl.c
         frontend/device.c   # port: device.c: Steam Game Mode, Steam Deck (HANDHELD.md)
         frontend/hid_deck.c # port: Deck-format hidraw pads SDL misses (InputPlumber)
         frontend/rumble_out.c # port: simulated rumble on the controllers
@@ -371,6 +384,9 @@ if(SDL2_FOUND)
     target_link_libraries(ct_sdl_engine ct_input ct_hd2d ct_packs ct_hdtext ct_menu)
     target_compile_definitions(ct_sdl_engine PRIVATE CT_FIRSTRUN
         CT_FIRSTRUN_GAME="${CT_GAME_ID}" CT_FIRSTRUN_DATA_DIR="${CT_ENGINE_DATA_DIR}")
+    if(WIN32)   # port: its first run needs fork; ct_sdl has the game linked in
+        set_target_properties(ct_sdl_engine PROPERTIES EXCLUDE_FROM_ALL ON)
+    endif()
 endif()
 
 # ---- engine tests: no game, no ROM (synthetic image, test/harness.h) ----
@@ -421,7 +437,7 @@ endif()
 
 # Native dispatch: provides its own function table instead of the empty one.
 add_executable(test_native test/test_native.c runtime/func_table_static.c)
-target_compile_definitions(test_native PRIVATE CT_TABLES_DEFINE)
+target_compile_definitions(test_native PRIVATE CT_TABLES_DEFINE CT_NO_GAME)
 target_include_directories(test_native PRIVATE test)
 target_link_libraries(test_native ct_sched)
 target_compile_options(test_native PRIVATE ${CT_WARN})
@@ -574,7 +590,7 @@ endif()
 # Never ct_game.so, ct_sdl, ct_boot or anything under a build tree: those hold
 # code generated from a ROM. The data dir is what tools/build_module.py
 # needs to build a module on the user's machine.
-if(TARGET ct_sdl_engine)
+if(TARGET ct_sdl_engine AND NOT WIN32)
     include(GNUInstallDirs)
     set(CT_DATA_DIR ${CMAKE_INSTALL_DATADIR}/ct-recomp)
     install(TARGETS ct_sdl_engine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

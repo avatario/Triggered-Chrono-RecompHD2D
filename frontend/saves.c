@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <SDL.h>
+#include "prefpath.h"
 
 #include "bus.h"
 #include "settings.h"
@@ -75,7 +76,7 @@ int saves_open(const char *file, const char *game_id)
     if (file) {
         snprintf(path, sizeof path, "%s", file);
     } else {
-        char *dir = SDL_GetPrefPath("ct-recomp", game_id);
+        char *dir = ct_pref_path("ct-recomp", game_id);
         if (!dir) {
             fprintf(stderr, "ct_sdl: save: no preferences folder (%s): saving is off\n",
                     SDL_GetError());
@@ -167,7 +168,11 @@ static int write_atomic_to(const char *target, const uint8_t *data, int keep_bak
     }
     if (keep_bak && !access(target, F_OK)) {
         remove(bak);
+#ifdef _WIN32
+        {
+#else
         if (link(target, bak)) {
+#endif
             /* No hard links here: copy it. */
             FILE *in = fopen(target, "rb"), *out = in ? fopen(bak, "wb") : NULL;
             uint8_t buf[CT_SRAM_SIZE];
@@ -302,7 +307,7 @@ static int find_path(const char *file, const char *game_id)
         snprintf(path, sizeof path, "%s", file);
         return 0;
     }
-    char *dir = SDL_GetPrefPath("ct-recomp", game_id);
+    char *dir = ct_pref_path("ct-recomp", game_id);
     if (!dir) {
         fprintf(stderr, "ct_sdl: save: no preferences folder (%s)\n", SDL_GetError());
         return -1;

@@ -173,13 +173,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(__unix__) || defined(__APPLE__) || defined(_WIN32)
 #include <time.h>
 #include <dirent.h>     /* port: the menu lists the asset packs */
 #include <sys/stat.h>
 #endif
 
 #include <SDL.h>
+#include "prefpath.h"
 
 #include "actions.h"  /* port: back buttons, quick save / load, fast-forward */
 #include "bindings.h"
@@ -237,7 +238,7 @@ static char fatal_msg[256];
 static void on_fatal(const char *msg)
 {
     snprintf(fatal_msg, sizeof fatal_msg, "%s", msg);
-    longjmp(fatal_jmp, 1);
+    ct_longjmp(fatal_jmp, 1);
 }
 
 /* Why the process is ending; printed by an atexit handler so no exit path
@@ -419,7 +420,7 @@ static char *pack_dir(const char *game_id, const char *name)
         snprintf(p, 4096, "%s", name);
         return p;
     }
-    char *dir = SDL_GetPrefPath("ct-recomp", game_id);
+    char *dir = ct_pref_path("ct-recomp", game_id);
     snprintf(p, 4096, "%spacks/%s", dir ? dir : "./", name);
     SDL_free(dir);
     return p;
@@ -440,7 +441,7 @@ static void hd_font_path(const char *game_id, const char *name, char *out, size_
         snprintf(out, n, "%s", name);
         return;
     }
-    char *dir = SDL_GetPrefPath("ct-recomp", game_id);
+    char *dir = ct_pref_path("ct-recomp", game_id);
     snprintf(out, n, "%sfonts/%s", dir ? dir : "./", name);
     SDL_free(dir);
 }
@@ -1003,7 +1004,7 @@ static int hd2d_key(SDL_Scancode sc)
    (settings.ini: preset=NAME, aspect=N). */
 static char *settings_path(void)
 {
-    char *dir = SDL_GetPrefPath("ct-recomp", "hd2d");
+    char *dir = ct_pref_path("ct-recomp", "hd2d");
     if (!dir)
         return NULL;
     size_t n = strlen(dir) + sizeof "settings.ini";
@@ -1581,10 +1582,10 @@ static void packs_refresh(void)
     n_packs_listed = 0;
     for (int k = 0; k < n_pack_names; k++)
         pack_list_add(pack_names[k]);
-    char *dir = SDL_GetPrefPath("ct-recomp", menu_game_id ? menu_game_id : "game");
+    char *dir = ct_pref_path("ct-recomp", menu_game_id ? menu_game_id : "game");
     snprintf(packs_folder, sizeof packs_folder, "%spacks", dir ? dir : "./");
     SDL_free(dir);
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(__unix__) || defined(__APPLE__) || defined(_WIN32)
     DIR *d = opendir(packs_folder);
     struct dirent *e;
     while (d && (e = readdir(d)))
@@ -2324,6 +2325,8 @@ static void sleep_until(uint64_t t)
     struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
     while (nanosleep(&ts, &ts))
         ;
+#elif defined(_WIN32)
+    ct_win_sleep_ns(ns);
 #else
     SDL_Delay((uint32_t)(ns / 1000000));
 #endif
@@ -3614,7 +3617,7 @@ int main(int argc, char **argv)
         if (dir && (strchr(pack_sheets, '/') || strchr(pack_sheets, '\\'))) {
             snprintf(dir, 4096, "%s", pack_sheets);
         } else if (dir) {
-            char *pref = SDL_GetPrefPath("ct-recomp", game_id);
+            char *pref = ct_pref_path("ct-recomp", game_id);
             snprintf(dir, 4096, "%ssheets/%s", pref ? pref : "./", pack_sheets);
             SDL_free(pref);
         }

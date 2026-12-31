@@ -11,7 +11,7 @@ static char fatal_msg[128];
 static void on_fatal(const char *msg)
 {
     snprintf(fatal_msg, sizeof fatal_msg, "%s", msg);
-    longjmp(fatal_jmp, 1);
+    ct_longjmp(fatal_jmp, 1);
 }
 
 /* Run code at $7E2000; returns the clobbering write count. */

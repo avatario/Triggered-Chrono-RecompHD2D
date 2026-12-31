@@ -30,7 +30,11 @@ int main(int argc, char **argv)
           "malformed specs rejected");
     replay_free(&r);
 
+#ifdef _WIN32
+    char path[] = "ct_replay_XXXXXX";
+#else
     char path[] = "/tmp/ct_replay_XXXXXX";
+#endif
     int fd = mkstemp(path);
     CHECK(fd >= 0, "temp file");
     close(fd);

@@ -42,7 +42,7 @@ enum {
 static ct_music_event queue[32];
 static int queued;
 static int loading;       /* a song is being uploaded */
-static uint8_t loading_song;
+static uint8_t loading_song, loading_resume;
 
 static void push(ct_music_event e)
 {
@@ -68,6 +68,7 @@ static void port_write(unsigned port, uint8_t v, const uint8_t ports[4])
     case 0x15:
         loading = 1;
         loading_song = ports[1];
+        loading_resume = v == 0x11;   /* back to the area's song after a battle */
         break;
     case 0x81:
         push((ct_music_event){.kind = CT_MUSIC_FADE, .volume = ports[2],
@@ -88,7 +89,8 @@ static int events(ct_music_event *out, int max)
     if (loading && bus_wram()[CMD] == 0) {
         loading = 0;
         if (loading_song)
-            push((ct_music_event){.kind = CT_MUSIC_PLAY, .song = loading_song});
+            push((ct_music_event){.kind = CT_MUSIC_PLAY, .song = loading_song,
+                                  .resume = loading_resume});
         else
             push((ct_music_event){.kind = CT_MUSIC_STOP});
     }

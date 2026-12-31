@@ -31,7 +31,7 @@ static jmp_buf fatal_jmp;
 static void on_fatal(const char *msg)
 {
     fprintf(stderr, "test_timectl_rom: fatal: %s\n", msg);
-    longjmp(fatal_jmp, 1);
+    ct_longjmp(fatal_jmp, 1);
 }
 
 static replay input;

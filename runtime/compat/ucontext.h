@@ -38,6 +38,8 @@
 #if defined(__aarch64__)
 /* x19-x28, x29 (fp), x30 (lr: where to resume), sp, d8-d15 */
 #define CT_UC_NREGS 21
+#elif defined(__x86_64__) && defined(_WIN32)
+#define CT_UC_NREGS 34   /* Win64: ucontext_win64.c */
 #elif defined(__x86_64__)
 /* rbx, rbp, r12-r15, rsp, rip, MXCSR and the x87 control word */
 #define CT_UC_NREGS 9

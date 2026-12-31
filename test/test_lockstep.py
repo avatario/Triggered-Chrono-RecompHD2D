@@ -37,6 +37,9 @@ with tempfile.TemporaryDirectory() as tmp:
     probe = os.path.join(tmp, "probe")
     open(probe, "w").write(FAKE)
     os.chmod(probe, os.stat(probe).st_mode | stat.S_IEXEC)
+    if os.name == 'nt':   # port: Windows does not run #! scripts
+        open(probe + '.cmd', 'w').write(f'@"{sys.executable}" "{probe}" %*\n')
+        probe += '.cmd'
     r = subprocess.run([sys.executable, TOOL, probe, "--frames", "10"], capture_output=True,
                        text=True)
     if r.returncode != 0 or "10 frames identical" not in r.stdout:

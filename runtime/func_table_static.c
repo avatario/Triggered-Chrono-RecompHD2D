@@ -17,6 +17,18 @@ __attribute__((weak)) extern const ct_music_hooks ct_game_music;
 __attribute__((weak)) int ct_game_text(ct_text *out);
 __attribute__((weak)) int ct_game_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max);
 
+#if defined(_WIN32) && defined(CT_NO_GAME)
+/* port: Windows' linker has no undefined weak symbols: engine-only programs
+   say so in the build. */
+#define ct_game_scene NULL
+#define ct_game_rumble NULL
+#define ct_game_text NULL
+#define ct_game_pose NULL
+#define CT_GAME_MUSIC NULL
+#else
+#define CT_GAME_MUSIC (&ct_game_music ? &ct_game_music : NULL)
+#endif
+
 __attribute__((constructor)) static void install_linked_tables(void)
 {
     const ct_tables t = {ct_funcs, ct_func_count, ct_externs, ct_extern_count,
@@ -25,7 +37,7 @@ __attribute__((constructor)) static void install_linked_tables(void)
     ct_tables_install(&t);
     ct_scene_set_source(ct_game_scene);
     ct_rumble_set_source(ct_game_rumble);
-    ct_music_set_source(&ct_game_music ? &ct_game_music : NULL);
+    ct_music_set_source(CT_GAME_MUSIC);
     ct_text_set_source(ct_game_text);
     ct_pose_set_source(ct_game_pose);
 }

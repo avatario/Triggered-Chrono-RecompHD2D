@@ -246,6 +246,7 @@ static voice cur, old;   /* playing; and fading out after a switch */
 static int out_rate = 48000;
 static FILE *log_f;
 static int replacing;
+static uint64_t left_at[256];   /* by song: where it was interrupted (0: from the start) */
 static double game_gain = 1.0, game_target = 1.0, game_step;   /* the game's fades */
 
 static void voice_close(voice *v)
@@ -353,16 +354,26 @@ void music_event(const ct_music_event *e, long frame)
 {
     if (e->kind == CT_MUSIC_PLAY) {
         const entry *en = find(e->song);
-        log_event(frame, "play", e->song);
+        log_event(frame, e->resume ? "resume" : "play", e->song);
         if (en && cur.e == en && cur.ramp_step >= 0.0 && !cur.ended)
             return;   /* the same song again (a new room with the same music): it plays on */
+        if (cur.e && cur.ramp_step >= 0.0)
+            left_at[cur.e->song & 255] = cur.ended ? 0 : cur.pos;
         voice_close(&old);
         old = cur;
         voice_fade_out(&old);
         memset(&cur, 0, sizeof cur);
         replacing = en && !voice_open(&cur, en);
+        if (replacing && e->resume && left_at[e->song] && !dec_seek(&cur.d, left_at[e->song])) {
+            cur.pos = left_at[e->song];
+            if (log_f)
+                fprintf(log_f, "music: frame %ld: resumed at %.1f s\n", frame,
+                        (double)cur.pos / cur.d.rate);
+        }
     } else if (e->kind == CT_MUSIC_STOP) {
         log_event(frame, "stop", -1);
+        if (cur.e && cur.ramp_step >= 0.0)
+            left_at[cur.e->song & 255] = cur.ended ? 0 : cur.pos;
         voice_fade_out(&cur);
         replacing = 0;
     } else if (e->kind == CT_MUSIC_FADE) {
@@ -383,6 +394,7 @@ void music_stop(void)
 {
     voice_close(&cur);
     voice_close(&old);
+    memset(left_at, 0, sizeof left_at);
     replacing = 0;
     game_gain = game_target = 1.0;
     game_step = 0.0;

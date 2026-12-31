@@ -156,7 +156,7 @@ typedef struct {
     uint8_t kind;            /* CT_MUSIC_* */
     uint8_t song;            /* PLAY: the game's song id */
     uint8_t volume;          /* FADE: the target, 0 (silent) - 255 (the song's full volume) */
-    uint8_t reserved;
+    uint8_t resume;          /* PLAY: 1: go on from where the song was interrupted */
     uint16_t frames;         /* FADE: how long, in frames (0: at once) */
 } ct_music_event;
 

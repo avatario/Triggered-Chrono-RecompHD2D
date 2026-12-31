@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <SDL.h>
+#include "prefpath.h"
 
 #include "qol.h"
 #include "settings.h"
@@ -132,7 +133,7 @@ void overlays_playtime_open(const char *file)
 
 void overlays_init(const char *game_id)
 {
-    char *dir = SDL_GetPrefPath("ct-recomp", game_id ? game_id : "game");
+    char *dir = ct_pref_path("ct-recomp", game_id ? game_id : "game");
     if (!dir)
         return;
     char p[4096];

@@ -55,6 +55,7 @@ def main(argv: list[str]) -> int:
         manifest.append('')
     text = '\n'.join(manifest)
     path = os.path.join(out, 'manifest.toml')
+    text = text.replace('\\', '/')   # Windows paths: a TOML string's backslash escapes
     if not os.path.exists(path) or open(path).read() != text:
         with open(path, 'w') as f:
             f.write(text)
