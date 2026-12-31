@@ -478,6 +478,29 @@ static int oam_visible(const ct_scene *s, int e, int *x, int *y, int *size)
     return *x > -*size && *x < 256;
 }
 
+/* The screen row below OAM entry e's lowest drawn pixel, or -100000 when it
+   draws none. Its tiles' empty rows don't count: poses of one walk cycle
+   are cut into different tiles, and by those the sprite would jump. */
+static int drawn_bottom(const ct_scene *s, int e)
+{
+    int x, y, size;
+    if (!oam_visible(s, e, &x, &y, &size))
+        return -100000;
+    uint16_t w1 = s->oam[2 * e + 1];
+    int vf = (w1 >> 15) & 1, n = size / 8;
+    uint32_t base = s->obj_chr[(w1 >> 8) & 1];
+    for (int r = size - 1; r >= 0; r--) {
+        int row = vf ? size - 1 - r : r;
+        for (int tx = 0; tx < n; tx++) {
+            int used = ((((w1 & 0xFF) >> 4) + (row >> 3)) << 4) | (((w1 & 0xF) + tx) & 0xF);
+            uint32_t a = base + (uint32_t)used * 16 + (uint32_t)(row & 7);
+            if (s->vram[a & 0x7FFF] | s->vram[(a + 8) & 0x7FFF])
+                return y + r + 1;
+        }
+    }
+    return -100000;
+}
+
 /* One OAM entry as 8x8 quads standing upright at world z = foot_z: a
    screen row r is at height base_y + (foot_sy - r + lift) * stretch,
    foot_sy being the foot's screen row. */
@@ -520,12 +543,12 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         if (!o->n_pieces)
             continue;
         int foot_sy = (int)(o->y - s->camera_y);
-        /* The sprite's lowest row stands on the floor, never under it. */
+        /* The sprite's lowest drawn row stands on the floor, never under it. */
         int bottom = -100000;
         for (int j = 0; j < o->n_pieces; j++) {
-            int x, y, size;
-            if (oam_visible(s, o->piece[j], &x, &y, &size) && y + size > bottom)
-                bottom = y + size;
+            int b = drawn_bottom(s, o->piece[j] & 127);
+            if (b > bottom)
+                bottom = b;
         }
         if (bottom == -100000)
             continue;

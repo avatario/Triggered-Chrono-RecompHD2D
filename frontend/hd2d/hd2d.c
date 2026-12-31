@@ -420,6 +420,8 @@ void hd2d_set_render_scale(float v) { user_render_scale = v > 0.0f ? clampf(v, 0
 float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_sharpen(void) { return user_sharpen; }
+static float user_blur = 1.0f;
+void hd2d_set_blur(float v) { user_blur = clampf(v, 0.0f, 1.0f); }
 void hd2d_set_ao(float v) { user_ao = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_ao(void) { return user_ao; }
 void hd2d_set_ao_size(int div) { user_ao_div = div == 2 || div == 4 ? div : 0; }
@@ -1373,6 +1375,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         pf = threeD ? P3_FINAL : P_FINAL;
     pic3d = threeD;
     const float fore_depth = 0.22f;   /* light.frag's depthOf(C_FORE) */
+    dof_tilt *= user_blur;
+    dof_depth *= user_blur;
     if (s->effects) {
         /* 3: blur amount, then the variable blur, H and V, both planes. */
         p_glUseProgram(g.prog[pc]);

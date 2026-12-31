@@ -46,6 +46,8 @@ float hd2d_sharpen(void);
 void hd2d_set_ao(float strength);
 float hd2d_ao(void);
 void hd2d_set_ao_size(int div);
+/* The depth of field blur in every look, 0 (off) to 1 (the preset's). */
+void hd2d_set_blur(float amount);
 int hd2d_ao_size(void);
 
 /* Load GL entry points (SDL_GL_GetProcAddress), compile the shaders, make
