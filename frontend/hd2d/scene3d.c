@@ -678,7 +678,7 @@ typedef struct {
 static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
 /* The floor's height at each tile's south and north edge (scene3d_levels.h). */
 static float lv_lo[T][T], lv_hi[T][T];
-static int have_levels;
+static int have_levels, have_terrain;
 static float ground_at(const ct_scene *s, float x, float y);
 static uint8_t rails[2][T][T];   /* banisters: 1, or the number of one beside stairs + 1 */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
@@ -845,7 +845,8 @@ static void place_shapes(build_ctx *c)
                     *p = (spot){k[l], 1, 0, 0};
                 else if (k[l] == CT_SHAPE_THIN || k[l] == CT_SHAPE_THICK || k[l] == CT_SHAPE_BASE)
                     *p = (spot){k[l], 1, 0, 0};
-                else if (k[l] == CT_SHAPE_FLOOR || k[l] == CT_SHAPE_EDGE || k[l] == CT_SHAPE_STAIRS)
+                else if (k[l] == CT_SHAPE_FLOOR || k[l] == CT_SHAPE_EDGE || k[l] == CT_SHAPE_STAIRS ||
+                         k[l] == CT_SHAPE_ROCK || k[l] == CT_SHAPE_FALL || k[l] == CT_SHAPE_WATER)
                     *p = (spot){'_', 0, 0, 0};
                 if (empty)
                     p->kind = 0, leaves[l][y][x] = 0;
@@ -1304,6 +1305,11 @@ static void emit_trees(build_ctx *c)
                             tree_point(X, Y, q[j]);
                             hold_leaves(2 * c->s->map_w, 2 * c->s->map_h, X, Y, q[j]);
                             q[j][1] += l ? 0.0f : 0.15f;
+                            if (have_terrain) {   /* on the ground it stands on */
+                                float up = ground_at(c->s, X, q[j][2]);
+                                q[j][1] += up;
+                                q[j][2] += up;
+                            }
                         } else {   /* trunks: a wavy dark wall, back under the leaves */
                             q[j][0] = X;
                             q[j][2] = (float)spots[l][y][x].z - 5 + 3 * fabsf(sinf(X * 0.2f));
@@ -1750,6 +1756,9 @@ static void build_shaped(build_ctx *c)
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x])
                     continue;
+                /* What the console only mixes in behind a fall and its rock. */
+                if (have_terrain && l && coverage(s, 0, x, y) >= 60 && (ter_art[y][x] == A_ROCK || ter_art[y][x] == A_FALL))
+                    continue;
                 if (rails[l][y][x] > 1) {
                     emit_rail(c, l, x, y);
                     continue;
@@ -1788,7 +1797,9 @@ static void build_shaped(build_ctx *c)
                         continue;
                     float mean[3], blue;
                     int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;
-                    if (flat && have_levels && lv_kind[y][x] == L_STAIR)
+                    if (flat && have_terrain)
+                        emit_skin(c, l, x, y, x, y, ground || over ? 0 : S3D_OPAQUE);
+                    else if (flat && have_levels && lv_kind[y][x] == L_STAIR)
                         emit_steps(c, l, x, y, ground || over ? 0 : S3D_OPAQUE);
                     else
                         emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
@@ -1806,7 +1817,10 @@ static void build_shaped(build_ctx *c)
                 int gx = grass_x + (x & 1), gy = grass_y + (y & 1);
                 for (int l = 1; l >= 0; l--)
                     if (spots[l][gy][gx].kind == '_') {
-                        emit_tile(c, l, gx, gy, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
+                        if (have_terrain)
+                            emit_skin(c, l, gx, gy, x, y, ground ? 0 : S3D_OPAQUE);
+                        else
+                            emit_tile(c, l, gx, gy, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                         grass_laid[y][x] = 1;
                     }
@@ -1826,7 +1840,10 @@ static void build_shaped(build_ctx *c)
                 for (int l = 1; l >= 0; l--)
                     if (spots[l][r][x].kind == '_') {
                         float up = have_levels ? lv_lo[y][x] : 0, o[3] = {8.0f * (float)x, up, 8.0f * (float)y + up};
-                        emit_tile(c, l, x, r, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
+                        if (have_terrain)
+                            emit_skin(c, l, x, r, x, y, ground ? 0 : S3D_OPAQUE);
+                        else
+                            emit_tile(c, l, x, r, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                     }
             }

@@ -559,9 +559,14 @@ void main()
     vec3 n = ni == 7 ? vec3(0.0, 1.0, 0.0) : NORMALS[min(ni, 5)];
 #ifndef WORLD_MAP
     if (ni == 6) {   // a model's curved face: its slope, towards the eye
-        n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        if (dot(n, uEye - vWorld) < 0.0)
-            n = -n;
+        if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
+            vec2 s = vec2(vRound.x, vRound.y - 4.0);
+            n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)), s.y));
+        } else {
+            n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+            if (dot(n, uEye - vWorld) < 0.0)
+                n = -n;
+        }
         ni = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
     }
 #endif

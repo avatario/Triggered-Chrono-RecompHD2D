@@ -123,6 +123,10 @@ typedef struct {
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
 #define CT_SHAPE_STAIRS   'S'   /* floor: stairs, up to the north */
 #define CT_SHAPE_RAIL     '/'   /* a banister beside stairs; elsewhere '2' */
+/* A tileset with these is a landscape (frontend/hd2d/scene3d_terrain.h): */
+#define CT_SHAPE_ROCK     'x'   /* a rock face */
+#define CT_SHAPE_FALL     'v'   /* falling water, and the wet rock behind it */
+#define CT_SHAPE_WATER    '~'
 #define CT_SHAPE_EDGE     'e'   /* floor, but beside a wall it stands up with it (an outline) */
 
 typedef struct {

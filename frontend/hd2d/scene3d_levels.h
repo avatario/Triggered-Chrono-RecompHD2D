@@ -25,6 +25,8 @@ static struct { int x0, y0, x1, y1, a, b, kind, rows; float d; } stairs[MAX_STAI
 static struct { int r0, r1, rs, u0, u1, post; float yt, ht, hb, up, low; } rail[MAX_RAILS];
 static int n_rails;
 
+#include "scene3d_terrain.h"
+
 static int near_rail(int x, int y, int W, int H)
 {
     for (int dy = -4; dy <= 4; dy++)
@@ -272,6 +274,23 @@ static void find_levels(build_ctx *c)
     memset(lv_hi, 0, sizeof lv_hi);
     memset(lv_riser, 0, sizeof lv_riser);
     have_levels = 0;
+    if (find_terrain(s)) {
+        have_levels = 1;
+        n_rails = 0;
+        for (int l = 0; l < 2; l++)
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    spot *p = &spots[l][y][x];
+                    if (!p->kind || leaves[l][y][x])
+                        continue;
+                    int f = p->kind == 'f' ? p->z / 8 - 1 : y;
+                    f = f < y ? y : f >= H ? H - 1 : f;
+                    int16_t up = (int16_t)lv_lo[f][x];
+                    p->h = (int16_t)(p->h + up);
+                    p->z = (int16_t)(p->z ? p->z + up : 0);
+                }
+        return;
+    }
     int any = 0;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
@@ -566,6 +585,8 @@ static float ground_at(const ct_scene *s, float x, float y)
     int u = (int)floorf(x / 8), v = (int)floorf(y / 8);
     if (!have_levels || u < 0 || v < 0 || u >= 2 * s->map_w || v >= 2 * s->map_h)
         return 0;
+    if (have_terrain)
+        return terrain_at(s, x, y);
     float t = y / 8 - (float)v, e = x / 8 - (float)u;
     if (lv_kind[v][u] >= L_EAST)
         return lv_side[v][u][0] + (lv_side[v][u][1] - lv_side[v][u][0]) * e;
@@ -611,7 +632,7 @@ static void emit_level_sides(build_ctx *c)
     int W = 2 * s->map_w, H = 2 * s->map_h;
     static float at[T + 32][T];   /* the ground's height by where it is */
     static int16_t of[T + 32][T];
-    if (!have_levels)
+    if (!have_levels || have_terrain)
         return;
     for (int z = 0; z < T + 32; z++)
         for (int x = 0; x < T; x++)
