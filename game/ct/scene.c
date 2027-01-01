@@ -1058,6 +1058,11 @@ int ct_game_scene(ct_scene *out)
     lights_of(out);
     wear_of(out);
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
+    static const uint8_t plates[][3] = {{0x06, 170, 255}, {0x07, 90, 200}, {0x09, 230, 120}, {0x1F, 220, 200}, {0x12, 200, 60}, {0x18, 255, 0}, {0x19, 255, 0}, {0x20, 255, 0}, {0x2A, 255, 0}, {0x2B, 200, 160}};
+    out->metal = out->rust = 0;
+    for (size_t k = 0; k < sizeof plates / sizeof *plates; k++)
+        if (plates[k][0] == ts)
+            out->metal = plates[k][1], out->rust = plates[k][2];
     out->sky_art = ts == 0x16 ? 3 : 0;   /* (the clouds round the islands in the sky) */
     memset(out->sky_ink, 0, sizeof out->sky_ink);
     if (out->sky_art)

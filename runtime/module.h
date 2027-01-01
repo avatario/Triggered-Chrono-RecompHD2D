@@ -394,6 +394,7 @@ typedef struct {
     uint8_t n_effects;
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
     uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
+    uint8_t metal, rust;     /* how much they are metal, and how far that has rusted, 0-255 */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */
     uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
     uint8_t n_wear;          /* CT_SCENE_FIELD */

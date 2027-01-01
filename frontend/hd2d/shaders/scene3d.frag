@@ -441,6 +441,7 @@ uniform vec3 uSink[6];           // where to: x, y, reach
 uniform vec2 uDeep;              // its lowest ground, its highest
 uniform vec3 uMoss;              // what shines on a cave's walls
 uniform vec3 uMasonry, uHaze;
+uniform vec2 uMetal;             // how much is metal, how far it has rusted
 uniform vec2 uMapSize;
 uniform int uWorn;               // places the years have been hard on: x, y, reach; 1 water, 2 broken, 3 blood, a seed
 uniform vec3 uWear[8], uWearHow[8];
@@ -977,6 +978,44 @@ int spalled(vec2 f)
     return OFF(f - vec2(0.0, 1.0)) ? 2 : 0;
     #undef OFF
 }
+// Metal at p: plates, no two quite the same gray, brushed one way or the
+// other, scratched; oil trodden about on a floor, rust run down a wall from
+// its bolts and seams. The result: how polished it is there.
+float plated(vec3 p, bool floor_, bool south, inout vec3 n, inout vec3 col)
+{
+    float top = max(col.r, max(col.g, col.b)), low = min(col.r, min(col.g, col.b));
+    float gray = (1.0 - smoothstep(0.30, 0.62, (top - low) / max(top, 0.02))) * smoothstep(0.02, 0.07, top) * (1.0 - smoothstep(0.72, 0.9, top)) * uMetal.x;   // (not its lamps and signs)
+    vec2 f = floor_ ? vec2(p.x, p.z - p.y) : vec2(south ? p.x : p.z + 300.0, 512.0 - p.y), q = floor(f) + 0.5, plate = floor(q / 16.0);
+    float own = hash2(plate + 3.7), way = step(0.5, hash2(plate + 11.0));
+    float brush = noise2(way > 0.5 ? q * vec2(0.09, 1.0) + 40.0 * own : q * vec2(1.0, 0.09) + 40.0 * own) - 0.5;
+    col *= 1.0 + gray * (0.13 * (own - 0.5) + 0.16 * brush);
+    vec2 d = q - 23.0 * vec2(noise2(plate * 0.7 + 2.0), 0.0);   // a few scratches, bright along one side
+    float s = d.x * (hash2(floor(q / 64.0)) * 2.4 - 1.2) + d.y, cut = step(abs(mod(s, 61.0) - 30.0), 0.7) * step(0.60, noise2(q / 21.0 + 31.0));
+    col += gray * cut * 0.035;
+    float shine = (0.55 + 0.5 * own + 0.5 * brush) * gray;
+    if (floor_) {
+        float oil = smoothstep(0.62, 0.74, 0.7 * noise2(q / 33.0 + 8.0) + 0.3 * noise2(q / 9.0 + 2.0));
+        col *= 1.0 - 0.45 * oil * uMetal.x * smoothstep(0.0, 0.1, uMetal.y);
+        n = normalize(n + vec3(0.05 * brush, 0.0, 0.05 * brush));
+        shine += 0.5 * oil * uMetal.x;
+    }
+    if (uMetal.y > 0.0) {
+        float red = 0.0;
+        if (floor_)
+            red = smoothstep(0.60, 0.78, 0.6 * noise2(q / 27.0 + 50.0) + 0.4 * noise2(q / 5.0 + 13.0)) * 0.7;
+        else
+            for (int k = 0; k < 2; k++) {
+                float w = k == 0 ? 7.0 : 11.0, c = floor(f.x / w), h = hash2(vec2(c, 5.0 + float(k)));
+                float from = 16.0 * floor(f.y / 32.0 + h) * 2.0 - 32.0 * h + 9.0 * hash2(vec2(c, floor(f.y / 32.0 + h))), run = f.y - from, len = 8.0 + 26.0 * hash2(vec2(c, 9.0 + floor(f.y / 32.0 + h)));
+                float side = abs(q.x - (c + 0.5) * w + 1.5 * (noise2(vec2(c, q.y / 9.0)) - 0.5));
+                red = max(red, step(0.62, hash2(vec2(c + 0.5, floor(f.y / 32.0 + h)))) * step(0.0, run) * (1.0 - smoothstep(0.1, 1.0, run / len)) * (1.0 - smoothstep(0.5, 1.9, side)));
+            }
+        red *= uMetal.y * smoothstep(0.0, 0.35, gray);
+        col = mix(col, (0.35 + 0.8 * dot(col, vec3(0.33))) * vec3(0.52, 0.24, 0.10) * (0.8 + 0.4 * hash2(q)), 0.75 * red);
+        shine *= 1.0 - red;
+    }
+    return shine;
+}
 // A floor of hewn stone at p: its relief off its own picture, flags that don't
 // quite lie level, wear. n: turned; the result: how polished it is there.
 float hewn(vec3 p, inout vec3 n, inout vec3 col)
@@ -1436,6 +1475,12 @@ void main()
                 col = min(col * 1.4 + 0.02, vec3(1.0));
         }
     }
+    if (uMetal.x > 0.0 && !obj && ni != 7 && ni != 5) {
+        bool floor_ = ni == 0 || (ni == 6 && n.y > 0.8);
+        float shine = plated(vWorld, floor_, ni == 1 || ni == 4, n, col);
+        if (floor_)
+            polish = max(polish, 0.0) + shine;
+    }
     vec3 shines = vec3(0.0);
     float sandy = uSand.w > 0.0 && !obj && n.y > 0.6 ? texture(uFlow, clamp(vec2(vWorld.x, vWorld.z - vWorld.y), vec2(1.0), uMapSize - 1.0) / 1024.0).r : 0.0;
     sandy = uSand.w * smoothstep(0.95, 0.78, sandy) * smoothstep(0.50, 0.64, sandy);
@@ -1659,7 +1704,7 @@ void main()
             sum += uLampCol[k] * f_ * (0.60 * pow(s_, 90.0) + 0.16 * pow(s_, 14.0));
         }
         float fres = pow(1.0 - max(dot(m, V), 0.0), 2.0);
-        lit += (0.35 + 0.65 * polish) * max(uStone.x, 0.8 * uRock.x) * (sum * (0.35 + 1.4 * col) * uRoom.z + uKey * uTint * shade * (0.10 * pow(max(dot(R, L), 0.0), 10.0) + 0.07 * fres));
+        lit += (0.35 + 0.65 * polish) * max(max(uStone.x, uMetal.x), 0.8 * uRock.x) * (sum * (0.35 + 1.4 * col) * uRoom.z + uKey * uTint * shade * (0.10 * pow(max(dot(R, L), 0.0), 10.0) + 0.07 * fres));
         lit += step(0.001, deep_) * smoothstep(0.0, 0.16, deep_) * (0.20 + 0.9 * fres) * (0.55 * uMasonry + 0.55 * uHaze + 0.03) * uTint * (0.35 + 0.8 * smoothstep(-0.10, 0.16, m.x + m.z));
     }
     for (int k = 0; k < 8 && uPuddle.w > 0.0 && !obj; k++) {   // it is night behind the windows too

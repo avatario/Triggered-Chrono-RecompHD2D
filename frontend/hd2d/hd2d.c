@@ -322,6 +322,7 @@ static void prof_mark(const char *name)
     }
 }
 
+static int prof_fight;   /* (now, a few frames after the one written) */
 /* Write out the frame recorded in the ring slot about to be reused. */
 static void prof_flush(int s)
 {
@@ -335,7 +336,7 @@ static void prof_flush(int s)
             prof.submit_ms[s], (double)(t[prof.n[s] - 1] - t[0]) / 1e6);
     for (int k = 1; k < prof.n[s]; k++)
         fprintf(prof.f, " %s=%.4f", prof.name[s][k], (double)(t[k] - t[k - 1]) / 1e6);
-    fputc('\n', prof.f);
+    fprintf(prof.f, " fight=%d\n", prof_fight);
     fflush(prof.f);
     prof.n[s] = 0;
 }
@@ -3225,6 +3226,7 @@ static void cover_update(const ct_scene *sc)
 
 static void s3d_update(const ct_scene *sc)
 {
+    prof_fight = sc->battle;
     s3d_hole = 0;
     math_update(sc);
     s3d_params p = {g.s3.hmax, 1.0f, 1};
@@ -3573,6 +3575,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3fv(U(P, "uWear"), nw, we[0]);
         p_glUniform3fv(U(P, "uWearHow"), nw, wh[0]);
     }
+    p_glUniform2f(U(P, "uMetal"), world ? 0.0f : (float)sc->metal / 255.0f * a, (float)sc->rust / 255.0f);
     p_glUniform3f(U(P, "uMasonry"), masonry[0], masonry[1], masonry[2]);
     p_glUniform3f(U(P, "uHaze"), mood_now.haze[0], mood_now.haze[1], mood_now.haze[2]);
     p_glUniform1f(U(P, "uWarm"), world ? 0.0f : 0.5f * mood_now.fire);

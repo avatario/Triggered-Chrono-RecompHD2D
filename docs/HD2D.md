@@ -779,3 +779,70 @@ the game's climbs.
 as if nearer, just so far (`clear_of_ground`, on the world map
 `clear_of_models`), but never past what the console draws over it, so it still
 walks behind leaves, arches and roofs (`behind_what`).
+
+## Places that live
+
+All of this is drawn only: the game knows nothing of it, and no part of it is
+in the way.
+
+**Hours and showers.** `hd2d_hours.h`: outdoors a day takes forty minutes of
+play, a third of it dusk, night and dawn, and a shower comes now and then. It
+leaves puddles, which the sun dries. Where the game's own picture is of a
+night, a storm or snow, it stays as it was. The sun moves a few degrees from
+one place to the next and stands still in each (`hd2d_sunlight.h`), which also
+gives some places a light of their own: shafts through leaves or a high grate,
+the moon's, a beam that looks for something. Places next to each other never
+have the same kind.
+
+**What is in the air.** `scene3d_air.h`: dust, spores, whirls of sand, fog,
+breath where it is cold, steam. Most places have none, and a place keeps what
+it has until two or three others have been visited since.
+
+**What lies and grows about.** `scene3d_clutter.h`: tufts, flowers, ferns,
+stones, bones, old camps, by the kind of ground (`CT_FLORA_*`), in its colors
+and always in the same spots. Where a map ends in a wood, `scene3d_border.h`
+goes on with trees of the map's own leaves and bark.
+
+**Animals.** `scene3d_wild.h`: rats, scorpions, frogs, hares, small machines
+and more (`CT_WILD_*`) wander, hunt each other when hungry, and run from
+people and monsters before those are near enough to touch them. Only bugs
+(`scene3d_bugs.h`) can be stepped on.
+
+**Stone and rock.** In castles, dungeons and caves `scene3d.frag` gives walls
+and floors depth of their own: courses of masonry, chips, cracks, worn ways,
+damp, standing water, moss, crystals (`uStone`, `uRock`). Torches, webs and
+stains are placed by the map's shape. Sand that the art moves as turning
+pictures flows instead, towards where it sinks (`uFlow`).
+
+**Echoes.** `frontend/acoustics.c`: a hall, a cave and a wood each answer
+sounds in their own way, and what is behind a wall is duller. It is quiet on
+purpose.
+
+## Fights
+
+Each thing in a fight is found in the sprite table (`game/ct/scene.c`):
+fighters by where the game has them and by their palettes,
+and what moves apart from them (sparks, blades, numbers, the frame round who
+is picked) as things of their own that give light.
+
+What a move paints over the screen with the console's color math is measured
+against the picture without it (`math_update`, `hd2d.c`) and laid on the
+ground: light that is added, the share of its own light a spot keeps, or none
+of it, as in the black hole. Spells on the third layer that a window cuts a
+shape from are told from pictures by their few colors (`sheet_cut`,
+`main.c`). Who is struck gets a burst of light instead of a white outline.
+A place that turns all one color is graded less strongly (`uOne`,
+`final.frag`).
+
+Ice (`scene3d_ice.c`) and lightning and explosions (`scene3d_bolt.c`) are
+solid or have depth where the console paints a picture of them.
+
+## To look at one thing
+
+| Variable | |
+|---|---|
+| `CT_HD2D_NIGHT`, `CT_HD2D_RAIN`, `CT_HD2D_WET` | how far it is night, how hard it rains, how wet the ground is, 0 to 1 |
+| `CT_HD2D_AIR=N` | the kind of air a place has (0: none) |
+| `CT_HD2D_BUGS=1` | bugs wherever they can be |
+| `CT_HD2D_SPOTS=FILE` | writes each map tile's shape and height |
+| `CT_HD2D_PROFILE=FILE` | a line per frame: times, and whether it is a fight |

@@ -340,6 +340,27 @@ F11 works without `--hd2d` too. F2, F3, R3 and L3 only do something with `--hd2d
 change shows a short message on screen, and the look and the picture shape are
 remembered for next time.
 
+### The 3D view
+
+**Look** set to the 3D diorama (`--preset hd2d3d`) builds the places themselves in 3D
+under their own pictures: walls stand, water runs, lamps throw shadows. What you can
+change, all in the menu's **Look** tab:
+
+| Setting | `settings.ini` | What it does |
+|---|---|---|
+| 3D camera: tilt, zoom | `cam_tilt`, `cam_zoom` (`worldmap_tilt`, `worldmap_zoom`) | How far the camera leans back, and how near it is |
+| Tilt-shift blur | `tiltshift` | The lens's blur along the top and the foot of the picture |
+| 3D weather | `weather3d` | Rain, snow and clouds with depth; off: the console's own flat ones |
+| Wildlife | `wildlife` | Small creatures, leaves and dust. They change nothing in the game |
+| Day, night and showers | `hours` | Outdoors the sun goes down and comes up again as you play, and now and then it rains |
+| Modern interface | `ui_modern` | Windows, text and gauges as clear panels with a smooth font, in place of the console's |
+| Panel opacity | `ui_opacity` | How much of the place shows through the panels |
+
+**Button pictures** (`button_pictures`, in the **Controls** tab) says whose buttons the
+game's messages and menus show: the controller you last pressed something on (auto), or
+always the same kind. Steam Controllers work without Steam too, with the
+**Steam Controller driver** on.
+
 ### Two players (co-op)
 
 A second controller is player 2. As soon as two controllers are connected, co-op is
