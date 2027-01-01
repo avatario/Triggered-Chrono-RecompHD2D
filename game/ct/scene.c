@@ -217,9 +217,9 @@ static void grounds_of(int tileset, ct_scene *out)
         [0x03] = {TUFT | FERN | SHROOM | LEAF, HARE | FOX | OWL | FROG | ANT | GRUB | GNAT},
         [0x06] = {0, BOT}, [0x07] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x08] = {STONE, HARE | FOX},
         [0x09] = {RUBBLE, BOT | ROACH}, [0x0B] = {RUBBLE | BONE, RAT | ROACH | OWL | SPID},
-        [0x0C] = {STONE | CAPS | BONE, SPID | SLIME | ROACH | RAT | GRUB}, [0x0D] = {TUFT | BLOOM | STONE, FROG | FLIT | ANT},
+        [0x0C] = {STONE | CAPS | BONE | CT_FLORA_ROOTS | CT_FLORA_STORY, SPID | SLIME | ROACH | RAT | GRUB}, [0x0D] = {TUFT | BLOOM | STONE, FROG | FLIT | ANT},
         [0x0E] = {TUFT | FERN | BLOOM | LEAF | STONE, FROG | FLIT | LIZ | ROACH | SCORP | ANT | GRUB | GNAT},
-        [0x0F] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x13] = {STONE | SHROOM | BONE, SPID | ROACH | RAT | ANT | GRUB},
+        [0x0F] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x13] = {STONE | SHROOM | BONE | CT_FLORA_ROOTS, SPID | ROACH | RAT | ANT | GRUB},
         [0x14] = {TUFT | BLOOM | LEAF | STONE, HARE | FOX | FROG | FLIT | LIZ | ANT | GRUB}, [0x15] = {TUFT | BLOOM | LEAF, HARE | ANT},
         [0x16] = {TUFT | BLOOM | STONE, LIZ}, [0x18] = {0, BOT}, [0x19] = {0, BOT},
         [0x1B] = {TUFT | FERN | BLOOM | LEAF | STONE, HARE | OWL | LIZ | FROG | ANT | GNAT}, [0x1F] = {RUBBLE, BOT | ROACH},
@@ -1013,6 +1013,7 @@ int ct_game_scene(ct_scene *out)
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
     out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST
                  : set3 == 0x10 ? ts == 0x0E ? CT_VAPOR_RAIN : CT_VAPOR_SNOW : CT_VAPOR_NONE;
+    out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
     out->life = life_of(ts);
     grounds_of(ts, out);
     if (out->map_id == 0x050 || out->map_id == 0x051)   /* the fair at night */
@@ -1024,6 +1025,7 @@ int ct_game_scene(ct_scene *out)
     out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 ? 2 : 0;
     lights_of(out);
     wear_of(out);
+    out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
     out->sky_art = ts == 0x16 ? 3 : 0;   /* (the clouds round the islands in the sky) */
     memset(out->sky_ink, 0, sizeof out->sky_ink);
     if (out->sky_art)

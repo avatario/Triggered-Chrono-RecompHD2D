@@ -279,7 +279,9 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
 enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,
        CT_FLORA_GLOWCAPS = 1 << 4,     /* mushrooms that shine */
        CT_FLORA_LITTER = 1 << 5,       /* a few fallen leaves, where its trees have some */
-       CT_FLORA_PEBBLES = 1 << 6, CT_FLORA_RUBBLE = 1 << 7, CT_FLORA_BONES = 1 << 8 };
+       CT_FLORA_PEBBLES = 1 << 6, CT_FLORA_RUBBLE = 1 << 7, CT_FLORA_BONES = 1 << 8,
+       CT_FLORA_ROOTS = 1 << 9,        /* hanging down its walls */
+       CT_FLORA_STORY = 1 << 10 };     /* what those before one have left: a dead fire, a journal, old stone, great bones */
 enum { CT_WILD_SCORPIONS = 1 << 0, CT_WILD_RATS = 1 << 1, CT_WILD_SLIMES = 1 << 2, CT_WILD_BOTS = 1 << 3,
        CT_WILD_LIZARDS = 1 << 4, CT_WILD_FROGS = 1 << 5, CT_WILD_DRAGONFLIES = 1 << 6, CT_WILD_ROACHES = 1 << 7,
        CT_WILD_SPIDERS = 1 << 8, CT_WILD_HARES = 1 << 9, CT_WILD_FOXES = 1 << 10,
@@ -391,6 +393,8 @@ typedef struct {
     int16_t window[4];   /* front: a painted window and the floor its light falls on, both as map px x, y; 0, ..: none */
     uint8_t n_effects;
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
+    uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
+    uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
     uint8_t n_wear;          /* CT_SCENE_FIELD */
     const ct_scene_wear *wear;
 } ct_scene;

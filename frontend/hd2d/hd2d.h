@@ -56,7 +56,7 @@ void hd2d_set_wildlife(int on);
 void hd2d_set_hours(int on);
 /* How the place shown sounds, for acoustics.h: 0 while no place is. kind:
    ACOUSTICS_*; rain, walls, flash: 0-1. */
-int hd2d_sound(int *kind, float *rain, float *walls, float *flash);
+int hd2d_sound(int *kind, float *rain, float *walls, float *flash, float *size, float *way_out);
 
 /* The next frame's text and menu boxes, SCHED_WIDTH x SCHED_HEIGHT, 1: a
    pixel of one (NULL: none known). They are drawn over the finished

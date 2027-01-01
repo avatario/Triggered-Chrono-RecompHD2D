@@ -14,6 +14,8 @@ typedef struct {
     float rain;    /* 0-1: how hard it rains out there */
     float walls;   /* 0-1: how much lies between that and the ear */
     float flash;   /* 0-1: lightning, now: its thunder comes later */
+    float size;    /* 0-1: a crawlway to a great hall */
+    float way_out; /* 0-1: how near an opening is: the wind is heard in it */
 } acoustics_place;
 
 void acoustics_set(const acoustics_place *p);

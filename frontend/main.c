@@ -3066,7 +3066,7 @@ static void music_frame(long f)
 static void place_sound(void)
 {
     acoustics_place p = {0};
-    p.on = place_echo && hd2d_sound(&p.kind, &p.rain, &p.walls, &p.flash);
+    p.on = place_echo && hd2d_sound(&p.kind, &p.rain, &p.walls, &p.flash, &p.size, &p.way_out);
     acoustics_set(&p);
 }
 

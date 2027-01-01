@@ -60,6 +60,49 @@ void acoustics_set(const acoustics_place *p)
         silent = 0;
 }
 
+/* What a cave does by itself: drops into water, the wind in a crack near a
+   way out, far off a rumble, and then some gravel that comes down. Faint. */
+static struct { float amt, drop_wait, drop_t, drop_f, drop_loud, far_wait, far_t, wind[3], swell; } cave = {.drop_wait = 1.5f, .far_wait = 14, .far_t = -1, .drop_t = 9};
+static float cave_sound(float dt, float *side)
+{
+    float v = 0;
+    cave.drop_wait -= dt;
+    if (cave.drop_wait <= 0) {
+        cave.drop_wait = 1.1f + 2.4f * (1 + noise());
+        cave.drop_t = 0, cave.drop_f = 900 + 420 * noise(), cave.drop_loud = 0.35f + 0.3f * (1 + noise());
+    }
+    if (cave.drop_t < 0.25f) {   /* (its tone runs up as the hole it makes closes) */
+        cave.drop_t += dt;
+        float t = cave.drop_t;
+        v += 0.050f * cave.drop_loud * sinf(6.28318f * (cave.drop_f * t + 2600 * t * t)) * expf(-26 * t) * (1 - expf(-900 * t));
+    }
+    cave.far_wait -= dt;
+    if (cave.far_wait <= 0)
+        cave.far_wait = 34 + 16 * (1 + noise()), cave.far_t = 0;
+    if (cave.far_t >= 0) {
+        static float low_[2], grit;
+        float t = cave.far_t += dt;
+        low_[0] += (noise() - low_[0]) * 0.007f;
+        low_[1] += (low_[0] - low_[1]) * 0.02f;
+        v += 1.3f * low_[1] * (1 - expf(-1.6f * t)) * expf(-0.55f * t);
+        float some = t > 1.4f ? expf(-1.1f * (t - 1.4f)) : 0;
+        grit = grit * 0.80f + (noise() > 1 - 0.0016f * some ? noise() : 0);
+        v += 0.030f * grit * some;
+        if (t > 9)
+            cave.far_t = -1;
+    }
+    cave.swell += dt;
+    float blow = is.way_out * is.way_out * (0.5f + 0.3f * sinf(0.53f * cave.swell) + 0.2f * sinf(1.31f * cave.swell + 1));
+    if (blow > 0.001f) {   /* a narrow band that wanders */
+        float f = 0.060f + 0.014f * sinf(0.71f * cave.swell) + 0.008f * sinf(1.9f * cave.swell), q = 0.05f;
+        cave.wind[0] += f * cave.wind[1];
+        cave.wind[1] += f * (noise() - cave.wind[0] - q * cave.wind[1]);
+        v += 0.0032f * blow * cave.wind[0];
+    }
+    *side = 0.3f * sinf(0.9f * cave.swell);
+    return v;
+}
+
 void acoustics_mix(int16_t *out, int n)
 {
     if (silent)
@@ -68,8 +111,14 @@ void acoustics_mix(int16_t *out, int n)
     static float lp[2][3], rumble[2], drops[2];
     float peak = 0;
     for (int i = 0; i < n; i++) {
+        float want[3] = {rooms[is.kind][0], rooms[is.kind][1], rooms[is.kind][2]};
+        if (is.kind == ACOUSTICS_CAVE || is.kind == ACOUSTICS_HALL) {   /* a low passage is dull and short */
+            want[0] *= 0.75f + 0.45f * is.size;
+            want[1] -= 0.20f * (1 - is.size);
+            want[2] += 0.22f * (1 - is.size);
+        }
         for (int k = 0; k < 3; k++)
-            now_[k] += (rooms[is.kind][k] - now_[k]) * 4 * dt;
+            now_[k] += (want[k] - now_[k]) * 4 * dt;
         rain_ += (is.rain - rain_) * 1.5f * dt;
         walls_ += (is.walls - walls_) * 5 * dt;
         float in[2] = {out[2 * i] / 32768.0f, out[2 * i + 1] / 32768.0f}, add[2] = {0, 0};
@@ -101,9 +150,15 @@ void acoustics_mix(int16_t *out, int n)
             if (t > 6)
                 boom[k].loud = 0;
         }
+        cave.amt += ((is.kind == ACOUSTICS_CAVE ? 1.0f : 0.0f) - cave.amt) * 1.5f * dt;
+        float own = 0, side = 0;
+        if (cave.amt > 0.002f)
+            own = cave.amt * cave_sound(dt, &side);
+        for (int s = 0; s < 2; s++)
+            add[s] += own * (1 + (s ? side : -side));
         /* The echo of it all. */
         for (int s = 0; s < 2; s++) {
-            float feed = 0.5f * (in[s] + 0.5f * (in[0] + in[1])), wet = 0;
+            float feed = 0.5f * (in[s] + 0.5f * (in[0] + in[1])) + 3.0f * own, wet = 0;
             for (int k = 0; k < COMBS; k++) {
                 int len = comb_len[k] + 37 * s, at = comb_at[k] % len;
                 float v = comb[s][k][at];
@@ -134,7 +189,7 @@ void acoustics_mix(int16_t *out, int n)
             out[2 * i + s] = (int16_t)(v * 32767.0f);
         }
     }
-    int idle = rooms[is.kind][0] <= 0 && is.rain <= 0 && now_[0] < 0.0002f && rain_ < 0.0005f && peak < 1e-5f;
+    int idle = rooms[is.kind][0] <= 0 && is.rain <= 0 && now_[0] < 0.0002f && cave.amt < 0.003f && rain_ < 0.0005f && peak < 1e-5f;
     for (int k = 0; k < 3; k++)
         idle &= boom[k].loud <= 0;
     if (idle) {

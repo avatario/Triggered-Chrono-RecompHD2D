@@ -18,7 +18,8 @@ enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING,
        C_TUFT, C_TUFT2, C_TALL, C_FERN, C_BLOOM, C_BLOOM2, C_PEBBLE, C_PEBBLE2, C_SHROOM, C_SHROOM2, C_CAP, C_LEAF, C_BONES,
        C_RUBBLE, C_RUBBLE2, C_SCORPION, C_SCORPION2, C_RAT, C_RAT2, C_SLIME, C_SLIME2, C_BOT, C_BOT2, C_LIZARD, C_LIZARD2,
        C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_DRONE,
-       C_ANT, C_ANT2, C_GRUB, C_HILL, C_SPLAT, C_SPLAT2, C_DOT, C_TORCH, C_COUNT };
+       C_ANT, C_ANT2, C_GRUB, C_HILL, C_SPLAT, C_SPLAT2, C_DOT, C_TORCH, C_CRYSTAL, C_CRYSTAL2,
+       C_ROOT, C_ROOT2, C_PICK, C_COALS, C_BOOK, C_PAPER, C_CHALK, C_CHALK2, C_PILLAR, C_STUMP, C_HEAD, C_RIB, C_SKULL, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -99,10 +100,29 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_SPLAT2] = {{".1...11...", "...11121.1", ".1112211..", "111221121.", ".1121111..", "..12111.1.", "1..111....", "....1..1.."}},
     [C_DOT] = {{"1"}},
     [C_TORCH] = {{"k.....k", "kB.t.Bk", "kbBtBbk", ".kbBbk.", "..kbk..", "...b...", "..kbk..", "...k...", "...k..."}},
+    [C_CRYSTAL] = {{"......w.....", ".....wbk....", ".....wbk..w.", ".w...wbk.wbk", "wbk..wbk.wbk", "wbk.wwbkwbbk", "wbbkwbbkwbk.", ".wbkwbbkbbk.", ".wbbwbbkbk..", "..kkkkkkk..."}},
+    [C_CRYSTAL2] = {{"...w......", "..wbk.....", "..wbk..w..", "w.wbk.wbk.", "bkwbbkwbk.", "bbkbbkbbk.", ".kkkkkkk.."}},
+    [C_ROOT] = {{"..b....b..", "..bB...b..", "...b..bB..", "...bB.b...", "....bbB...", ".b...bb.b.", ".bB..b.bb.", "..b.bB.b..",
+                 "..bb.b.b..", "...b.b.B..", "...b..bb..", "..b...b...", "..k...b...", ".k.....k..", ".......k..", "......k..."}},
+    [C_ROOT2] = {{"b...b.", "bB..b.", ".b.bb.", ".bbB..", "..bb.b", "..b.bb", ".bB.b.", ".b..b.", ".b.b..", "b..b..", "k..k..", "...k.."}},
+    [C_PICK] = {{"..aaaA.......", ".a...bA......", "a.....bB.....", ".......bB....", "........bk...", ".............", "..bB.........", "...bbk......."}},
+    [C_COALS] = {{"......k......", "....k.bk.k...", "..bkkbBkkbk..", ".kbBkxbkkBbk.", "agkkkxkkXkkga", "ggkdkkdkkkdgg", ".gg.ggg.gg.g."}},
+    [C_BOOK] = {{"..tt.tt...", ".twwtwwt..", "twgwtwgwt.", "twwgtwwgt.", "xttttttttx", ".xxxxxxxx."}},
+    [C_PAPER] = {{".ttt.", "twgt.", "tggwt", ".twwt"}},
+    [C_CHALK] = {{"......2...", ".......2..", "2.2.22222.", ".......22.", "......2..."}},
+    [C_CHALK2] = {{"2.2.2.2..", "2.2.2.22.", "2.2.22...", "2.22..2..", "22.2.2...", "2.2.2.2.."}},
+    [C_PILLAR] = {{"...g..g....", "..gag.gg...", "..glagag.g.", "..glagagAk.", "..glagagAk.", "..glagagAk.", "..glagagAk.", "..glagagAk.",
+                   "..glagagAk.", "..glagagAk.", "..glagagAk.", "..glagagAk.", ".ggllaagAkk", ".galllaagAk", "gaallaagggk", "kkkkkkkkkkk"}},
+    [C_STUMP] = {{"....g......", "..g.ag.g...", "..glagag.k.", "..glagagAk.", ".ggllaagAkk", ".galllaagAk", "gaallaagggk", "kkkkkkkkkkk"}},
+    [C_HEAD] = {{"....gaag......", "..galllaagg...", ".gallllaaaAg..", ".allllaaaaAA..", "gaAAlaaAAaAAk.", "gaakkaakkgAAk.", "galaaalaaaAAk.", ".glaaalgaaAk..",
+                 ".ggaagggaAAk..", "..gaAAAAgAk...", ".Eggaaaggkk...", "EEeggggkkEee.."}},
+    [C_RIB] = {{"....wwlglww....", "..wwl.....lww..", ".wwl.......lwg.", ".wl.........lg.", "wl...........lg", "wl...........lg", "wl...........lg", "wl...........lg",
+                "wg...........gg", ".wg.........gg.", ".wg.........gg.", "..wg.......gg..", "..gg.......gg.."}},
+    [C_SKULL] = {{"...wwwwl......", "..wwwwwwll....", ".wwwwwwwwll...", ".wwkkwwkkwlg..", ".wwkkwwkkwlgg.", "..wwwkkwwllg..", "...wwwwwwlg...", "...lwlwlwg....", "...k.k.k.k...."}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
-static uint8_t atlas[160][128][4];
+static uint8_t atlas[256][128][4];
 
 const uint8_t *s3d_life_atlas(int *w, int *h)
 {
@@ -115,7 +135,7 @@ const uint8_t *s3d_life_atlas(int *w, int *h)
         {'x', {138, 70, 40}},  {'X', {190, 108, 58}},
     };
     *w = 128;
-    *h = 160;
+    *h = 256;
     for (int k = 0; k < C_COUNT && !art_w[C_COUNT - 1]; k++)
         for (int y = 0; y < 16 && art[k].row[y]; y++) {
             art_h[k] = y + 1;
@@ -859,6 +879,14 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
             float show = seen_ ? seen_(t_[0], t_[2] - t_[1]) : 1, a[3], c[3], q[3];
             for (int i = 0; i < 3; i++)
                 a[i] = 3.5f * v->right[i], c[i] = i == 1 ? 5.5f : 0, q[i] = t_[i] - (i == 1 ? 4.0f : i == 2 ? 1.6f : 0);
+            if (s->mood == CT_MOOD_CAVE) {
+                static const float ink[3][3] = {{0.45f, 1.25f, 1.45f}, {1.15f, 0.72f, 1.5f}, {0.55f, 1.45f, 0.95f}};
+                int small = k % 3 == 1;
+                for (int i = 0; i < 3; i++)
+                    a[i] = (small ? 5.0f : 6.0f) * v->right[i], c[i] = i == 1 ? small ? 4.5f : 6.5f : 0, q[i] = t_[i] + (i == 1 ? small ? 4.0f : 6.0f : 0);
+                picture(small ? C_CRYSTAL2 : C_CRYSTAL, q, a, c, show, ink[s->map_id % 3]);
+                continue;
+            }
             picture(C_TORCH, q, a, c, show, white);
         }
         draw_wild(s, v, light);

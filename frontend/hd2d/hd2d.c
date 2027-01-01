@@ -2440,24 +2440,39 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
     lamp_etc[j][1] = flame;
     lamp_etc[j][2] = 0;
 }
-static int torch_age;
+static int torch_age, crystals;
+static const uint8_t *below_px;   /* on its way to the GPU, some rows a frame */
+static int below_rows;
+static float sink_at[S3D_MAX_SINKS][3], sand_ink[3];
+static int n_sink;
 static float wear_at[24][5];
 static int n_wear;
 static void find_torches(const ct_scene *sc)   /* (a place may fade in: its colors come late) */
 {
-    if (stony(sc) < 1 || sc->front || sc->vista || sc->battle) {
+    crystals = sc->mood == CT_MOOD_CAVE && sc->rocky && !sc->lava && !sc->sand;
+    if ((stony(sc) < 1 && !crystals) || sc->front || sc->vista || sc->battle) {
         if (!sc->battle)
             s3d_no_torches();
         return;
     }
     if (torch_age < 121 && torch_age++ % 30 == 0) {
-        s3d_find_torches(sc);
+        if (crystals)
+            s3d_find_crystals(sc);
+        else
+            s3d_find_torches(sc);
         n_wear = s3d_wear(sc, sc->mood == CT_MOOD_HOT, wear_at, 24);
     }
 }
 static void light_lamps(const ct_scene *sc, const float *at)
 {
     find_torches(sc);
+    enum { SIDE = 8 * CT_SCENE_STRIDE, ROWS = SIDE / 16 };
+    if (below_px && below_rows < SIDE) {
+        bind_tex(0, g.s3.t_flow);
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, below_rows, SIDE, ROWS, GL_RGBA, GL_UNSIGNED_BYTE, below_px + 4 * SIDE * below_rows);
+        below_rows += ROWS;
+    } else if (below_px)
+        masonry[3] += (1 - masonry[3]) * 0.15f + 0.001f;
     float d[MAX_LAMPS];
     int fixed = 0;   /* (a burst's flash must not dim the room) */
     n_lit = 0;
@@ -2504,9 +2519,21 @@ static void light_lamps(const ct_scene *sc, const float *at)
             const float by[3] = {(float)o->x + 34 * sinf(way), g_ + 26, (float)o->y + g_ + 34 * cosf(way)}, warm[3] = {1.0f, 0.62f, 0.24f};
             add_lamp(d, 0, by, warm, 1.0f, 130, 0);
         }
+        for (int k = 0; k < n_sink && sc->sand; k++) {   /* light comes up from under the sand that sinks */
+            const float *q = sink_at[k], ember[3] = {1.0f, 0.66f, 0.26f};
+            float t = (float)(g.frame % 360000u) / 60.0f, gl = s3d_floor_at(sc, q[0], q[1]), by[3] = {q[0], gl + 7, q[1] + gl}, dx = by[0] - at[0], dz = by[2] - at[2];
+            add_lamp(d, 0.5f * (dx * dx + dz * dz), by, ember, 0.30f * g.s3.lamps * (0.82f + 0.13f * sinf(0.7f * t + 2.0f * (float)k) + 0.05f * sinf(3.9f * t)) * room_at(q[0], q[1]), 1.9f * q[2] + 30, 0);
+        }
         float fire_[3];
         for (int k = 0; s3d_torch(k, fire_); k++) {
             float dx = fire_[0] - at[0], dz = fire_[2] - at[2], t = (float)(g.frame % 360000u) / 60.0f, h = 1.9f * (float)k;
+            if (crystals) {   /* they glow, slowly more and less */
+                static const float ink[3][3] = {{0.25f, 0.85f, 1.0f}, {0.72f, 0.42f, 1.0f}, {0.35f, 1.0f, 0.62f}};
+                float by[3] = {fire_[0], fire_[1] + 9, fire_[2] + 6};
+                if (dx * dx + dz * dz < 420.0f * 420.0f)
+                    add_lamp(d, dx * dx + dz * dz, by, ink[sc->map_id % 3], g.s3.lamps * (0.72f + 0.14f * sinf(t * 0.9f + h)) * room_at(fire_[0], fire_[2] - fire_[1]), 92, 0);
+                continue;
+            }
             const float warm[3] = {1.0f, 0.60f, 0.24f};
             float by[3] = {fire_[0] + 1.1f * sinf(t * 2.9f + h) + 0.6f * sinf(t * 7.3f + 1.9f * h), fire_[1] + 6, fire_[2] + 7};
             if (dx * dx + dz * dz < 420.0f * 420.0f)
@@ -2830,7 +2857,7 @@ static float lightning(float storm, float L[3])
     return f < 0.01f ? 0 : storm * (f > 1 ? 1 : f);
 }
 
-static struct { int kind; float rain, walls, flash; long frame; } sound_ = {.frame = -1000};
+static struct { int kind; float rain, walls, flash; long frame;  float size, way_out; } sound_ = {.frame = -1000};
 static void sound_step(const ct_scene *sc, float flash)
 {
     static int out_wet;   /* it was a place with showers that one came in from */
@@ -2842,13 +2869,30 @@ static void sound_step(const ct_scene *sc, float flash)
     sound_.rain = out_wet && (home || (field && sc->sky)) ? shower : 0;
     sound_.walls = home ? 1.0f : 0.0f;
     sound_.flash = flash;
+    /* How big it is about one, and how near a way out. */
+    static uint32_t at_ = ~0u;
+    if (field && sc->cells && (at_ != sc->map_id || g.frame % 20 == 0)) {
+        int cx = (sc->camera_x + 128) >> 4, cy = (sc->camera_y + 112) >> 4, open = 0;
+        float near_ = 400;
+        for (int y = cy - 10; y <= cy + 10; y++)
+            for (int x = cx - 13; x <= cx + 13; x++)
+                if (x >= 0 && y >= 0 && x < sc->map_w && y < sc->map_h) {
+                    const ct_scene_cell *c = &sc->cells[y * CT_SCENE_MAX_CELLS + x];
+                    open += c->cls == CT_CELL_FLOOR;
+                    if (c->flags & CT_CELL_EVENT)
+                        near_ = fminf(near_, 16 * hypotf((float)(x - cx), (float)(y - cy)));
+                }
+        at_ = sc->map_id;
+        sound_.size = clampf((float)(open - 30) / 230.0f, 0, 1);
+        sound_.way_out = clampf(1.15f - near_ / 190.0f, 0, 1);
+    }
     sound_.frame = (long)g.frame;
 }
-int hd2d_sound(int *kind, float *rain, float *walls, float *flash)
+int hd2d_sound(int *kind, float *rain, float *walls, float *flash, float *size, float *way_out)
 {
     if ((long)g.frame - sound_.frame > 20)
         return 0;
-    *kind = sound_.kind, *rain = sound_.rain, *walls = sound_.walls, *flash = sound_.flash;
+    *kind = sound_.kind, *rain = sound_.rain, *walls = sound_.walls, *flash = sound_.flash, *size = sound_.size, *way_out = sound_.way_out;
     return 1;
 }
 
@@ -3124,10 +3168,13 @@ static void s3d_update(const ct_scene *sc)
             if (sc->lava)
                 wet = lava_map(sc);
             masonry[3] = 0;
-            if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && stony(sc) >= 1) {
+            below_px = NULL;
+            n_sink = 0;
+            if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
                 const uint8_t *under = s3d_below_map(sc, masonry);
-                if (under)
-                    wet = under, masonry[3] = 1;
+                below_px = under, below_rows = 0;
+                n_sink = under ? s3d_sinks(sink_at, sand_ink) : 0;
+                wet = NULL;
             }
             if (wet)
                 p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
@@ -3177,14 +3224,14 @@ static void s3d_update(const ct_scene *sc)
             if (g.s3.fx < 1.5f)   /* (2: only the art's out, to see that) */
                 s3d_fx_flame(f, f->on * room_at(f->px, f->py), p.stretch);
         s3d_flame own = {.w = 7, .h = 11, .col = {1.0f, 0.62f, 0.26f}, .on = 1, .kind = CT_LAMP_FIRE, .there = 1, .seen = 1};
-        for (int k = 0; p.fx && g.s3.fx < 1.5f && s3d_torch(k, own.at); k++) {
+        for (int k = 0; p.fx && !crystals && g.s3.fx < 1.5f && s3d_torch(k, own.at); k++) {
             own.seed = 0.37f * (float)k, own.px = own.at[0], own.py = own.at[2] - own.at[1], own.ground = 0;
             s3d_fx_flame(&own, room_at(own.px, own.py), p.stretch);
         }
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
-        if (sc->overlay_w && sc->layer[2].present && sc->layer[2].tiles &&
+        if (sc->overlay_w && !sc->sand && sc->layer[2].present && sc->layer[2].tiles &&
             CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && (sc->vapor == CT_VAPOR_LIGHTS || (!painted_shade(sc) && (!sc->vapor || (falling(sc) && !weather_on()))))) {
             fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
@@ -3347,11 +3394,24 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform4f(U(P, "uWindow"), !world && g.s3.lamps > 0 ? (float)sc->window[0] : 0.0f, sc->window[1], sc->window[2], sc->window[3]);
     p_glUniform1f(U(P, "uSun"), s3d_stage_sun(time));
     p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
-    p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world ? 0.0f : masonry[3], sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, 0.0f);
+    p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world || masonry[3] <= 0 ? 0.0f : 1.0f, sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, masonry[3]);
+    p_glUniform4f(U(P, "uRock"), world ? 0.0f : (float)sc->rocky / 255.0f * a, sc->mood == CT_MOOD_CAVE ? 1.0f : 0.0f, sc->sky ? 1.0f : 0.0f, 0.0f);
+    static float lo_, hi_;
+    static uint32_t h_map = ~0u, h_gen;
+    if (!world && sc->rocky && (h_map != sc->map_id || h_gen != sc->map_generation))
+        s3d_heights(sc, &lo_, &hi_), h_map = sc->map_id, h_gen = sc->map_generation;
+    p_glUniform2f(U(P, "uDeep"), lo_, hi_);
+    static const float moss[3][3] = {{0.10f, 0.62f, 0.80f}, {0.16f, 0.40f, 0.95f}, {0.10f, 0.75f, 0.55f}};
+    const float *mo = moss[sc->map_id % 3];
+    p_glUniform3f(U(P, "uMoss"), mo[0], mo[1], mo[2]);
+    p_glUniform4f(U(P, "uSand"), sand_ink[0], sand_ink[1], sand_ink[2], !world && sc->sand && masonry[3] > 0 ? masonry[3] * a : 0.0f);
+    p_glUniform1i(U(P, "uSinks"), world ? 0 : n_sink);
+    if (n_sink && !world)
+        p_glUniform3fv(U(P, "uSink"), n_sink, sink_at[0]);
     p_glUniform2f(U(P, "uMapSize"), 16.0f * (float)sc->map_w, 16.0f * (float)sc->map_h);
     float we[8][3] = {{0}}, wh[8][3] = {{0}};   /* the nearest of the worn places */
     int nw = 0;
-    for (int k = 0; !world && stony(sc) >= 1 && k < n_wear && nw < 8; k++) {
+    for (int k = 0; !world && (stony(sc) >= 1 || crystals) && k < n_wear && nw < 8; k++) {
         const float *q = wear_at[k];
         int set = g.s3.look[0] != 0 || g.s3.look[1] != 0;
         float mx = set ? g.s3.look[0] : (float)sc->camera_x + 128, my = set ? g.s3.look[1] : (float)sc->camera_y + 112;

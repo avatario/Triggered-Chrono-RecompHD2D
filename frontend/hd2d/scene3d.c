@@ -410,6 +410,68 @@ int s3d_rooms(const ct_scene *s, uint8_t *label)
     return rooms > 1 || spare ? rooms : 0;
 }
 
+static float sinks[S3D_MAX_SINKS][3], sand_col[3];
+static int n_sinks;
+/* Sand: what has the hue of the commonest color there, with more of it all
+   round. Where it lies dark it sinks. */
+static void find_sand(const ct_scene *s, uint8_t *out, int W, int H)
+{
+    enum { S = 8 * CT_SCENE_STRIDE };
+    static uint32_t count[32768];
+    static uint8_t is[S][S], cell[S / 16][S / 16];
+    int best = 0;
+    memset(count, 0, sizeof count);
+    memset(is, 0, sizeof is);
+    memset(cell, 0, sizeof cell);
+    for (int y = 1; y < H; y += 3)
+        for (int x = 1; x < W; x += 3) {
+            int c = s3d_color_at(s, x, y);
+            if (c > 0 && (c & 31) > (c >> 10 & 31) + 3)
+                best = ++count[c] > count[best] ? c : best;
+        }
+    float l = 0;
+    for (int k = 0; k < 3; k++)
+        sand_col[k] = (float)(best >> (5 * k) & 31) / 31.0f, l += sand_col[k] * sand_col[k];
+    l = sqrtf(l);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int c = s3d_color_at(s, x, y);
+            float v[3] = {(float)(c & 31) / 31.0f, (float)(c >> 5 & 31) / 31.0f, (float)(c >> 10 & 31) / 31.0f};
+            float m = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), dot = c > 0 ? (v[0] * sand_col[0] + v[1] * sand_col[1] + v[2] * sand_col[2]) / (m * l + 1e-4f) : 0;
+            is[y][x] = (uint8_t)(dot > 0.982f && m > 0.48f * l && m < 1.3f * l ? m < 0.80f * l ? 2 : 1 : 0);
+        }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int n = 0, all = 0;
+            for (int j = -4; j <= 4; j += 2)
+                for (int i = -4; i <= 4; i += 2)
+                    if (x + i >= 0 && y + j >= 0 && x + i < W && y + j < H)
+                        n += is[y + j][x + i] != 0, all++;
+            if (is[y][x] && 10 * n > 7 * all)
+                out[4 * (y * S + x)] = 180;
+            cell[y / 16][x / 16] = (uint8_t)(cell[y / 16][x / 16] + (is[y][x] == 2 && 10 * n > 7 * all && !((x | y) & 1)));   /* (of 64) */
+        }
+    for (int y = 0; y < H / 16; y++)
+        for (int x = 0; x < W / 16; x++) {
+            if (cell[y][x] < 24 || n_sinks == S3D_MAX_SINKS)
+                continue;
+            int todo[400], n = 0, got = 0;
+            float cx = 0, cy = 0;
+            todo[n++] = y * 64 + x, cell[y][x] = 0;
+            while (n && got < 380) {
+                int a = todo[--n], u = a % 64, v = a / 64;
+                cx += 16.0f * (float)u + 8, cy += 16.0f * (float)v + 8, got++;
+                for (int j = -2; j <= 2; j++)   /* (past what stands in the middle) */
+                    for (int i = -2; i <= 2; i++)
+                        if (u + i >= 0 && v + j >= 0 && u + i < W / 16 && v + j < H / 16 && cell[v + j][u + i] >= 12 && n < 399)
+                            cell[v + j][u + i] = 0, todo[n++] = (v + j) * 64 + u + i;
+            }
+            if (got < 3)
+                continue;
+            sinks[n_sinks][0] = cx / (float)got, sinks[n_sinks][1] = cy / (float)got;
+            sinks[n_sinks++][2] = fmaxf(22, fminf(9.5f * sqrtf((float)got), 64));
+        }
+}
 const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
 {
     enum { S = 8 * CT_SCENE_STRIDE, T_ = S / 8 };
@@ -417,8 +479,13 @@ const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
     static int todo[S * S];
     static float near_[2][T_][T_];
     uint16_t vc;
-    if (!s->cells || !s3d_void_color(s, &vc) || s->map_w * 16 > S || s->map_h * 16 > S)
+    if (!s->cells || s->map_w * 16 > S || s->map_h * 16 > S)
         return NULL;
+    if (!s3d_void_color(s, &vc)) {
+        if (!s->sand)
+            return NULL;
+        vc = 0x8000;   /* (no such color) */
+    }
     int W = 16 * s->map_w, H = 16 * s->map_h, n = 0;
     memset(is, 2, sizeof is);
     for (int y = 0; y < H / 16; y++)
@@ -460,7 +527,8 @@ const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
                 is[v][u] = 2, todo[n++] = v * S + u;
         }
     }
-    if (!open)
+    n_sinks = 0;
+    if (!open && !s->sand)
         return NULL;
     for (int y = 0; y < T_; y++)
         for (int x = 0; x < T_; x++)
@@ -497,7 +565,15 @@ const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
         }
     for (int k = 0; k < 3; k++)
         stone[k] = sum[k] / count;
+    if (s->sand)
+        find_sand(s, out, W, H);
     return out;
+}
+int s3d_sinks(float sink[S3D_MAX_SINKS][3], float color[3])
+{
+    memcpy(sink, sinks, sizeof sinks);
+    memcpy(color, sand_col, sizeof sand_col);
+    return n_sinks;
 }
 
 int s3d_off_floor(const ct_scene *s, int x, int y)
@@ -2121,7 +2197,10 @@ int s3d_wear(const ct_scene *s, int bloody, float out[][5], int max)
         if (!room)
             continue;
         int blood = bloody && n % 4 == 1;
+        int pool = s->mood == CT_MOOD_CAVE && !(n & 1) && !s->sand;
         float a[5] = {X, Y, blood ? 11.0f + (float)(r >> 28) * 0.6f : 15.0f + (float)(r >> 28), blood ? CT_WEAR_BLOOD : CT_WEAR_BROKEN, (float)(r >> 24) / 256.0f};
+        if (pool)   /* (water finds the low places of a cave) */
+            a[2] = 30 + 1.6f * (float)(r >> 28), a[3] = CT_WEAR_FLOOD;
         memcpy(out[n++], a, sizeof a);
     }
     return n;
@@ -2170,6 +2249,33 @@ static int torch_wall(const ct_scene *s, int l, int x, int y)   /* tile (x, y), 
     if (by_row / (float)n - sum * sum > 0.42f * (sq / (float)n - sum * sum))   /* (bands right across: steps) */
         return 0;
     return bright < 2 && dark * 2 < n && sq / (float)n - sum * sum < 0.05f;
+}
+int s3d_find_crystals(const ct_scene *s)
+{
+    n_torches = 0;
+    if (!shaped || s->mode != CT_SCENE_FIELD || !s->cells)
+        return 0;
+#define FLOOR(x, y) (s->cells[(y) * CT_SCENE_MAX_CELLS + (x)].cls == CT_CELL_FLOOR)
+    for (int y = 2; y < s->map_h - 1; y++)
+        for (int x = 1; x < s->map_w - 1 && n_torches < 24; x++) {
+            uint32_t r = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ (s->map_id * 83492791u);
+            r = (r ^ r >> 13) * 1274126177u;
+            if (r >> 31 || !FLOOR(x, y) || FLOOR(x, y - 1) || FLOOR(x, y - 2))
+                continue;
+            float X = 16.0f * (float)x + 8, Y = 16.0f * (float)y + 5, near_ = 1e9f;
+            for (int k = 0; k < n_torches; k++)
+                near_ = fminf(near_, hypotf(torches[k][0] - X, torches[k][2] - torches[k][1] - Y));
+            for (int k = 0; k < s->n_lamps; k++)
+                near_ = fminf(near_, hypotf((float)s->lamp[k].x - X, (float)(s->lamp[k].y + 20) - Y) + 20);
+            for (int k = 0; k < s->n_chests; k++)
+                near_ = fminf(near_, 4 * hypotf((float)s->chest[k].x + 8 - X, (float)s->chest[k].y + 8 - Y));
+            if (near_ < 112)
+                continue;
+            float *t = torches[n_torches++];
+            t[0] = X, t[1] = s3d_floor_at(s, X, Y), t[2] = Y + t[1];
+        }
+#undef FLOOR
+    return n_torches;
 }
 int s3d_find_torches(const ct_scene *s)
 {
@@ -2252,6 +2358,11 @@ static void build_shaped(build_ctx *c)
     memset(top_h, 0, sizeof top_h);
     memset(grass_laid, 0, sizeof grass_laid);
     memset(water_kind, 0, sizeof water_kind);
+    float void_low = 0;
+    for (int v = 0; v <= H && have_terrain; v++)
+        for (int u = 0; u <= W; u++)
+            void_low = ter_h[v][u] < void_low ? ter_h[v][u] : void_low;
+    void_low -= 1;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int ground = 0;
@@ -2315,6 +2426,21 @@ static void build_shaped(build_ctx *c)
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
                         top_h[y + p->h / 8][x] = p->h;
                 }
+            }
+            if (have_terrain && s->rocky && !s->sky) {
+                /* The dark between caves: a ground far enough down to hide
+                   nothing, for what the shader shows in it. */
+                int l = tile_empty(s, layer_of(s, 0), layer_of(s, 0)->tiles[0]);
+                const ct_scene_layer *D = layer_of(s, l);
+                float c4[4][3];
+                for (int j = 0; j < 4; j++) {
+                    c4[j][0] = 8.0f * (float)(x + (j & 1));
+                    c4[j][1] = void_low;
+                    c4[j][2] = 8.0f * (float)(y + (j >> 1)) + void_low;
+                }
+                s3d_emit_corners(c->m, c4, pack(D, D->tiles[0], S3D_N_UP, S3D_OPAQUE), 0, 0);
+                if (ter_void[y][x])
+                    continue;
             }
             if (ground || (!spots[0][y][x].kind && !spots[1][y][x].kind && !(have_terrain && sky_low[y][x])))
                 continue;
@@ -3005,6 +3131,15 @@ float s3d_ground(const ct_scene *s, int k)
     return was[k].h;
 }
 
+void s3d_heights(const ct_scene *s, float *lo, float *hi)
+{
+    *lo = 0, *hi = 1;
+    for (int y = 0; have_terrain && y <= 2 * s->map_h; y++)
+        for (int x = 0; x <= 2 * s->map_w; x++) {
+            *lo = ter_h[y][x] < *lo ? ter_h[y][x] : *lo;
+            *hi = ter_h[y][x] > *hi ? ter_h[y][x] : *hi;
+        }
+}
 float s3d_floor_at(const ct_scene *s, float x, float y)
 {
     return ctx_ok && shaped ? ground_at(s, x, y) : 0.0f;

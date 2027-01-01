@@ -93,6 +93,14 @@ float shaftAt(vec3 p, float time)
         vec2 q = p.xz - uShaft[k].xz - uShaftDir.xz / uShaftDir.y * h;
         if (dot(q, q) > 9.0 * r * r)
             continue;
+        if (uShaftAmt[k].w < 0.0) {   // through a crack: long or round, torn, and it stands still
+            float c_ = uShaftAmt[k].y, w_;
+            q = mat2(cos(c_), -sin(c_), sin(c_), cos(c_)) * q / vec2(1.0, -uShaftAmt[k].w);
+            w_ = atan(q.y, q.x);
+            float e = length(q) / r * (1.0 + uShaftAmt[k].z * (0.5 * sin(2.0 * w_ + 3.0 * c_) + 0.3 * sin(3.0 * w_ - 5.0 * c_) + 0.2 * sin(7.0 * w_ + c_)));
+            sum += smoothstep(1.15, 0.45, e) * uShaftAmt[k].x;
+            continue;
+        }
         float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
         if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
             vec2 s = abs(q) / vec2(2.4 * r, 1.1 * r);

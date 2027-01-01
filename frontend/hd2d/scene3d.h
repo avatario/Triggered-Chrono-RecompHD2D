@@ -177,12 +177,18 @@ int s3d_rooms(const ct_scene *s, uint8_t *label);
    room for one, not near a lamp. Found again whenever asked; s3d_torch: the
    k-th one's flame, 0: no more. */
 int s3d_find_torches(const ct_scene *s);
+void s3d_heights(const ct_scene *s, float *lo, float *hi);   /* of its ground */
+int s3d_find_crystals(const ct_scene *s);   /* instead, in a cave: clusters at the foot of its walls */
 int s3d_torch(int k, float at[3]);
 void s3d_no_torches(void);
 /* The worn places of its floors: the scene's own, and broken ones (and old
    blood, where bloody) where there is room for them, always the same in the
    same place. out: x, y, reach, kind, seed; how many. */
 int s3d_wear(const ct_scene *s, int bloody, float out[][5], int max);
+/* Where a place's sand sinks away (x, y, reach), and its color; how many.
+   s3d_below_map, asked before, holds which of its ground is sand: r 180. */
+#define S3D_MAX_SINKS 6
+int s3d_sinks(float sink[S3D_MAX_SINKS][3], float color[3]);
 const uint8_t *s3d_below_map(const ct_scene *s, float stone[3]);
 
 /* Whether map px (x, y) is in the void just south of a room's floor, where
