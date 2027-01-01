@@ -2444,6 +2444,7 @@ static int torch_age, crystals;
 static const uint8_t *below_px;   /* on its way to the GPU, some rows a frame */
 static int below_rows;
 static int n_shafts;   /* (hd2d_sunlight.h) */
+static int no_water;
 static float sink_at[S3D_MAX_SINKS][3], sand_ink[3];
 static int n_sink;
 static float wear_at[24][5];
@@ -3211,6 +3212,7 @@ static void s3d_update(const ct_scene *sc)
             if (sc->lava)
                 wet = lava_map(sc);
             masonry[3] = 0;
+            no_water = 0;
             below_px = NULL;
             n_sink = 0;
             if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
@@ -3218,6 +3220,7 @@ static void s3d_update(const ct_scene *sc)
                 below_px = under, below_rows = 0;
                 n_sink = under ? s3d_sinks(sink_at, sand_ink) : 0;
                 wet = NULL;
+                no_water = 1;   /* (its texture tells of the dark below here) */
             }
             if (wet)
                 p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
@@ -3383,7 +3386,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         at[j] = k;
     }
     p_glUniform4f(U(P, "uSky"), !world && sc->sky ? (s3d_air_now() == AIR_CLOUDS ? 0.80f : 0.30f) * a * g.s3.clouds : 0.0f,
-                  (float)(g.frame % 360000u) / 60.0f, a * g.s3.water, a * g.s3.lava);
+                  (float)(g.frame % 360000u) / 60.0f, !world && no_water ? 0.0f : a * g.s3.water, a * g.s3.lava);
     /* (molten ground goes on past a place's edges: emit_beyond) */
     int shut = !world && !sc->vista && !sc->lava && sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0;
     p_glUniform4f(U(P, "uArea"), sc->area[0], sc->area[1], shut ? sc->area[2] : 0.0f, sc->area[3]);
