@@ -67,6 +67,7 @@ vec3 classColor(float c)
     return vec3(1.0, 1.0, 1.0);               // UI
 }
 
+uniform float uOne;          // the whole place in one pure color, 0-1: that color glares less
 uniform vec2 uCurve;         // the 3D view: how steep its tones are, and about which (0: as they are)
 
 vec3 grade(vec3 c, vec2 uv)
@@ -74,6 +75,9 @@ vec3 grade(vec3 c, vec2 uv)
     // Exposure, then a soft shoulder: identity below 0.7 (blacks stay
     // black), highlights roll off smoothly instead of clipping.
     c *= uGrade.y;
+    float most = max(c.r, max(c.g, c.b)), mid = c.r + c.g + c.b - most - min(c.r, min(c.g, c.b));
+    float one = uOne * (1.0 - smoothstep(0.06, 0.30, mid / max(most, 0.001)));
+    c *= 1.0 - 0.36 * one;
     const float k = 0.7;
     vec3 over = max(c - k, 0.0);
     c = min(c, vec3(k)) + (1.0 - k) * (1.0 - exp(-over / (1.0 - k)));
@@ -89,7 +93,7 @@ vec3 grade(vec3 c, vec2 uv)
     }
     // Saturation.
     float l = luma(c);
-    c = mix(vec3(l), c, uGrade.z);
+    c = mix(vec3(l), c, mix(uGrade.z, 1.0, one));
     // Split toning: tint the shadows and the highlights.
     float t = smoothstep(0.0, 1.0, l);
     c *= mix(uShadowTint, uHighTint, t) * uGrade2.y + vec3(1.0 - uGrade2.y);

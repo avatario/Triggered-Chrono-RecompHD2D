@@ -411,6 +411,7 @@ static const char *const preset_names[HD2D_PRESETS] = {"off",  "subtle", "hd2d",
 
 static int cur_preset = HD2D_FULL, debug_view, aspect_mode, timing;
 /* Eased across frames by hd2d_render (scene brightness, ground share). */
+static float one_color;   /* how far a fight's place is all in one pure color, 0-1 */
 static float low_light;   /* how dark a place is as a whole, 0-1: its middle tone lies lower */
 static float dark_amt = 0.5f, field_amt = 1.0f;
 
@@ -1647,6 +1648,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     p_glUniform4f(U(pf, "uRect"), (float)px, (float)py, (float)pw, (float)ph);
     p_glUniform2f(U(pf, "uOut"), (float)ow, (float)oh);
     p_glUniform1i(U(pf, "uFlip"), offscreen ? 0 : 1);
+    p_glUniform1f(U(pf, "uOne"), threeD ? one_color : 0.0f);
     p_glUniform4f(U(pf, "uGrade"), s->bloom, s->exposure, s->saturation, s->vignette);
     p_glUniform4f(U(pf, "uGrade2"), s->grain, s->split, s->contrast, (float)s->effects);
     p_glUniform2f(U(pf, "uCurve"), threeD ? 1.50f - 0.20f * low_light : 0.0f, 0.34f - 0.17f * low_light);
@@ -2238,6 +2240,7 @@ static void math_update(const ct_scene *sc)
     uint8_t *out = math_out;
     static float d[H][W][4];   /* what is added, and the part of the place's own light that stays */
     math_on = 0;
+    one_color = 0;
     if (!math_shown || !math_px || !math_mem)
         return;
     /* (Out of a fight: a light laid over part of the place, one color inside
@@ -2259,6 +2262,17 @@ static void math_update(const ct_scene *sc)
             tile += ((c & 31) + (c >> 5 & 31) + (c >> 10 & 31)) * 255.0 / 31.0;
         }
     }
+    /* All the place in one pure color (a spell's red sky): the light and the
+       grade, made for a place of many, would have it glare. */
+    int pure = 0, place = 0;
+    for (int i = 0; i < W * H && !beam; i += 5) {
+        uint16_t c = math_mem->cgram[math_px[i].cidx];
+        int r = c & 31, v = c >> 5 & 31, b = c >> 10 & 31, hi = r > v ? r > b ? r : b : v > b ? v : b, mid = r + v + b - hi;
+        if (!math_px[i].flags || math_px[i].flags & SCHED_PROV_OBJ || (math_px[i].layer & 7) > 1 || hi < 5)
+            continue;
+        place++, pure += mid * 12 < hi;
+    }
+    one_color = place > 400 ? clampf(((float)pure / (float)place - 0.5f) / 0.2f, 0, 1) : 0;
     if (some < 64)
         return;
     if (beam) {

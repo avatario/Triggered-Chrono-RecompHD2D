@@ -1733,6 +1733,9 @@ void main()
     if (uMathAmt > 0.0) {
         vec4 f = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));   // a: the light a spot keeps (0.5: none; under it, turned to its opposite)
         f.a = clamp((f.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+        vec2 out_ = max(-sp, sp - 1.0);   // (a shape ends with the picture; what tints all of it goes on)
+        float off = smoothstep(0.0, 0.05, max(out_.x, out_.y)) * (1.0 - smoothstep(0.3, 0.6, f.a));
+        f = mix(f, vec4(vec3(0.502), 1.0), off);
         vec3 m = (f.rgb * 2.0 - 1.004) * uMathAmt;
         m *= step(vec3(0.012), abs(m));
         if (obj && uFight > 0.0 && (vTile & (1u << 31)) != 0u && f.a > 0.5)   // S3D_SUNK

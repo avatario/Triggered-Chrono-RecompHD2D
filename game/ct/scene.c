@@ -797,6 +797,9 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                 char_of[c] = (int8_t)(k + 1), set_of[k] = (uint8_t)(pal + 1);
             else if ((n > 1 || pal == 4) && learned >= 0 && on[learned])
                 k = learned;
+            int set = out->oam[2 * e + 1] >> 9 & 7;
+            if (k >= 3 && k < FIGHTERS && !made && c < 0x100 && set >= 5 && on[set - 5])
+                k = set - 5;   /* (the party's three each have their own colors, whoever they stand on) */
             ct_scene_object *o = &out->object[k];
             if (o->n_pieces < CT_SCENE_MAX_PIECES)
                 o->piece[o->n_pieces++] = (uint8_t)e;
@@ -813,9 +816,14 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     int plain = dim * 3 >= bright * 2;
     for (int k = 0; k < FIGHTERS; k++) {
         ct_scene_object *o = &out->object[k];
-        int flash = o->n_pieces > 0;
-        for (int j = 0; j < o->n_pieces; j++)
-            flash &= (out->oam[2 * o->piece[j] + 1] >> 9 & 7) == 4;
+        int flash = 0;   /* (a loose piece or two may keep its own colors) */
+        int own = 0;   /* (nor who stands on it, who counts as a part of it then) */
+        for (int j = 0; j < o->n_pieces; j++) {
+            int pal = out->oam[2 * o->piece[j] + 1] >> 9 & 7;
+            flash += pal == 4;
+            own += pal == 4 || k < 3 || pal < 5;
+        }
+        flash = flash && (flash == o->n_pieces || (set_of[k] && flash * 4 >= own * 3));
         o->fx = flash && !set_of[k] ? CT_FX_SHINE : CT_FX_NONE;
         o->hit = flash && plain ? set_of[k] : 0;
     }
