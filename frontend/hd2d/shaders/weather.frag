@@ -28,6 +28,31 @@ float noise2(vec2 p)
     return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 }
 
+// The sun through the windows (rays.frag).
+uniform int uWins;
+uniform vec4 uWin[8];
+uniform float uWinZ[8];
+uniform vec3 uBeam;
+float beamAt(vec3 p)
+{
+    float sum = 0.0;
+    for (int k = 0; k < 8; k++) {
+        if (k >= uWins)
+            break;
+        float s = (p.z - uWinZ[k]) / uBeam.z;
+        if (s < 0.5)
+            continue;
+        vec2 q = p.xy - uBeam.xy * s;
+        vec4 w = uWin[k];
+        float soft = 0.6 + 0.03 * s;   // the sun is no point: edges blur with the way
+        vec2 lo = smoothstep(vec2(-soft), vec2(soft), q - w.xz), hi = smoothstep(vec2(-soft), vec2(soft), w.yw - q);
+        vec2 bar = abs(q - 0.5 * (w.xz + w.yw));   // its cross bars
+        float open = smoothstep(0.3, 1.0 + soft, bar.x) * smoothstep(0.3, 1.0 + soft, bar.y);
+        sum += lo.x * lo.y * hi.x * hi.y * mix(open, 1.0, clamp(s / 160.0, 0.0, 0.7)) * exp(-s / 110.0);
+    }
+    return min(sum, 1.0);
+}
+
 void main()
 {
     int kind = int(vWhat.x + 0.5);
@@ -76,6 +101,14 @@ void main()
         vec3 to = uLampPos[k] - vWorld;
         float d = length(to) / uLampEtc[k].x;
         lit += uLampCol[k] * 0.7 * max(1.0 - d, 0.0) * max(1.0 - d, 0.0);
+    }
+    if (kind == 5 && uWins > 0) {   // dust: hardly there, but for where the sun comes in
+        float b = beamAt(vWorld);
+        if (b > 0.02) {
+            oLit = vec4(vec3(1.0, 0.88, 0.60) * min(a * 3.4 * b, 0.8) * uAir.x, 0.0);
+            return;
+        }
+        a *= 0.8;
     }
     oLit = vec4(min(col * lit, vec3(0.94)) * uAir.x * a, a);
 }

@@ -69,6 +69,43 @@ float beamAt(vec3 p)
     return min(sum, 1.0);
 }
 
+// A light of the place's own, from high above (hd2d_sunlight.h): each where it
+// meets the floor and how wide; how strong, its beat, 1: through a grate, 1: a lamp's.
+uniform int uShafts;
+uniform vec4 uShaft[4], uShaftAmt[4];
+uniform vec3 uShaftDir, uShaftCol;
+float shaftAt(vec3 p, float time)
+{
+    float sum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        if (k >= uShafts)
+            break;
+        if (uShaftAmt[k].w > 1.5) {   // a thin sheet of light from a small machine, to and fro
+            vec2 to = p.xz - uShaft[k].xz, way = vec2(cos(uShaftAmt[k].y), sin(uShaftAmt[k].y));
+            float down = uShaft[k].y + uShaft[k].w - p.y, lean = uShaftAmt[k].z;
+            if (down < 2.0)
+                continue;
+            float off = abs(dot(to, way) - lean * down) / sqrt(1.0 + lean * lean), wide = abs(dot(to, vec2(-way.y, way.x))) / (0.85 * down);
+            sum += (0.0 * exp(-off * off * 3.2) + 0.16 * exp(-off * off * 0.05)) * smoothstep(1.0, 0.86, wide) * uShaftAmt[k].x;
+            continue;
+        }
+        float h = max(p.y - uShaft[k].y, 0.0), r = uShaft[k].w * (uShaftAmt[k].w > 0.5 ? max(1.0 - h / 150.0, 0.1) : 1.0 - 0.0016 * h);
+        vec2 q = p.xz - uShaft[k].xz - uShaftDir.xz / uShaftDir.y * h;
+        if (dot(q, q) > 9.0 * r * r)
+            continue;
+        float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
+        if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
+            vec2 s = abs(q) / vec2(2.4 * r, 1.1 * r);
+            in_ = smoothstep(1.0, 0.8, s.x) * smoothstep(1.0, 0.7, s.y) * smoothstep(0.12, 0.34, abs(fract(q.x / (0.95 * r)) - 0.5) * 1.6);
+        } else {
+            d *= uShaftAmt[k].w > 0.5 ? 1.0 : 1.0 + 0.16 * sin(3.0 * way + b) + 0.09 * sin(5.0 * way - 2.0 * b + 0.3 * time);
+            in_ = smoothstep(1.05, 0.55, d);
+        }
+        sum += in_ * uShaftAmt[k].x;
+    }
+    return min(sum, 1.0);
+}
+
 void main()
 {
     oMat = vec4(0.0);
@@ -103,6 +140,17 @@ void main()
         for (int k = 0; k < N; k++)
             air += beamAt(a + st * (float(k) + 0.5));
         sum += vec3(1.0, 0.85, 0.58) * air / float(N) * uAir.y;
+    }
+    if (uShafts > 0) {   // with the dust that floats in them
+        float air = 0.0, wt = clamp((110.0 - uEye.y) / min(dir.y, -0.05), 0.0, w);
+        vec3 b0 = uEye + dir * wt, bs = (end - b0) / float(N);
+        for (int k = 0; k < N; k++) {
+            vec3 p = b0 + bs * (float(k) + 0.5);
+            float s = shaftAt(p, uAir.w);
+            if (s > 0.004)
+                air += s * (0.55 + 0.9 * noise2(p.xz / 9.0 + vec2(p.y / 11.0 - 0.25 * uAir.w, 0.1 * uAir.w)));
+        }
+        sum += uShaftCol * air / float(N) * 0.8;
     }
     // Round every lamp a glow: the light its air sends this way, summed
     // along the line of sight (1 / distance squared has a closed form).

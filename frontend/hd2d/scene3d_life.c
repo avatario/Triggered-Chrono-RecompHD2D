@@ -17,7 +17,7 @@ enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING,
        C_LONG_TAIL, C_LONG, C_LONG_TAIL2, C_LONG2, C_HORNED, C_HORNED2, C_RUNNER, C_RUNNER2, C_SWIMMER,
        C_TUFT, C_TUFT2, C_TALL, C_FERN, C_BLOOM, C_BLOOM2, C_PEBBLE, C_PEBBLE2, C_SHROOM, C_SHROOM2, C_CAP, C_LEAF, C_BONES,
        C_RUBBLE, C_RUBBLE2, C_SCORPION, C_SCORPION2, C_RAT, C_RAT2, C_SLIME, C_SLIME2, C_BOT, C_BOT2, C_LIZARD, C_LIZARD2,
-       C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_COUNT };
+       C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_DRONE, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -89,6 +89,7 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_OWL] = {{".tBt.", "twBwt", "tBoBt", "BtBtB", "BBtBB", "tBtBt", ".BtB.", ".bBb.", ".t.t."}},
     [C_FLIT_WING] = {{"cccccc.", "ccccccc", ".......", "ccccccc", ".ccccc."}},
     [C_FLIT] = {{"3", "1", "1", "2", "2", "1", "2", "1", "2"}},
+    [C_DRONE] = {{"l.........l", "kll.....llk", "..kkaaakk..", ".kalaaaaAk.", "kaaakkkaaAk", "kAaakrkaAAk", ".kAAkkkAAk.", "..kkAAAkk..", "....kkk...."}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
@@ -152,6 +153,9 @@ static void find_wild(const ct_scene *s);
 static void step_wild(const ct_scene *s, float dt);
 static int bits_age;
 static float rnd(void);
+static void air_reset(void);
+static int dusty(const ct_scene *s, float x, float z, float *col);
+static void step_air(const ct_scene *s, float dt);
 static uint32_t life_map = ~0u, life_mode, rnd_ = 0x2545F491u;
 static float dry = 1, clock_, look[3], reach_, calm;   /* calm 0: a fight */
 static const ct_scene *now;
@@ -262,7 +266,11 @@ static void find_homes(const ct_scene *s)
             }
         }
         if (has & CT_LIFE_DRIPS && h % 9 == 0)
-            settle(H_DRIP, px, py, 90);
+            {
+                float c_[3];
+                if (!dusty(s, (float)px, (float)py, c_))   /* (sand drinks it) */
+                    settle(H_DRIP, px, py, 90);
+            }
         if (has & (CT_LIFE_MICE | CT_LIFE_CRAWLERS) && wall) {
             int e = x;
             while (e + 1 < s->map_w && e < x + 8 && floor_cell(s, e + 1, y) && blocked(s, e + 1, y - 1))
@@ -440,6 +448,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         calm = s->battle ? 0.0f : 1.0f;
         find_homes(s);
         find_wild(s);
+        air_reset();
         bits_age = 0;
         n_dinos = 0;
         if (s->mode == CT_SCENE_WORLD && s->life & CT_LIFE_DINOSAURS)
@@ -448,6 +457,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
     if (bits_age < 91 && bits_age++ % 30 == 0)   /* (a place may fade in: its colors come late) */
         find_clutter(s);
     step_wild(s, dt);
+    step_air(s, dt);
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
     int world = s->mode == CT_SCENE_WORLD;
     uint32_t has = s->life;
@@ -654,6 +664,7 @@ static float near_of(const home *h)
 
 #include "scene3d_clutter.h"
 #include "scene3d_wild.h"
+#include "scene3d_air.h"
 
 static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
 {
@@ -794,7 +805,9 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
     if (!world) {
         draw_clutter(s, v);
         draw_wild(s, v, light);
+        draw_drones(v);
     }
+    draw_air(s, v);
     for (int k = 0; k < n_homes && !world; k++)
         if (fabsf((float)homes[k].x - look[0]) < reach_ + 60 && fabsf((float)homes[k].y + look[1] - look[2]) < reach_ + 60)
             draw_home(s, v, &homes[k]);

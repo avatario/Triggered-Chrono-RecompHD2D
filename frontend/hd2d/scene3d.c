@@ -1929,6 +1929,17 @@ int s3d_color_at(const ct_scene *s, int x, int y)
     return x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h ? -1 : ground_color(s, x, y);
 }
 
+int s3d_leafy(const ct_scene *s, int x, int y)
+{
+    for (int b = -5; b <= 5 && have_trees; b++)
+        for (int a = -5; a <= 5; a++) {
+            int u = x / 8 + a, v = y / 8 + b;
+            if (u >= 0 && v >= 0 && u < 2 * s->map_w && v < 2 * s->map_h && (leaves[0][v][u] == 1 || leaves[1][v][u] == 1))
+                return 1;
+        }
+    return 0;
+}
+
 int s3d_leaf_color(const ct_scene *s, float *rgb)
 {
     float sum[3] = {0}, n = 0;

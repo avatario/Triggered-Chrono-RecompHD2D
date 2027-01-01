@@ -13,6 +13,10 @@ uniform vec3 uRight, uUp, uEye;
 uniform vec4 uKind;              // kind, time (s), size (px), opacity
 uniform highp sampler2D uTop;    // the map from above
 uniform sampler2D uWet;          // its water (scene3d_water.h), by place in the picture
+uniform int uWins;               // windows the sun comes in through (rays.frag)
+uniform vec4 uWin[8];
+uniform float uWinZ[8];
+uniform vec3 uBeam;
 out vec2 vUV;
 out vec3 vWorld;
 flat out vec4 vWhat;             // kind, opacity, size, a number of its own
@@ -111,6 +115,15 @@ void main()
                 p.y += deep;
                 amt *= 1.0 - smoothstep(0.2, 1.1, since);
             }
+        }
+        if (kind == 5 && uWins > 0 && id % 4u == 0u) {   // dust turns over in each beam
+            int k = int(id / 4u) % uWins;
+            vec2 q = mix(uWin[k].xz, uWin[k].yw, fract(r.xy + 0.011 * t * (s.xy - 0.5)));
+            float far_ = fract(r.z + t * (0.006 + 0.014 * s.z));
+            p = vec3(q, uWinZ[k]) + uBeam * far_ * q.y / max(-uBeam.y, 0.1);
+            p += vec3(sin(0.5 * t + 6.28 * s.w), 0.6 * sin(0.7 * t + 6.28 * s.x), 0.0) * 1.5;
+            size *= 0.72;
+            amt = uKind.w * smoothstep(0.0, 0.15, far_) * smoothstep(1.0, 0.85, far_) * (0.5 + 0.5 * sin(t * (0.6 + s.x) + 6.28 * s.y));
         }
         if (kind == 8) {         // a bank of mist, low over the land
             p.y = low.y + 24.0 + 10.0 + 12.0 * r.y;

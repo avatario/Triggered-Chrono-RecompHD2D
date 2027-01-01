@@ -380,6 +380,42 @@ float pastThem(vec3 p, vec3 to, float wide, bool obj)
     }
     return open;
 }
+// A light of the place's own, from high above (hd2d_sunlight.h): each where it
+// meets the floor and how wide; how strong, its beat, 1: through a grate, 1: a lamp's.
+uniform int uShafts;
+uniform vec4 uShaft[4], uShaftAmt[4];
+uniform vec3 uShaftDir, uShaftCol;
+float shaftAt(vec3 p, float time)
+{
+    float sum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        if (k >= uShafts)
+            break;
+        if (uShaftAmt[k].w > 1.5) {   // a thin sheet of light from a small machine, to and fro
+            vec2 to = p.xz - uShaft[k].xz, way = vec2(cos(uShaftAmt[k].y), sin(uShaftAmt[k].y));
+            float down = uShaft[k].y + uShaft[k].w - p.y, lean = uShaftAmt[k].z;
+            if (down < 2.0)
+                continue;
+            float off = abs(dot(to, way) - lean * down) / sqrt(1.0 + lean * lean), wide = abs(dot(to, vec2(-way.y, way.x))) / (0.85 * down);
+            sum += (1.0 * exp(-off * off * 3.2) + 0.16 * exp(-off * off * 0.05)) * smoothstep(1.0, 0.86, wide) * uShaftAmt[k].x;
+            continue;
+        }
+        float h = max(p.y - uShaft[k].y, 0.0), r = uShaft[k].w * (uShaftAmt[k].w > 0.5 ? max(1.0 - h / 150.0, 0.1) : 1.0 - 0.0016 * h);
+        vec2 q = p.xz - uShaft[k].xz - uShaftDir.xz / uShaftDir.y * h;
+        if (dot(q, q) > 9.0 * r * r)
+            continue;
+        float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
+        if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
+            vec2 s = abs(q) / vec2(2.4 * r, 1.1 * r);
+            in_ = smoothstep(1.0, 0.8, s.x) * smoothstep(1.0, 0.7, s.y) * smoothstep(0.12, 0.34, abs(fract(q.x / (0.95 * r)) - 0.5) * 1.6);
+        } else {
+            d *= uShaftAmt[k].w > 0.5 ? 1.0 : 1.0 + 0.16 * sin(3.0 * way + b) + 0.09 * sin(5.0 * way - 2.0 * b + 0.3 * time);
+            in_ = smoothstep(1.05, 0.55, d);
+        }
+        sum += in_ * uShaftAmt[k].x;
+    }
+    return min(sum, 1.0);
+}
 uniform vec4 uWin[8];
 uniform float uWinZ[8];
 uniform vec3 uBeam;
@@ -1208,6 +1244,20 @@ void main()
                (obj ? 0.7 * clamp(0.6 * dot(n, -normalize(uBeam)) + 0.4, 0.0, 1.0) : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
     }
 
+#ifndef WORLD_MAP
+    if (uShafts > 0) {
+        float b = shaftAt(at_, uSky.y);
+        if (b > 0.01) {
+            if (uShaftAmt[0].w > 1.5) {   // a beam's line over whatever is there, and the red light about it
+                lit += uShaftCol * (0.95 * b * b + 0.35 * b) * (0.35 + 0.65 * smoothstep(0.0, 0.5, max(max(col.r, col.g), col.b)));
+                b = 0.0;
+            } else
+            b *= pastThem(at_, uShaftDir * 200.0, 6.0, obj);
+            lit += (pow(col, vec3(0.85)) * 0.95 + 0.012) * uShaftCol * b * (1.0 - 0.72 * dot(col, vec3(0.3, 0.6, 0.1))) *
+                   (obj ? 0.7 * clamp(0.6 * dot(n, uShaftDir) + 0.4, 0.0, 1.0) : max(dot(n, uShaftDir), 0.0) + 0.08);
+        }
+    }
+#endif
 #ifdef WORLD_MAP
     if (uFire.w > 0.0 && ((vTile >> 20u) & 7u) != 5u) {
         vec3 to = uFire.xyz - vWorld;

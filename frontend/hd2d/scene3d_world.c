@@ -233,7 +233,16 @@ static uint8_t part(float v, float lo, float hi)
 
 static struct { float x, y, n; } vent[S3D_MAX_VENTS];   /* the volcanoes' summits */
 static int n_vents;
+static uint8_t sand_[WS][WS], ground_[WS][WS][3];
 static uint8_t red_[WS][WS];   /* lava: they stand in it */
+int s3d_world_sand(float x, float z, float *rgb)
+{
+    int u = cell_x((int)floorf(x / 8)), v = cell_y((int)floorf(z / 8));
+    for (int i = 0; i < 3; i++)
+        rgb[i] = (float)ground_[v][u][i] / 255.0f;
+    return sand_[v][u];
+}
+
 int s3d_world_lava(float x, float z)
 {
     int cx = (int)floorf(x / 8), cy = (int)floorf(z / 8), n = 0;
@@ -324,6 +333,10 @@ static void classify(const ct_scene *s)
             sea_blue[y][x] = f.b - f.r;
             cold_[y][x] = f.lum > 0.60f && fabsf(f.r - f.b) < 0.16f && fabsf(f.r - f.g) < 0.10f;
             red_[y][x] = f.r > 0.4f && f.r - 1.6f * f.g > 0.2f && f.b < 0.12f;
+            sand_[y][x] = c->cls == CT_CELL_WATER || f.blue > 0.3f ? 0 :
+                          f.lum > 0.42f && f.r > f.g && f.g > 0.70f * f.r && f.g > f.b + 0.05f && f.r - f.b < 0.46f ? 1 :
+                          f.r >= f.g - 0.02f && f.r >= f.b - 0.03f && f.r < 0.9f && f.lum > 0.12f ? 2 : 0;
+            ground_[y][x][0] = (uint8_t)(255 * f.r), ground_[y][x][1] = (uint8_t)(255 * f.g), ground_[y][x][2] = (uint8_t)(255 * f.b);
             beach[y][x] = f.blue < 0.5f && f.lum > 0.35f;
             int green = f.g > f.r + 0.016f && f.g > f.b + 0.016f, red = f.r > f.b + 0.02f && f.lum < 0.6f;
             water[y][x] = (c->cls == CT_CELL_WATER && (f.blue >= 0.5f || (dull && !green && !red))) || (f.blue >= 0.9f && f.lum < 0.5f);   /* (grey seas, and the ice on them) */

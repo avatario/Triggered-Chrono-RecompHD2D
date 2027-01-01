@@ -182,6 +182,8 @@ int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos);
 float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
 /* What color the leaves of its trees and hedges are; 0: it has none. */
 int s3d_leaf_color(const ct_scene *s, float *rgb);
+/* Whether trees are near map px (x, y). */
+int s3d_leafy(const ct_scene *s, int x, int y);
 
 /* How bright the art in the console's view is, black left out (0-1; < 0:
    nothing to tell by). */
@@ -269,6 +271,8 @@ enum { S3D_W_FLOOR, S3D_W_WATER, S3D_W_SHORE, S3D_W_FOREST, S3D_W_MOUNTAIN, S3D_
 int s3d_world_class(int x, int y);
 /* The ground's height (px) at world point (x, z), wrapping. */
 float s3d_world_height(float x, float z);
+/* 1: sand there, 2: bare dull ground; its color. */
+int s3d_world_sand(float x, float z, float *rgb);
 /* Where lava shows on it, k from 0 until it returns 0: its middle (the copy
    nearest to near_), how many cells of it. */
 #define S3D_MAX_VENTS 24

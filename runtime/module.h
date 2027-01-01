@@ -262,7 +262,8 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_LEAVES = 1 << 12, CT_LIFE_RED_LEAVES = 1 << 13, CT_LIFE_DUST = 1 << 14,
        CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
        CT_LIFE_STORM = 1 << 17,        /* lightning, far off */
-       CT_LIFE_DINOSAURS = 1 << 18 };  /* large and small, over open land; one at sea */
+       CT_LIFE_DINOSAURS = 1 << 18,    /* large and small, over open land; one at sea */
+       CT_LIFE_SPORES = 1 << 19 };     /* in a cave's air */
 /* What grows and lies about in a place, and the small animals on its floor:
    for a view with depth, pictures only, as above. */
 enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,

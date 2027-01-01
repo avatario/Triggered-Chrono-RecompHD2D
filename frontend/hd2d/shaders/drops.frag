@@ -255,6 +255,46 @@ void main()
         oLit = vec4(min(c * light, vec3(0.94)) * uAir.x * a, a);
         return;
     }
+    if (kind >= 13 && kind <= 15) {             // dust (scene3d_air.h), in the light here
+        float t = uAir.y, y = vUV.y * 0.5 + 0.5;
+        if (kind == 13) {         // a puff that comes apart
+            vec2 q = vUV * 1.5 + vWhat.z * vec2(17.0, 9.0);
+            float n = 0.6 * noise2(q + 0.25 * t) + 0.4 * noise2(q * 2.4 - 0.3 * t);
+            a = smoothstep(0.0, 0.9, 1.0 - r - 0.5 * (n - 0.35)) * smoothstep(0.0, 0.6 * vWhat.y, gap + 0.15 * vWhat.y);
+        } else if (kind == 14) {  // a whirl: bands that climb round a funnel
+            float x = vUV.x - 0.16 * sin(2.6 * y - 2.2 * t) * y - 0.05 * sin(9.0 * y - 5.0 * t);
+            float wide = 0.17 + 0.58 * pow(y, 1.2), u = x / wide;
+            if (abs(u) > 1.0)
+                discard;
+            float way = asin(u), spin = 7.0 * t;
+            float n = 0.62 * noise3(vec3(2.0 * cos(way + spin) + 9.0, 2.0 * sin(way + spin), 5.0 * y - 2.4 * t)) +
+                      0.38 * noise3(vec3(4.5 * cos(way + spin) + 9.0, 4.5 * sin(way + spin), 13.0 * y - 4.0 * t));
+            float m = noise3(vec3(2.0 * cos(spin - way) + 3.0, 2.0 * sin(spin - way), 5.0 * y - 2.4 * t));   // its far side
+            a = (0.26 + 0.70 * smoothstep(0.34, 0.72, n) + 0.30 * smoothstep(0.40, 0.75, m)) * sqrt(max(1.0 - u * u, 0.0)) *
+                (1.0 - smoothstep(0.55, 1.0, y)) * smoothstep(-2.0, 1.0, gap);
+            white = 0.42 + 0.72 * smoothstep(0.30, 0.75, n) - 0.22 * u;
+        } else {                  // sand that runs from above
+            float fall = vWhat.y, head = 1.0 - fall * 2.6, tail = 1.0 - max(fall - 5.0, 0.0) * 1.6;
+            float n = noise2(vec2(vUV.x * 3.0 + vWhat.z * 40.0, y * 26.0 + 30.0 * t)), thin = 0.30 + 0.40 * (1.0 - y);
+            a = (1.0 - smoothstep(0.3 * thin, thin, abs(vUV.x + 0.10 * sin(y * 9.0 + t)))) * (0.35 + 0.65 * n) * step(head, y) *
+                (1.0 - smoothstep(tail - 0.1, tail, y)) * (1.0 - smoothstep(0.7, 1.0, y)) * smoothstep(-1.0, 0.6, gap);
+        }
+        a *= vWhat.x;
+        if (a < 0.004)
+            discard;
+        vec4 m = uLightMVP * vec4(vWorld, 1.0);
+        m.xyz = m.xyz / m.w * 0.5 + 0.5;
+        float day = any(lessThan(m.xy, vec2(0.0))) || any(greaterThan(m.xy, vec2(1.0))) ? 1.0 : texture(uShadowMap, vec3(m.xy, m.z - 0.004));
+        vec3 light = mix(1.0 - uAir.z, 1.0, day) * uTint * (1.0 - uRoom.x);
+        for (int k = 0; k < 12; k++) {
+            if (k >= uLamps)
+                break;
+            float d = max(1.0 - length(uLampPos[k] - vWorld) / uLampEtc[k].x, 0.0);
+            light += uLampCol[k] * 0.7 * d * d;
+        }
+        oLit = vec4(min(vCol * white * light, vec3(0.94)) * uAir.x * a, a);
+        return;
+    }
     if (kind >= 11) {             // a shade on the ground
         float dark;
         if (kind == 12) {

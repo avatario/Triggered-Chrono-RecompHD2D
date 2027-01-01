@@ -13,6 +13,8 @@
 void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain, float (*seen)(float, float));
 /* Two triangles each (drops.frag's kinds 10 and 11). Until the next call. */
 const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n);
+/* Small machines that hover at (x, y, z), each with an eye of that color, from now on. */
+void s3d_life_drones(int n, const float (*at)[3], const float *col);
 /* Their little pictures, RGBA. */
 const uint8_t *s3d_life_atlas(int *w, int *h);
 #endif

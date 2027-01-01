@@ -2727,7 +2727,7 @@ static int falling(const ct_scene *sc)   /* it snows or rains here */
 }
 /* How the air moves, px a second over the map: as the console's picture of
    the weather does over its own, so that its gusts are these too. */
-static float blow[2], carried[8][3];   /* carried: how far, one for each kind */
+static float blow[2], carried[12][3];   /* carried: how far, one for each kind */
 static void weather_wind(const ct_scene *sc)
 {
     static int32_t last[4];
@@ -2864,7 +2864,11 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
             w[n++] = (weather_what){4, 5, 1.9f, amt, {leaf[0], leaf[1], leaf[2]}, {13, -17, 4}, 150};
     }
     if (life & CT_LIFE_DUST)
-        w[n++] = (weather_what){5, 130, 0.62f, 0.34f * amt, {1, 0.93f, 0.78f}, {1.5f, -1.6f, 0.8f}, 90};
+        w[n++] = (weather_what){5, 420, 0.80f, 0.34f * amt, {1, 0.93f, 0.78f}, {1.5f, -1.6f, 0.8f}, 90};
+    if (life & CT_LIFE_SPORES) {   /* they hang in the air, and shine a little */
+        w[n++] = (weather_what){9, 46, 1.0f, 0.55f * amt, {0.40f, 1, 0.78f}, {1.2f, 1.6f, 0.6f}, 90};
+        w[n++] = (weather_what){5, 110, 0.7f, 0.40f * amt, {0.86f, 0.95f, 0.66f}, {-1.0f, 1.1f, 0.5f}, 90};
+    }
     if (life & CT_LIFE_ASH)
         w[n++] = (weather_what){6, (int)(260 * more), 0.8f, 0.5f * amt, {0.62f, 0.56f, 0.52f}, {14, -7, 5}, 150};
     if (life & CT_LIFE_SNOW && weather_on())
@@ -3165,8 +3169,11 @@ static void void_color(uint16_t c, float out[3])
         out[k] = mean + (out[k] - mean) * keep;
 }
 
+#include "hd2d_sunlight.h"
+
 static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
 {
+    accent_uniforms(P, sc, world, a);
     /* the eight windows nearest to the middle of the view */
     int n = 0, at[8];
     float far_[8], mid[2] = {(float)sc->camera_x + 128.0f, (float)sc->camera_y + 112.0f};
@@ -3860,6 +3867,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* The key light, low from the south-west: lights the walls facing the
        camera, and casts shadows back and to the right. */
     float L[3] = {-0.5f, 0.75f, 0.45f};
+    sun_go(sc);
+    if (world || (sc->sky && !front && !sc->vista))   /* (others have a light that is part of their picture) */
+        memcpy(L, sun_dir, sizeof L);
     v3_norm(L);
     float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
     float lmvp[16];
@@ -3881,6 +3891,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     light_lamps(sc, at);
     mood_now = moods[world ? CT_MOOD_DAY : dim_sky ? CT_MOOD_NIGHT
                      : sc->mood < CT_MOOD_COUNT ? sc->mood : CT_MOOD_PLAIN];
+    int day = world || (sc->sky && !dim_sky && !front && !sc->vista);
+    for (int k = 0; day && k < 3; k++)   /* a low sun is a little warmer */
+        mood_now.key[k] *= 1 + (sun_low - 0.5f) * (k == 0 ? 0.05f : k == 1 ? -0.01f : -0.14f);
+    if (!world)
+        find_accent(sc, day);
     if (!world)   /* under a rain cloud */
         for (int k = 0; k < 3; k++)
             mood_now.tint[k] *= (1.0f - rain_amt * (k == 0 ? 0.26f : k == 1 ? 0.20f : 0.10f)) * (1.0f - snow_amt * (k == 0 ? 0.28f : k == 1 ? 0.21f : 0.13f));
@@ -4194,8 +4209,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
 
     /* The water and the light in the air, over it all (its depth read, not written). */
-    int alive = user_life && g.s3.life > 0 && sc->life, n_air = 0;
-    weather_what air[8];
+    int alive = user_life && g.s3.life > 0, n_air = 0;
+    weather_what air[12];
     if (!world)
         weather_wind(sc);
     if (a > 0.02f)
