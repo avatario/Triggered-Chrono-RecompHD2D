@@ -14,7 +14,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
 /* Two triangles each (drops.frag's kinds 10 and 11). Until the next call. */
 const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n);
 /* What is in a place's air this time: one thing at most, and often none. */
-enum { AIR_CLEAR, AIR_MOTES, AIR_LEAVES, AIR_FOG, AIR_CLOUDS, AIR_STEAM, AIR_BREATH, AIR_FUMES, AIR_WISPS };
+enum { AIR_CLEAR, AIR_MOTES, AIR_LEAVES, AIR_FOG, AIR_CLOUDS, AIR_STEAM, AIR_BREATH, AIR_FUMES, AIR_WISPS, AIR_MIST };
 int s3d_air_now(void);
 /* How much it is night here, 0-1: who is about changes with it. */
 void s3d_life_hour(float night);

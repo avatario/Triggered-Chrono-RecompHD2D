@@ -23,6 +23,7 @@ in vec2 vUV;                     // -1 to 1
 in vec3 vWorld;
 flat in vec4 vWhat;
 flat in vec3 vCol;
+in vec2 vThick;
 layout(location = 0) out vec4 oLit;
 
 float hash2(vec2 p)
@@ -44,6 +45,25 @@ float noise3(vec3 p)
     float i = floor(p.z), f = p.z - i;
     f = f * f * (3.0 - 2.0 * f);
     return mix(noise2(p.xy + i * vec2(37.0, 17.0)), noise2(p.xy + (i + 1.0) * vec2(37.0, 17.0)), f);
+}
+
+// Gradient noise, about -0.7 to 0.7; and how far to the nearest of scattered points.
+float perlin(vec2 p)
+{
+    vec2 i = floor(p), f = fract(p), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec4 a = 6.28318 * vec4(hash2(i), hash2(i + vec2(1.0, 0.0)), hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)));
+    return mix(mix(dot(vec2(cos(a.x), sin(a.x)), f), dot(vec2(cos(a.y), sin(a.y)), f - vec2(1.0, 0.0)), u.x),
+               mix(dot(vec2(cos(a.z), sin(a.z)), f - vec2(0.0, 1.0)), dot(vec2(cos(a.w), sin(a.w)), f - vec2(1.0, 1.0)), u.x), u.y);
+}
+float voronoi(vec2 p)
+{
+    vec2 i = floor(p), f = fract(p);
+    float d = 4.0;
+    for (int k = 0; k < 9; k++) {
+        vec2 o = vec2(float(k % 3 - 1), float(k / 3 - 1)), q = o + vec2(hash2(i + o), hash2(i + o + 57.0)) - f;
+        d = min(d, dot(q, q));
+    }
+    return sqrt(d);
 }
 
 // How hot (0-1) to what color, for a fire that is tint at its middle.
@@ -142,6 +162,98 @@ void main()
     int kind = int(vWhat.w + 0.5);
     float behind = texture(uDepth, gl_FragCoord.xy * uProj.zw).r * 2.0 - 1.0;
     float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd) + (kind == 7 ? 176.0 : 0.0);
+    if (kind == 45 || kind == 49) {             // a thread of the dark: cut out hard, black, its very edge a dim crimson glow
+        float t = 0.69 * uAir.y, o = vWhat.z * 61.0, y = vUV.y * 0.5 + 0.5, x = vUV.x * (kind == 45 ? 8.0 : 5.0), up = y * vCol.x;   // (px)
+        if (gap < -0.5)
+            discard;
+        x += 1.5 * perlin(vec2(o, up * 0.13 - t * 1.1)) + 0.7 * perlin(vec2(o + 9.0, up * 0.30 - t * 2.0));
+        float n = perlin(vec2(x * 0.30 + o, up * 0.085 - t * 0.9)), v = voronoi(vec2(x * 0.34 - o, up * 0.10 - t * 0.75));
+        vec3 own = fract(vWhat.z * vec3(5.17, 11.9, 23.3));   // how stout it is, where it may fork, whether
+        float wide = (1.25 + 1.0 * own.x + 1.3 * vCol.z * (1.0 - smoothstep(0.0, 0.20, y))) * mix(smoothstep(0.0, 0.16, y), 1.0, min(2.0 * vCol.z, 1.0)) * pow(max(1.0 - y, 0.0), 0.6);
+        // some come apart into two tongues, for a while, one of them the shorter
+        float fork = (kind == 45 ? vWhat.y : 0.0) * smoothstep(-0.55, -0.15, perlin(vec2(o + 3.0, t * 0.55)));
+        float at = 0.16 + 0.26 * own.y, part = fork * smoothstep(9.0, 19.0, vCol.x) * smoothstep(at, at + 0.36, y), side = own.x < 0.5 ? 1.0 : -1.0;
+        float one = abs(x - 3.6 * side * part), two = abs(x + 4.0 * side * part) + 1.8 * part * smoothstep(at + 0.26, at + 0.50, y);
+        x = min(one, two);
+        wide *= 1.0 - 0.25 * part;
+        float d = wide + (1.2 + 0.8 * own.y) * n * smoothstep(0.0, 0.2, y) - 1.2 * max(v - 0.40, 0.0) - x - 1.1 * vCol.y;
+        float al = clamp(d / max(fwidth(d), 1e-4) + 0.5, 0.0, 1.0);   // (one screen pixel of edge, no softness)
+        if (al <= 0.0)
+            discard;
+        float rim = (1.0 - smoothstep(0.0, 0.75, d)) * mix(1.0, smoothstep(0.04, 0.26, y), 1.0 - vCol.y);   // (no line where it stands in its puddle)
+        al *= (1.0 + 0.5 * rim) * vWhat.x * mix(0.58, 0.035, smoothstep(0.06, 0.80, y));   // (solid where it leaves the floor, thin air above)
+        oLit = vec4((vec3(0.0015, 0.0, 0.001) + vec3(0.42, 0.018, 0.05) * rim) * uAir.x * al, al);
+        return;
+    }
+    if (kind == 47) {             // an arch of it, foot to foot: climbs from both, tears loose from both
+        if (gap < -0.5)
+            discard;
+        float t = 0.69 * uAir.y, o = vWhat.z * 61.0, k = vUV.y * 0.5 + 0.5, foot = 2.0 * min(k, 1.0 - k), x = vUV.x * vWhat.y, s = (k < 0.5 ? k : 1.0 - k) * vCol.z;   // (px from its foot)
+        float half_ = k < 0.5 ? 0.0 : 31.0;
+        x += 1.1 * perlin(vec2(o + half_, s * 0.13 - t * 1.0)) * smoothstep(0.0, 0.2, foot) * (1.0 - smoothstep(0.85, 1.0, foot));
+        float n = mix(perlin(vec2(x * 0.30 + o + half_, s * 0.11 - t * 0.9)), perlin(vec2(x * 0.30 + o, t * 0.5)), smoothstep(0.75, 1.0, foot));
+        float wide = (1.0 + 1.0 * (1.0 - smoothstep(0.0, 0.28, foot)) * (1.0 - vCol.y) + 0.5 * smoothstep(0.7, 1.0, foot)) * sqrt(clamp(s / 2.6, 0.0, 1.0));   // (its feet round)
+        float d = wide + 1.1 * n * smoothstep(0.0, 0.15, foot) - abs(x);
+        d -= 3.5 * smoothstep(-0.20, 0.06, foot - 1.06 * vCol.x) * (1.0 - step(0.999, vCol.x));   // (as far as it has come)
+        d -= 3.8 * (1.0 - smoothstep(0.0, 0.30, foot + 0.30 - 1.2 * vCol.y + 0.35 * n)) * step(0.001, vCol.y);
+        float al = clamp(d / max(fwidth(d), 1e-4) + 0.5, 0.0, 1.0);
+        if (al <= 0.0)
+            discard;
+        float rim = (1.0 - smoothstep(0.0, 0.75, d)) * mix(smoothstep(0.03, 0.20, foot), 1.0, vCol.y);
+        al *= (1.0 + 0.5 * rim) * vWhat.x * mix(0.56, 0.15, smoothstep(0.06, 0.70, foot));
+        oLit = vec4((vec3(0.0015, 0.0, 0.001) + vec3(0.42, 0.018, 0.05) * rim) * uAir.x * al, al);
+        return;
+    }
+    if (kind == 50 || kind == 51) {   // the dark that lies about (or mist, pale), as high as a waist; vUV: where on the floor it came from
+        if (gap < -0.5)
+            discard;
+        float t = uAir.y;
+        vec2 p = vUV * vec2(1.0, 1.35);
+        vec2 warp = vec2(perlin(p * 0.045 + vec2(t * 0.10, 3.0)), perlin(p * 0.045 + vec2(7.0, -t * 0.09)));   // (slow coils of its own)
+        p += 15.0 * warp + vec2(1.6, -0.9) * t;
+        float n = perlin(p * 0.036) + 0.5 * perlin(p * 0.085 - t * 0.07) + 0.25 * perlin(p * 0.20 + t * 0.12), v = voronoi(p * 0.060 + 0.35 * warp);
+        float d = 2.3 * vThick.x - 1.15 + 0.60 * n - 0.42 * max(v - 0.42, 0.0);
+        if (d <= 0.0 && kind == 50)
+            discard;
+        if (kind == 51) {         // (soft, lit as the air is; it heaps up in billows that roll along, lit from one side)
+            vec2 q = vUV * vec2(1.0, 1.35) + 12.0 * warp - vec2(7.0, 1.6) * t, lean = vec2(5.0, 6.0);
+            float a = perlin(q * 0.028 + 0.5 * warp) + 0.55 * perlin(q * 0.062 - t * 0.11) + 0.28 * perlin(q * 0.14 + t * 0.17);
+            float b = perlin((q - lean) * 0.028 + 0.5 * warp) + 0.55 * perlin((q - lean) * 0.062 - t * 0.11) + 0.28 * perlin((q - lean) * 0.14 + t * 0.17);
+            float heap = smoothstep(-0.55, 0.55, a), lit = clamp(0.5 + 1.1 * (a - b), 0.0, 1.0);
+            float am = smoothstep(0.0, 0.34, 2.3 * vThick.x - 1.15 + 0.35 * a) * smoothstep(-0.5, 7.0, gap) * vThick.y * vWhat.z * mix(0.08, 0.50, heap);
+            oLit = vec4(vCol * mix(0.66, 1.10, lit) * uAir.x * am, am);
+            return;
+        }
+        float rim = smoothstep(0.0, 0.04, d) * (1.0 - smoothstep(0.04, 0.24, d)), fold = 1.0 - smoothstep(0.0, 0.16, abs(n + 0.08)), lit = smoothstep(-0.1, 0.8, n);
+        float al = smoothstep(0.0, 0.07, d) * smoothstep(-0.5, 2.5, gap) * vThick.y * vWhat.z * mix(0.20, 0.38, smoothstep(-0.55, 0.45, n)) * (1.0 + 0.7 * max(rim, 0.5 * fold));
+        oLit = vec4((vec3(0.005, 0.0, 0.003) + vec3(0.50, 0.022, 0.06) * max(rim, 0.55 * fold + 0.16 * lit)) * uAir.x * al, al);
+        return;
+    }
+    if (kind == 46 || kind == 48) {   // the puddle it comes from: round, its rim alive; or one that is drawn out to a line, and parts
+        if (gap < -0.5)
+            discard;
+        float t = 0.69 * uAir.y, o = vWhat.z * 61.0, R = length(vUV) * vWhat.y;
+        vec2 w = vUV / max(length(vUV), 1e-3);
+        float line = 0.0;
+        if (kind == 48) {
+            vec2 p = vec2(abs(vUV.x) * vWhat.y, vUV.y * 9.0);
+            float mid = 1.0 - clamp(p.x / max(vCol.y, 0.1), 0.0, 1.0), thin = vCol.x * 0.66 * (1.0 - 0.35 * mid) - 3.2 * vCol.z * (0.25 + 0.75 * mid);
+            float ends = vCol.x - length(vec2(p.x - vCol.y, p.y)), bar = thin - length(vec2(max(p.x - vCol.y, 0.0), p.y));
+            float h = clamp(0.5 + 0.5 * (ends - bar) / 1.6, 0.0, 1.0);   // (they run into each other)
+            line = mix(bar, ends, h) + 0.4 * h * (1.0 - h) + 0.55 * perlin(vec2(vUV.x * vWhat.y * 0.28 + o, vUV.y * 2.0 + t * 0.4));
+        }
+        vec2 own = fract(vWhat.z * vec2(5.17, 11.9));   // (none quite round, no two alike)
+        float a = 6.2832 * own.y, along = dot(w, vec2(cos(a), sin(a)));
+        float d = vCol.x * (1.0 + 0.30 * own.x * (2.0 * along * along - 1.0) + 0.55 * perlin(w * 0.8 + vec2(o, t * 0.35))) - R;
+        d = kind == 48 ? line : d;
+        float al = clamp(d / max(fwidth(d), 1e-4) + 0.5, 0.0, 1.0);
+        if (al <= 0.0)
+            discard;
+        float rim = 1.0 - smoothstep(0.0, 1.0, d);
+        al *= (1.0 + 0.5 * rim) * 0.58 * vWhat.x;
+        oLit = vec4((vec3(0.0015, 0.0, 0.001) + vec3(0.42, 0.018, 0.05) * rim) * uAir.x * al, al);
+        return;
+    }
     if (kind == 44) {             // the shadow of one who stands in the shaft, away from it
         float d = 0.5 - 0.5 * vUV.y, w = mix(0.62, 0.92, d);
         float al = vWhat.x * (1.0 - smoothstep(0.25, 1.0, abs(vUV.x) / w)) * smoothstep(0.0, 0.10, d) * (1.0 - smoothstep(0.35, 1.0, d));

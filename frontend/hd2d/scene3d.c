@@ -2208,11 +2208,17 @@ static void find_windows(const ct_scene *s)
 
 /* The map's grass: the cell (its tile) it repeats most that is all green
    floor; -1: none. */
-static int grass_x, grass_y;
-static void find_grass(const ct_scene *s)
+static int grass_x, grass_y, grass_blue;   /* (the last: by night, in a wood without any green) */
+static int grassy(const float m[3])
 {
+    return grass_blue ? m[2] > 1.5f * m[0] && m[2] > 1.2f * m[1] && m[2] > 0.14f : m[1] > 1.12f * m[0] && m[1] > 1.3f * m[2];
+}
+static void find_grass(const ct_scene *s, int blue_)
+{
+    grass_blue = blue_;
     int W = 2 * s->map_w, H = 2 * s->map_h, best = 3;
     static uint16_t seen[256][5];   /* its four tiles, how often */
+    float dim = 1e9f;
     int n = 0;
     grass_x = grass_y = -1;
     for (int y = 0; y + 1 < H; y += 2)
@@ -2221,13 +2227,15 @@ static void find_grass(const ct_scene *s)
             if (!L || spots[0][y][x].kind == '_')   /* (the ground is the back layer, or the front alone) */
                 L = layer_of(s, 0);
             int l = L == layer_of(s, 0) ? 0 : 1, green = 0;
+            float light = 0;
             uint16_t e[4];
             for (int k = 0; k < 4; k++) {
                 const spot *p = &spots[l][y + (k >> 1)][x + (k & 1)];
-                float m[3], blue;
+                float m[3] = {0, 0, 0}, blue;
                 e[k] = L->tiles[(y + (k >> 1)) * CT_SCENE_STRIDE + x + (k & 1)];
                 green += p->kind == '_' && !p->loose && tile_mean(s, l, x + (k & 1), y + (k >> 1), m, &blue) == 64 &&
-                         m[1] > 1.12f * m[0] && m[1] > 1.3f * m[2] && m[1] > 0.22f;
+                         grassy(m) && (blue_ || m[1] > 0.22f);
+                light += blue_ ? m[0] + m[1] + m[2] : 0;
             }
             if (green < 4)
                 continue;
@@ -2240,8 +2248,10 @@ static void find_grass(const ct_scene *s)
                 memcpy(seen[n], e, sizeof e);
                 seen[n++][4] = 0;
             }
-            if (++seen[k][4] > best) {
-                best = seen[k][4];
+            /* (by night the dimmest of those it repeats: it lies in the trees' shade) */
+            if (++seen[k][4] > best && (!blue_ || light < dim)) {
+                best = blue_ ? best : seen[k][4];
+                dim = light;
                 grass_x = x;
                 grass_y = y;
             }
@@ -2256,7 +2266,7 @@ static int is_green(const ct_scene *s, int x, int y)
     for (int l = 0; l < 2; l++) {
         float m[3], blue;
         if (spots[l][y][x].kind == '_' && tile_mean(s, l, x, y, m, &blue) >= 40)
-            return m[1] > 1.12f * m[0] && m[1] > 1.3f * m[2];
+            return grassy(m);
     }
     return 0;
 }
@@ -2561,6 +2571,10 @@ static void emit_beyond(build_ctx *c)
 }
 
 #include "scene3d_border.h"
+int s3d_in_wood(void)
+{
+    return n_leafy && has_bark;
+}
 float s3d_wood_light(void)
 {
     return n_leafy ? wood_light : 3;
@@ -2583,7 +2597,9 @@ static void build_shaped(build_ctx *c)
     find_tents(c->s);
     find_windows(c->s);
     grow_trees(c->s);
-    find_grass(c->s);
+    find_grass(c->s, 0);
+    if (grass_x < 0 && c->s->mood == CT_MOOD_NIGHT && !c->s->water && !have_terrain)
+        find_grass(c->s, 1);
     memset(top_h, 0, sizeof top_h);
     memset(grass_laid, 0, sizeof grass_laid);
     memset(water_kind, 0, sizeof water_kind);
@@ -2645,7 +2661,7 @@ static void build_shaped(build_ctx *c)
                     int flat = p->kind == '_';
                     int over = flat && l && spots[0][y][x].kind == '_' && goes_over(s, x, y);   /* (its gaps show that) */
                     /* bare ground the original always has under leaves: grass, below */
-                    if (flat && l == 1 && !ground && grass_x >= 0 && leaves[0][y][x] && coverage(s, 0, x, y) >= 36)
+                    if (flat && l == 1 && !ground && grass_x >= 0 && !grass_blue && leaves[0][y][x] && coverage(s, 0, x, y) >= 36)
                         continue;
                     float mean[3], blue;
                     int wet = flat && s->water && tile_mean(s, l, x, y, mean, &blue) >= 40 && blue > 0.8f;

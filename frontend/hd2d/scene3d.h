@@ -223,6 +223,7 @@ void s3d_find_forget(void);   /* the mesh s3d_build_map built last is another no
 float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
 /* What color the leaves of its trees and hedges are; 0: it has none. */
 int s3d_leaf_color(const ct_scene *s, float *rgb);
+int s3d_in_wood(void);   /* whether the map shown is a wood, with trunks */
 float s3d_wood_light(void);   /* how light the leaves of the wood round the map are, 0-3 */
 /* Whether trees are near map px (x, y). */
 int s3d_leafy(const ct_scene *s, int x, int y);

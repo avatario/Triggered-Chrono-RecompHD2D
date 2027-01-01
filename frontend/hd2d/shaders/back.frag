@@ -65,6 +65,8 @@ void main()
         c += vec3(1.0, 0.97, 0.88) * 0.5 * exp(-max(r - uDisc.z, 0.0) / 3.5);
         c *= smoothstep(uDisc.z - 0.6, uDisc.z + 0.6, r);
     }
+    if (uSeam.z != 0.0 && (gl_FragCoord.x - mix(uSeam.x, uSeam.y, vUV.y)) * uSeam.z > -0.05)   // (beyond it only a dim sky: no bright piece by itself)
+        c = vec3(0.10, 0.15, 0.24) * (1.0 - exp(-1.6 * c));
     if (uSeam.z != 0.0)
         c *= smoothstep(0.0, 1.0, (gl_FragCoord.x - mix(uSeam.x, uSeam.y, vUV.y)) * uSeam.z) + step((gl_FragCoord.x - mix(uSeam.x, uSeam.y, vUV.y)) * uSeam.z, -0.05);
     oLit = vec4(c * uBright, 1.0);

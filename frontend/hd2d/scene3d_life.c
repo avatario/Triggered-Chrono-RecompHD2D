@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "scene3d_life.h"
 
 /* ---- pictures: 16 x 16 cells, 8 a row ---- */
@@ -197,11 +198,14 @@ static int was_cold, from_cold;   /* the last place; and this one, when it was f
 static void remembered_place(uint32_t id)
 {
     static struct { uint32_t id, seed; int cold; } last[3] = {{~0u, 0, 0}, {~0u, 0, 0}, {~0u, 0, 0}};
-    static uint32_t visits;
+    static uint32_t visits, other_day;
     int k = 0;
+    if (!visits && !getenv("CT_HD2D_SAME"))   /* (each time it is played another day; tests want the same one) */
+        other_day = (uint32_t)time(NULL) * 0x9E3779B1u;
     while (k < 2 && last[k].id != id)
         k++;
-    uint32_t seed = last[k].id == id ? last[k].seed : (++visits * 0x9E3779B9u ^ id) * 0x85EBCA6Bu ^ visits << 19;
+    visits += last[k].id != id;
+    uint32_t seed = last[k].id == id ? last[k].seed : (visits * 0x9E3779B9u ^ id ^ other_day) * 0x85EBCA6Bu ^ visits << 19 ^ other_day >> 7;
     from_cold = last[k].id == id ? last[k].cold : was_cold;
     for (; k > 0; k--)
         last[k] = last[k - 1];
@@ -630,7 +634,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
 }
 
 /* ---- drawing ---- */
-#define MAX_Q 5200
+#define MAX_Q 7200
 static s3d_drop quads[6 * MAX_Q];
 static int nq;
 enum { Q_DROP = 0, Q_SPRAY = 1, Q_RING = 2, Q_SPARK = 4, Q_HALO = 5, Q_BEAST = 10, Q_SHADE = 11, Q_SHADOW = 12 };

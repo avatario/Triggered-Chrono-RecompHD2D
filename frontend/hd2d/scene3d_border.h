@@ -166,7 +166,7 @@ static void emit_border(build_ctx *c)
 {
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, n = 0;
-    wood_side[0] = wood_side[1] = wood_top = 0;
+    wood_side[0] = wood_side[1] = wood_top = n_leafy = has_bark = 0;
     if (!have_trees || s->mode != CT_SCENE_FIELD || s->vista || s->back_tiles || s->front)
         return;
     find_wood(s);
@@ -204,7 +204,7 @@ static void emit_border(build_ctx *c)
             float p[4][3], up[4][3] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
             for (int k = 0; k < 4; k++)
                 p[k][0] = 8.0f * (float)(x + (k & 1)), p[k][1] = -0.1f, p[k][2] = 8.0f * (float)(y + (k >> 1));
-            if (grass_x < 0) {
+            if (grass_x < 0 || grass_blue) {
                 const art_at *a = &leafy[((x >> 2) * 7 + (y >> 1) * 5 & 63) % n_leafy];
                 wood_quad(c, a->l, a->x + (x & 3) % LEAF_W, a->y + ((y % LEAF_H) + LEAF_H) % LEAF_H, p, up);
                 continue;

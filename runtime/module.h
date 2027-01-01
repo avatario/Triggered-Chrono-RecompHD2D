@@ -273,7 +273,7 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_DINOSAURS = 1 << 18,    /* large and small, over open land; one at sea */
        CT_LIFE_SPORES = 1 << 19,       /* in a cave's air */
        CT_LIFE_STEAM = 1 << 20, CT_LIFE_COLD = 1 << 21,     /* out of old pipes; so cold that one's breath shows */
-       CT_LIFE_FUMES = 1 << 22, CT_LIFE_WISPS = 1 << 23 };  /* bad places: what rises there, and what drifts about */
+       CT_LIFE_FUMES = 1 << 22, CT_LIFE_WISPS = 1 << 23, CT_LIFE_HUMID = 1 << 24 /* warm and wet: mist */ };  /* bad places: what rises there, and what drifts about */
 /* What grows and lies about in a place, and the small animals on its floor:
    for a view with depth, pictures only, as above. */
 enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,
@@ -408,6 +408,7 @@ typedef struct {
     uint8_t painted_foe;    /* who they fight is the place's own picture, its sprites pieces of it: no line round them */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */
     uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
+    uint8_t desert;          /* it is a desert, under the open sky: whirls of sand go about there, and nowhere else */
     uint8_t n_wear;          /* CT_SCENE_FIELD */
     const ct_scene_wear *wear;
 } ct_scene;

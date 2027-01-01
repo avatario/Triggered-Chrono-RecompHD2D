@@ -2754,12 +2754,15 @@ static void light_lamps(const ct_scene *sc, const float *at)
 {
     find_torches(sc);
     enum { SIDE = 8 * CT_SCENE_STRIDE, ROWS = SIDE / 16 };
-    if (below_px && below_rows < SIDE) {
+    for (int k = sc->brightness < 12 ? 4 : 1; below_px && below_rows < SIDE && k > 0; k--) {
         bind_tex(0, g.s3.t_flow);
         p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, below_rows, SIDE, ROWS, GL_RGBA, GL_UNSIGNED_BYTE, below_px + 4 * SIDE * below_rows);
         below_rows += ROWS;
-    } else if (below_px)
-        masonry[3] += (1 - masonry[3]) * 0.15f + 0.001f;
+    }
+    /* Shown once this map's own rows are there, at once while the screen is
+       dark: a room that fades in has its outer walls from the start. */
+    if (below_px && (below_rows >= SIDE || below_rows >= 16 * sc->map_h + 160))
+        masonry[3] = sc->brightness < 12 ? 1.0f : fminf(masonry[3] + (1 - masonry[3]) * 0.15f + 0.001f, 1.0f);
     float d[MAX_LAMPS];
     int fixed = 0;   /* (a burst's flash must not dim the room) */
     n_lit = 0;
@@ -3455,12 +3458,32 @@ static void s3d_update(const ct_scene *sc)
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 128 + k * PART_ROWS, 256, PART_ROWS,
                               GL_RED_INTEGER, GL_UNSIGNED_SHORT,
                               sc->part_chr + k * CT_SCENE_PART_WORDS);
+    /* A place's colors that step a little up and down (firelight on leaves and
+       bark) go there smoothly: in steps, what they light blinks. */
+    static float eased[128][3];
+    static uint16_t was_[128];   /* (colors handed on along a row are a picture that moves: those stay crisp) */
+    static uint8_t handed[128];
+    static uint32_t eased_map;
+    int anew = eased_map != sc->map_id + 1u || sc->mode != CT_SCENE_FIELD;
+    eased_map = sc->map_id + 1u;
+    for (int k = 1; k < 128; k++) {
+        handed[k] = !anew && handed[k];
+        for (int j = -3; j <= 3 && !anew && sc->cgram[k] != was_[k]; j++)
+            if (j && k + j > 0 && k + j < 128 && (k + j) >> 4 == k >> 4 && sc->cgram[k] == was_[k + j])
+                handed[k] = 1;
+    }
+    memcpy(was_, sc->cgram, sizeof was_);
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
         pal[k * 4 + 0] = (uint8_t)((c & 31) * 255 / 31);
         pal[k * 4 + 1] = (uint8_t)((c >> 5 & 31) * 255 / 31);
         pal[k * 4 + 2] = (uint8_t)((c >> 10 & 31) * 255 / 31);
+        for (int i = 0; i < 3 && k > 0 && k < 128; i++) {
+            float to = (float)pal[k * 4 + i], by = to - eased[k][i];
+            eased[k][i] = anew || handed[k] || fabsf(by) > 52 || fabsf(by) < 0.6f ? to : eased[k][i] + 0.16f * by;
+            pal[k * 4 + i] = (uint8_t)(eased[k][i] + 0.5f);
+        }
         for (int i = 0; i < 3 && k < 128; i++)
             pal[k * 4 + i] = (uint8_t)clampf((float)pal[k * 4 + i] + 255.0f * wash[i], 0, 255);
         pal[k * 4 + 3] = 255;
@@ -4110,6 +4133,7 @@ static void shadow_draw(int PS, const float lmvp[16])
     bind_tex(11, g.t_pack_rects);   /* port: asset packs (whole pictures) */
     p_glActiveTexture(GL_TEXTURE0 + 12);
     p_glBindTexture(GL_TEXTURE_2D_ARRAY, g.t_pack_atlas);
+    p_glUniform1f(U(PS, "uLeafy"), s3d_in_wood() ? 1.0f : 0.0f);
     s3d_draw(1, PS);
     if (g.m_ni) {   /* port: asset packs' models */
         p_glUseProgram(g.prog[P3_MSHADOW]);

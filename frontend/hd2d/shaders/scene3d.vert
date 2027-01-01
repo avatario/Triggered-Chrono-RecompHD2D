@@ -37,6 +37,7 @@ uniform vec3 uOffset;
 // side's x): lit as the piece it is a picture of.
 uniform vec2 uMirror;
 uniform vec2 uAgain;   // past its top edge: drawn again so far up (0: itself); the edge
+uniform float uLeafy;   // the light's view of a wood: its tops end in leaves, not in a line
 #define SHOWN ((uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos) - vec3(0.0, 0.0, uAgain.x))
 #endif
 out vec2 vUV;
@@ -60,6 +61,15 @@ void main()
     vWorld = POS;
     vShadow = uLightMVP * vec4(POS, 1.0);
     gl_Position = uMVP * vec4(SHOWN, 1.0);
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    if (uLeafy > 0.0 && (vTile & (1u << 19)) == 0u) {
+        vec3 q = SHOWN;
+        float up = uLeafy * smoothstep(14.0, 44.0, q.y);
+        q.x += up * (4.5 * sin(0.17 * q.z + 0.8) + 3.5 * sin(0.41 * q.z + 0.05 * q.x) + 2.0 * sin(0.83 * q.z));
+        q.z += up * (3.0 * sin(0.21 * q.x + 2.0) + 2.0 * sin(0.53 * q.x));
+        gl_Position = uMVP * vec4(q, 1.0);
+    }
+#endif
 #ifndef MODEL
     if (aNear > 0.0 && uNearEye.w > 0.5) {
         vec4 q = uMVP * vec4(SHOWN + normalize(uNearEye.xyz - SHOWN) * aNear, 1.0);

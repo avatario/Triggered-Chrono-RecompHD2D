@@ -186,17 +186,17 @@ static uint32_t life_of(int tileset)
         [0x03] = CT_LIFE_FIREFLIES | CT_LIFE_LEAVES,
         [0x06] = CT_LIFE_STEAM | CT_LIFE_FUMES, [0x18] = CT_LIFE_STEAM, [0x19] = CT_LIFE_STEAM, [0x1F] = CT_LIFE_STEAM,
         [0x20] = CT_LIFE_STEAM, [0x2A] = CT_LIFE_STEAM, [0x2B] = CT_LIFE_STEAM, [0x08] = CT_LIFE_COLD, [0x2F] = CT_LIFE_COLD,
-        [0x25] = CT_LIFE_WISPS, [0x2C] = CT_LIFE_FUMES,
+        [0x2C] = CT_LIFE_FUMES,
         [0x04] = CT_LIFE_DUST | CT_LIFE_SPIDERS, [0x24] = CT_LIFE_DUST | CT_LIFE_SPIDERS,
         [0x09] = CT_LIFE_DUST | CT_LIFE_STEAM | CT_LIFE_CRAWLERS,
         [0x0B] = CT_LIFE_DUST | CT_LIFE_WISPS | CT_LIFE_SPIDERS | CT_LIFE_BATS | CT_LIFE_MICE,
         [0x0C] = CT_LIFE_BATS | CT_LIFE_DRIPS | CT_LIFE_CRAWLERS | CT_LIFE_SPORES,
         [0x0D] = CT_LIFE_FLOCKS,
-        [0x0E] = CT_LIFE_BUTTERFLIES | CT_LIFE_LEAVES | CT_LIFE_PTEROS | CT_LIFE_FISH,
+        [0x0E] = CT_LIFE_HUMID | CT_LIFE_BUTTERFLIES | CT_LIFE_LEAVES | CT_LIFE_PTEROS | CT_LIFE_FISH,
         [0x0F] = CT_LIFE_ASH | CT_LIFE_BATS,
         [0x13] = CT_LIFE_MICE | CT_LIFE_DRIPS | CT_LIFE_SPIDERS | CT_LIFE_SPORES,
         [0x14] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS | CT_LIFE_BUTTERFLIES | CT_LIFE_RED_LEAVES | CT_LIFE_FISH,
-        [0x16] = CT_LIFE_FLOCKS | CT_LIFE_BUTTERFLIES, [0x1B] = CT_LIFE_FIREFLIES | CT_LIFE_BATS,
+        [0x16] = CT_LIFE_FLOCKS | CT_LIFE_BUTTERFLIES, [0x1B] = CT_LIFE_HUMID | CT_LIFE_FIREFLIES | CT_LIFE_BATS,
         [0x1E] = CT_LIFE_BATS | CT_LIFE_STORM,
         [0x21] = CT_LIFE_SPIDERS | CT_LIFE_MICE | CT_LIFE_DRIPS,
         [0x23] = CT_LIFE_FUMES | CT_LIFE_WISPS | CT_LIFE_SPIDERS | CT_LIFE_BATS, [0x28] = CT_LIFE_FLOCKS, [0x2D] = CT_LIFE_FLOCKS,
@@ -1151,7 +1151,10 @@ int ct_game_scene(ct_scene *out)
                  : set3 == 0x10 ? ts == 0x0E ? CT_VAPOR_RAIN : CT_VAPOR_SNOW : CT_VAPOR_NONE;
     out->beams = ts == 0x13 && (w[L3_ON] & 1);   /* the burrows */
     out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
+    out->desert = out->map_id == 0x09F;
     out->life = life_of(ts);
+    if (out->map_id == 0x039 || out->map_id == 0x057)   /* (the hall that is for everyone: nothing wicked shows there) */
+        out->life &= ~(uint32_t)CT_LIFE_WISPS;
     grounds_of(ts, out);
     if (out->vapor == CT_VAPOR_SNOW) {   /* nothing that wants it warm */
         out->life = (out->life & ~(uint32_t)(CT_LIFE_BUTTERFLIES | CT_LIFE_FISH | CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES | CT_LIFE_FIREFLIES)) | CT_LIFE_COLD;
