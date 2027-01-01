@@ -277,6 +277,7 @@ typedef struct {
     int obj, entry;
     uint32_t key;
     int w, h, hflip, vflip;
+    int ox, oy;   /* its foot point, from its top left */
     int n;
     uint8_t oam[16];
 } pose_use;
@@ -331,7 +332,7 @@ void pack_scene_frame(const ct_scene *sc)
             export_pose(sc, k, &p);
         const packs_rect *r = packs_lookup_pose(p.key);
         const ct_scene_object *o = &sc->object[k];
-        if (!r || !o->n_pieces)
+        if (!r || (!o->n_pieces && !o->n_parts))
             continue;
         pose_use *u = &P.cur[P.ncur++];
         u->obj = k;
@@ -340,6 +341,8 @@ void pack_scene_frame(const ct_scene *sc)
         u->w = p.w;
         u->h = p.h;
         u->hflip = p.hflip;
+        u->ox = p.origin_x;
+        u->oy = p.origin_y;
         u->vflip = p.vflip;
         u->n = o->n_pieces < 16 ? o->n_pieces : 16;
         memcpy(u->oam, o->piece, (size_t)u->n);
@@ -368,9 +371,14 @@ static int sprite_hook(void *user, const ct_scene *s, int obj, s3d_sprite_image 
             continue;
         int n, x, y, w, h;
         const packs_rect *e = packs_entries(&n);
-        if (u->entry >= n || u->entry > (int)S3D_ENTRY_MASK ||
-            packs_oam_box(s->oam, s->obj_size, u->oam, u->n, &x, &y, &w, &h) || w != u->w ||
-            h != u->h)
+        const ct_scene_object *o = &s->object[obj];
+        if (u->entry >= n || u->entry > (int)S3D_ENTRY_MASK)
+            return 0;
+        if (o->n_parts && s->part_chr) {   /* (past the console's screen: no OAM has all of it) */
+            x = o->x - s->camera_x - u->ox, y = o->y - s->camera_y - u->oy;
+            w = u->w, h = u->h;
+        } else if (packs_oam_box(s->oam, s->obj_size, u->oam, u->n, &x, &y, &w, &h) || w != u->w ||
+                   h != u->h)
             return 0;
         int fl = e[u->entry].flags;
         *out = (s3d_sprite_image){S3D_PACKED | (uint32_t)u->entry, x, y, w, h,

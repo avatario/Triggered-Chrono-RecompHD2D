@@ -656,6 +656,7 @@ typedef struct {
     uint8_t *img;
     int w, h, src_w, src_h;
     int pose, flags;   /* a [[pose]] (key: the pose key), its flips */
+    uint8_t *surf;     /* its surface, as large as img, or NULL */
 } pending;
 
 static int cmp_height(const void *a, const void *b)
@@ -778,7 +779,7 @@ static void load_one(const char *dir, pending **list, int *n, int *cap, kmap *ha
         return;
     }
     packs_toml_line t = {0};
-    char key[64] = "", file[1024] = "";
+    char key[64] = "", file[1024] = "", surface[1024] = "";
     int w = 0, h = 0, loaded = 0, missing = 0, rejected = 0, flip = 0, models = 0;
     packs_model mdl;
     model_defaults(&mdl);
@@ -826,7 +827,23 @@ static void load_one(const char *dir, pending **list, int *n, int *cap, kmap *ha
                         if (pose && (long)iw * h != (long)ih * w)
                             fprintf(stderr, "packs: %s: %dx%d, not the pose's %d:%d shape: "
                                             "stretched\n", path, iw, ih, w, h);
-                        (*list)[(*n)++] = (pending){k, img, iw, ih, w, h, pose, flip};
+                        uint8_t *surf = NULL;   /* how light falls on it (docs/ASSET-PACKS.md) */
+                        if (pose && surface[0]) {
+                            int sw, sh;
+                            snprintf(path, sizeof path, "%s/%s", dir, surface);
+                            if (packs_path_ok(dir, surface, why, sizeof why)) {
+                                fprintf(stderr, "packs: %s: surface \"%s\": %s: skipped\n", dir, surface, why);
+                                rejected++;
+                            } else if (!(surf = pngio_read_rgba(path, &sw, &sh, &err))) {
+                                if (missing++ < 5)
+                                    fprintf(stderr, "packs: %s: %s\n", path, err ? err : "unreadable");
+                            } else if (sw != iw || sh != ih) {
+                                fprintf(stderr, "packs: %s: %dx%d, its picture is %dx%d: skipped\n", path, sw, sh, iw, ih);
+                                free(surf);
+                                surf = NULL;
+                            }
+                        }
+                        (*list)[(*n)++] = (pending){k, img, iw, ih, w, h, pose, flip, surf};
                         kmap_put(have, hk, 1);
                         loaded++;
                     }
@@ -850,7 +867,7 @@ static void load_one(const char *dir, pending **list, int *n, int *cap, kmap *ha
             }
             if (!eof)
                 snprintf(table, sizeof table, "%s", t.table);
-            key[0] = file[0] = 0;
+            key[0] = file[0] = surface[0] = 0;
             w = h = flip = 0;
             model_defaults(&mdl);
         } else if (r == 2) {
@@ -858,6 +875,8 @@ static void load_one(const char *dir, pending **list, int *n, int *cap, kmap *ha
                 snprintf(key, sizeof key, "%.20s", t.val);
             else if (!strcmp(t.key, "file"))
                 snprintf(file, sizeof file, "%s", t.val);
+            else if (!strcmp(t.key, "surface"))
+                snprintf(surface, sizeof surface, "%s", t.val);
             else if (!strcmp(t.key, "w"))
                 w = atoi(t.val);
             else if (!strcmp(t.key, "h"))
@@ -907,12 +926,17 @@ static int build_atlas(pending *list, int n)
             x = y = shelf = 0;
         }
         L.entries[k] = (packs_rect){list[k].key, page, x, y, list[k].w, list[k].h, list[k].src_w,
-                                    list[k].src_h, list[k].flags};
+                                    list[k].src_h, list[k].flags, 0};
         x += list[k].w;
         if (list[k].h > shelf)
             shelf = list[k].h;
     }
     L.pages = n ? page + 1 : 0;
+    int pics = L.pages, surfaces = 0;   /* the surfaces: as many pages again, each at its picture's place */
+    for (int k = 0; k < n; k++)
+        surfaces += list[k].surf != NULL;
+    if (surfaces)
+        L.pages *= 2;
     L.page_size = size;
     L.atlas = calloc((size_t)L.pages * size * size * 4 + 4, 1);
     if (!L.atlas)
@@ -922,6 +946,12 @@ static int build_atlas(pending *list, int n)
         for (int row = 0; row < r->h; row++)
             memcpy(L.atlas + (((size_t)r->page * size + r->y + row) * size + r->x) * 4,
                    list[k].img + (size_t)row * r->w * 4, (size_t)r->w * 4);
+        if (list[k].surf) {
+            L.entries[k].surf = pics + r->page;
+            for (int row = 0; row < r->h; row++)
+                memcpy(L.atlas + (((size_t)r->surf * size + r->y + row) * size + r->x) * 4,
+                       list[k].surf + (size_t)row * r->w * 4, (size_t)r->w * 4);
+        }
         kmap_put(list[k].pose ? &L.by_pose : &L.by_key, r->key, k);
     }
     L.n = n;
@@ -964,7 +994,7 @@ static int load_dirs(void)
     }
     int rc = build_atlas(list, n);
     for (int k = 0; k < n; k++)
-        free(list[k].img);
+        free(list[k].img), free(list[k].surf);
     free(list);
     if (rc) {
         fprintf(stderr, "packs: out of memory for the atlas\n");

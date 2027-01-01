@@ -86,6 +86,7 @@ typedef struct {
     int page, x, y, w, h;
     int src_w, src_h;
     int flags;         /* poses: PACKS_FLIP_H, PACKS_FLIP_V */
+    int surf;          /* poses: the page with its surface (same x, y, w, h), 0: none */
 } packs_rect;
 
 /* The replacement for a key, or NULL. This is the lookup a 3D renderer

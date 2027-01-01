@@ -13,6 +13,14 @@ uniform vec3 uLightDir;
 uniform vec4 uAir;               // outdoors, indoors, brightness, time
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
+// How much of lamp k gets to where it is at to from: all, or what is in its beam.
+float beamed(int k, vec3 to)
+{
+    if (dot(uLampDir[k], uLampDir[k]) < 0.25)
+        return 1.0;
+    return 1.0 * smoothstep(0.78, 0.96, dot(-to / max(length(to), 0.01), uLampDir[k]));
+}
 // Clouds and mist that lie in a place: how thick, how high, 1: in long
 // streaks, 1: they hide what is behind them (0: they only shine).
 uniform vec4 uVapor;
@@ -185,6 +193,19 @@ void main()
             break;
         vec3 to = uLampPos[k] - uEye;
         float b = dot(to, e), off = sqrt(max(dot(to, to) - b * b, 0.0)), D = sqrt(off * off + 49.0);
+        if (dot(uLampDir[k], uLampDir[k]) > 0.25) {   // a beam: what of the sight line is in it
+            float reach = uLampEtc[k].x, in_ = 0.0;
+            if (off > reach)
+                continue;
+            for (int i = 0; i < 12; i++) {
+                float at = b + reach * ((float(i) + 0.5) / 6.0 - 1.0);
+                vec3 q = to - e * at;
+                float d = max(1.0 - length(q) / reach, 0.0);
+                in_ += at > 0.0 && at < len ? beamed(k, q) * d * d : 0.0;
+            }
+            sum += uLampCol[k] * in_ * 0.022;
+            continue;
+        }
         float I = (atan((len - b) / D) + atan(b / D)) / D;
         sum += uLampCol[k] * I * 0.3 * (1.0 - smoothstep(0.25, 0.8, off / uLampEtc[k].x));
     }

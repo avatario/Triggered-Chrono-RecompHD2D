@@ -48,6 +48,7 @@
 #include "scene3d_bolt.h"
 #include "scene3d_spell.h"
 #include "scene3d_stage.h"
+#include "scene3d_stars.h"
 
 #ifndef GL_DST_COLOR
 #define GL_DST_COLOR 0x0306
@@ -94,6 +95,7 @@ typedef char GLchar;
 #define GL_R8                       0x8229
 #define GL_RGBA16F                  0x881A
 #define GL_R8UI                     0x8232
+#define GL_RGBA8UI                  0x8D7C
 #define GL_RED_INTEGER              0x8D94
 #define GL_FRAGMENT_SHADER          0x8B30
 #define GL_VERTEX_SHADER            0x8B31
@@ -475,6 +477,8 @@ int hd2d_ao_size(void) { return user_ao_div; }
 
 /* ---- GL objects ---- */
 
+static float figure_light = 1;   /* figures are lit by their shape; 0: as any sprite */
+static int flat_turned;          /* the flat picture is a turned one (mode 7) */
 enum { P_EMIT, P_LIGHT, P_COC, P_DOFBLUR, P_BRIGHT, P_GAUSS, P_FINAL, P_COUNT,
        /* the 3D diorama's: its surfaces, their shadow map, the UI over them,
           and the picture's passes again with scene3d_pic.frag for upscale.frag */
@@ -644,14 +648,14 @@ void hd2d_pack_atlas(const uint8_t *rgba, int size, int pages, const int *rects,
         fprintf(stderr, "hd2d: pack atlas %d over the GPU's %d texels: not used\n", size, max);
         return;
     }
-    /* Entries: texel 2k (page, x, y, w), 2k + 1 (h, src_w, src_h, 0). */
+    /* Entries: texel 2k (page, x, y, w), 2k + 1 (h, src_w, src_h, its surface's page or 0). */
     int rows = (n + 1023) / 1024, cols = n < 1024 ? n * 2 : 2048;
     uint16_t *t = calloc((size_t)rows * cols * 4, sizeof *t);
     if (!t)
         return;
     for (int k = 0; k < n; k++) {
         uint16_t *e = t + ((size_t)(k / 1024) * cols + (k % 1024) * 2) * 4;
-        for (int c = 0; c < 7; c++)
+        for (int c = 0; c < 8; c++)
             e[c] = (uint16_t)rects[k * 8 + c];
     }
     p_glBindTexture(GL_TEXTURE_2D, g.t_pack_rects);
@@ -1453,6 +1457,7 @@ static void analyze(const uint8_t *bgrx, const uint8_t *layers, const sched_ppu_
        actors in 22-31 (a row has at most 256 of each); and the actor mask
        as a float, for the weighted sum. */
     *ui_z = st && st->mode == 1 && st->bg3_priority ? 15 : -1;
+    flat_turned = st && st->mode == 7;
     uint32_t pack[256];
     float actor[256];
     for (int v = 0; v < 256; v++) {
@@ -1507,6 +1512,7 @@ static void light_pass(const settings *s, int ui_z, float scene_amt)
     p_glUniform3f(U(P_LIGHT, "uAmbient"), 0.47f, 0.5f, 0.58f);
     p_glUniform3f(U(P_LIGHT, "uHaze"), 0.75f, 0.82f, 0.95f);
     p_glUniform2i(U(P_LIGHT, "uShadowOffset"), 3, 4);
+    p_glUniform1f(U(P_LIGHT, "uForm"), flat_turned && g.s3.scene ? figure_light * a : 0.0f);
     draw_to(g.fbo_light, SCHED_WIDTH, SCHED_HEIGHT);
     prof_mark("light");
 }
@@ -1724,6 +1730,7 @@ enum { COVER_W = 384, COVER_H = 256 };   /* the world map's clouds seen from abo
 #define S3D_FADE_STEP   0.125f   /* 8 frames */
 #define S3D_AO_RADIUS   12.0f    /* ambient occlusion's reach, map px (a cell is 16) */
 
+static float try_ground = 1;   /* 0: the ground throws no light on who stands there */
 static float try_torch = -1;   /* degrees round this one of the people */
 static int try_whom;
 static void s3d_params_init(void)
@@ -1772,6 +1779,8 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "storm")) g.s3.storm = v;   /* 2: lightning all the time, to look at it */
             else if (!strcmp(key, "life")) g.s3.life = v;   /* above 1: more goes on, to look at it */
             else if (!strcmp(key, "torch")) try_torch = v;
+            else if (!strcmp(key, "ground")) try_ground = v;
+            else if (!strcmp(key, "figures")) figure_light = v;
             else if (!strcmp(key, "whom")) try_whom = (int)v;
             else if (!strcmp(key, "lens")) g.s3.lens = v;
             else if (!strcmp(key, "rooms")) g.s3.rooms = v;   /* 0: all of a map's at once */
@@ -1876,7 +1885,7 @@ static int s3d_init(void)
     /* (and the map's flames under them, scene3d_flames.h: 16 a row) */
     g.s3.t_plain = make_tex(16, rows + FLAME_ROWS, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
     g.s3.t_flow = make_tex(8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
-    g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
+    g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
     g.s3.t_box = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                           GL_NEAREST);
@@ -2167,7 +2176,7 @@ static int n_beams;
 static float lamp_at[CT_SCENE_MAX_LAMPS][3];
 static uint8_t lamp_ok[CT_SCENE_MAX_LAMPS];
 static float lamp_was[CT_SCENE_MAX_LAMPS][7];   /* color, how much, any yet, whose (x, y) */
-static float lamp_pos[MAX_LAMPS][3], lamp_col[MAX_LAMPS][3], lamp_etc[MAX_LAMPS][3];
+static float lamp_pos[MAX_LAMPS][3], lamp_col[MAX_LAMPS][3], lamp_etc[MAX_LAMPS][3], lamp_dir[MAX_LAMPS][3];
 static int n_lit;
 static float lamp_amt;          /* eased: 1 with lamps in view */
 static float art_lift = 1.0f;   /* eased: dark art is shown at this power */
@@ -2175,6 +2184,45 @@ static float art_lift = 1.0f;   /* eased: dark art is shown at this power */
 #define WHO_TALL 128   /* under it, a row of the outlines of who stands about, 64 wide each */
 static float who[16][3], who_size[16][3];
 static int n_who;
+/* What everyone near stands on: their feet (and how wide they are), its hue
+   and how dark it is. Eased, so that a step onto a carpet is no switch. */
+static float feet[16][4], under[16][4];
+static int feet_who[16], n_feet_;
+static void find_feet_(const ct_scene *sc, const float *look)
+{
+    float at[3], size[2], was_at[16][4], was[16][4];
+    int first, count, n_was = n_feet_;
+    memcpy(was_at, feet, sizeof was_at);
+    memcpy(was, under, sizeof was);
+    n_feet_ = 0;
+    for (int k = 0; n_feet_ < 16 && s3d_stands(&g.s3.spr, k, at, size, &first, &count) >= 0; k++) {
+        float c[3], now[4] = {1, 1, 1, 0.35f};
+        int who_ = s3d_stands_who(k), had = 0;
+        for (int j = 0; who_ && j < n_feet_; j++)
+            had |= feet_who[j] == who_;
+        if (had || !count || fabsf(at[0] - look[0]) > 300 || fabsf(at[2] - look[2]) > 260)
+            continue;
+        if (s3d_underfoot(sc, at[0], at[1], at[2], c)) {
+            float m = 0.3f * c[0] + 0.55f * c[1] + 0.15f * c[2], seen = powf(fmaxf(m, 0.001f), art_lift);
+            for (int j = 0; j < 3; j++)
+                now[j] = clampf((c[j] + 0.03f) / (m + 0.03f), 0.55f, 1.6f);
+            now[3] = (1 - clampf((seen - 0.08f) / 0.44f, 0, 1)) * (sc->battle ? 0.55f : 1);   /* (fighters stand out) */
+        }
+        float *to = under[n_feet_], near_ = 20;
+        memcpy(to, now, sizeof now);
+        for (int j = 0; j < n_was; j++) {
+            float d = fabsf(was_at[j][0] - at[0]) + fabsf(was_at[j][2] - at[2]);
+            if (d >= near_)
+                continue;
+            near_ = d;
+            for (int i = 0; i < 4; i++)
+                to[i] = was[j][i] + 0.12f * (now[i] - was[j][i]);
+        }
+        feet[n_feet_][0] = at[0], feet[n_feet_][1] = at[1], feet[n_feet_][2] = at[2];
+        feet_who[n_feet_] = who_;
+        feet[n_feet_++][3] = fminf(size[0], 26);
+    }
+}
 static GLuint t_top, fbo_top;   /* the map from above: how high each px is */
 
 /* The light of each kind of place (CT_MOOD_*): the key light's color, the
@@ -2748,6 +2796,7 @@ static void place_lamps(const ct_scene *sc)
 
 /* Among the nearest MAX_LAMPS: a light at pos, q its distance squared. */
 static float spell_lit;    /* how strong a fight's spells shine just now */
+static float lamp_aim[3];  /* of the next one: the way it shines (0: all ways) */
 static float lamp_paint;   /* of the next one: 1 if it colors what it falls on */
 static void add_lamp(float *d, float q, const float *pos, const float *c, float on, float reach, float flame)
 {
@@ -2759,6 +2808,7 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
         memcpy(lamp_pos[j], lamp_pos[j - 1], sizeof lamp_pos[j]);
         memcpy(lamp_col[j], lamp_col[j - 1], sizeof lamp_col[j]);
         memcpy(lamp_etc[j], lamp_etc[j - 1], sizeof lamp_etc[j]);
+        memcpy(lamp_dir[j], lamp_dir[j - 1], sizeof lamp_dir[j]);
     }
     d[j] = q;
     memcpy(lamp_pos[j], pos, sizeof lamp_pos[j]);
@@ -2767,6 +2817,7 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
     lamp_etc[j][0] = reach;
     lamp_etc[j][1] = flame;
     lamp_etc[j][2] = lamp_paint;
+    memcpy(lamp_dir[j], lamp_aim, sizeof lamp_dir[j]);
 }
 static int torch_age, crystals;
 static const uint8_t *below_px;   /* on its way to the GPU, some rows a frame */
@@ -2921,9 +2972,11 @@ static void light_lamps(const ct_scene *sc, const float *at)
         for (int k = 0; g.s3.fx > 0 && s3d_fx_light(k, pos, c, &reach); k++) {
             float dx = pos[0] - at[0], dz = pos[2] - at[2];
             lamp_paint = s3d_fx_paint(k);
+            s3d_fx_aim(k, lamp_aim);
             add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky && lamp_paint < 0.5f ? 0.8f : 1.0f), reach,
                      lamp_paint > 0 ? fmodf(3.2f * (float)(g.frame % 360000u) / 60.0f, 6.28319f) : 0);
             lamp_paint = 0;
+            memset(lamp_aim, 0, sizeof lamp_aim);
         }
         for (int k = -1; k < 2 && scan_line[5] > 0.02f; k++) {      /* (and lights what is about it) */
             const float red[3] = {1.0f, 0.13f, 0.08f}, o = 0.62f * (float)k * scan_line[3];
@@ -2946,6 +2999,8 @@ static void light_lamps(const ct_scene *sc, const float *at)
             if (amt > 0.01f && dx * dx + dz * dz < 420.0f * 420.0f)
                 add_lamp(d, dx * dx + dz * dz, pos, c, amt * g.s3.lamps, reach, 0);
         }
+        for (int k = 0; g.s3.fx > 0 && s3d_stars_light(k, pos, c, &amt, &reach); k++)
+            add_lamp(d, 400, pos, c, amt * g.s3.lamps, reach, 0);
         for (int k = 0; g.s3.fx > 0 && s3d_ice_light(k, pos, c, &amt, &reach); k++)
             add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
         spell_lit = 0;
@@ -3943,7 +3998,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform1f(U(P, "uSun"), s3d_stage_sun(time));
     p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
     p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world || masonry[3] <= 0 ? 0.0f : 1.0f, sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, masonry[3]);
-    p_glUniform4f(U(P, "uRock"), world ? 0.0f : (float)sc->rocky / 255.0f * a, sc->mood == CT_MOOD_CAVE ? 1.0f : 0.0f, sc->sky ? 1.0f : 0.0f, 0.0f);
+    p_glUniform4f(U(P, "uRock"), world ? 0.0f : (float)sc->rocky / 255.0f * a, sc->mood == CT_MOOD_CAVE ? 1.0f : 0.0f, sc->sky ? 1.0f : 0.0f, s3d_warm_water() > 0.25f ? 1.0f : 0.0f);
     static float lo_, hi_;
     static uint32_t h_map = ~0u, h_gen;
     if (!world && sc->rocky && (h_map != sc->map_id || h_gen != sc->map_generation))
@@ -3982,6 +4037,17 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3fv(U(P, "uLampPos"), lit, lamp_pos[0]);
         p_glUniform3fv(U(P, "uLampCol"), lit, lamp_col[0]);
         p_glUniform3fv(U(P, "uLampEtc"), lit, lamp_etc[0]);
+        p_glUniform3fv(U(P, "uLampDir"), lit, lamp_dir[0]);
+    }
+    p_glUniform1f(U(P, "uFigures"), figure_light);
+    p_glUniform1i(U(P, "uFeet"), world || try_ground <= 0 ? 0 : n_feet_);
+    if (n_feet_ && !world) {
+        p_glUniform4fv(U(P, "uFoot"), n_feet_, feet[0]);
+        for (int k = 0; k < n_feet_; k++) {
+            static const char *const name[16] = {"uFootWho[0]", "uFootWho[1]", "uFootWho[2]", "uFootWho[3]", "uFootWho[4]", "uFootWho[5]", "uFootWho[6]", "uFootWho[7]", "uFootWho[8]", "uFootWho[9]", "uFootWho[10]", "uFootWho[11]", "uFootWho[12]", "uFootWho[13]", "uFootWho[14]", "uFootWho[15]"};
+            p_glUniform1i(U(P, name[k]), feet_who[k]);
+        }
+        p_glUniform4fv(U(P, "uUnder"), n_feet_, under[0]);
     }
     p_glUniform1i(U(P, "uStands"), world ? 0 : n_who);
     if (n_who && !world) {
@@ -4696,6 +4762,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (!world)   /* under a rain cloud */
         for (int k = 0; k < 3; k++)
             mood_now.tint[k] *= (1.0f - rain_amt * (k == 0 ? 0.26f : k == 1 ? 0.20f : 0.10f)) * (1.0f - snow_amt * (k == 0 ? 0.28f : k == 1 ? 0.21f : 0.13f));
+    n_feet_ = world ? 0 : n_feet_;
+    if (!world)
+        find_feet_(sc, at);
     n_who = 0;
     if ((n_lit || n_beams || ((falling(sc) || rain_amt > 0.02f) && weather_on())) && !world) {
         p_glUseProgram(g.prog[PS]);
@@ -4774,7 +4843,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         const uint8_t *px = s3d_edges(&rows);
         bind_tex(5, g.s3.t_edges);
         if (rows)
-            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, S3D_EDGE_ROW * 8, rows * 8, GL_RED_INTEGER,
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, S3D_EDGE_ROW * 8, rows * 8, GL_RGBA_INTEGER,
                               GL_UNSIGNED_BYTE, px);
     }
     bind_tex(5, g.s3.t_edges);
@@ -5044,6 +5113,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         s3d_ice_step(sc, ice_who, sc->ice == 1, &look, st);
         s3d_bolt_step(sc, &look, st);
         s3d_spell_step(sc, &look, st);
+        s3d_stars_step(sc);
     }
     if (alive) {
         for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
@@ -5051,13 +5121,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float fade[3], bleach[3];
     place_fade(sc, fade, bleach);
-    for (int turn = 0; turn < 7; turn++) {
-        int set = turn < 2 && !world && s3d_fx_gates() ? 1 - turn : turn;   /* (what grows and lives about a gate is behind it) */
+    for (int turn = -1; turn < 7; turn++) {
+        int set = turn < 0 ? 7 : turn < 2 && !world && s3d_fx_gates() ? 1 - turn : turn;   /* (what grows and lives about a gate is behind it) */
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
             continue;
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         int n;
-        const s3d_drop *q = set == 6 ? s3d_spell_draw(&v, &n) : set == 5 ? s3d_stage_draw(sc, (float)(g.frame % 360000u) / 60.0f, &n) : set == 4 ? s3d_bolt_draw(&v, &n) : set == 3 ? s3d_ice_draw(&v, &n) : set == 2 ? s3d_pits_draw(&v, &n) : set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
+        const s3d_drop *q = set == 7 ? s3d_stars_draw(&v, &n) : set == 6 ? s3d_spell_draw(&v, &n) : set == 5 ? s3d_stage_draw(sc, (float)(g.frame % 360000u) / 60.0f, &n) : set == 4 ? s3d_bolt_draw(&v, &n) : set == 3 ? s3d_ice_draw(&v, &n) : set == 2 ? s3d_pits_draw(&v, &n) : set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
         if (set == 1 && n && sc->battle && sc->spell & CT_SPELL_DARK) {
             static s3d_drop *dim_;
             static int room_for;

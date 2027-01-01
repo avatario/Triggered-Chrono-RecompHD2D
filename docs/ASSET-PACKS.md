@@ -425,6 +425,7 @@ file = "poses/01000003.png"   # any whole multiple of w x h, with alpha
 w = 16                        # the pose's size in console pixels
 h = 32
 flip = "h"                    # optional: draw the picture mirrored ("v", "hv" too)
+surface = "surface/01000003.png"   # optional: how it takes light (3D view); same size as file
 
 [[model]]                     # a glTF model in the 3D view
 map = 0x005                   # map id
@@ -442,6 +443,16 @@ tiles = [0, 0x0123, 0x0124, 0x0133, 0x0134]   # layer, then TL TR BL BR tile wor
 size = [2, 2]                 # the footprint, in cells, from the matching cell
 file = "models/well.glb"
 ```
+
+**A pose's `surface`** lets the 3D view shade the picture by the lamps about it
+(`figures=0` in `CT_HD2D_3D` turns that off). One RGBA pixel per pixel of `file`:
+
+| Channel | Meaning |
+|---|---|
+| R, G | which way it faces: x to the right, y up; 128 is straight at the viewer |
+| B | roughness, 0 smooth to 255 rough |
+| A | 0 no surface; 1-200 how much of a metal; 230 gives light itself (eyes, lamps); 255 the outline |
+
 
 Only `key`, `file`, `w` and `h` are needed for a `[[tile]]` or a `[[pose]]`. A
 replacement picture can be any size up to 2,048 pixels on a side. A `[[model]]` needs

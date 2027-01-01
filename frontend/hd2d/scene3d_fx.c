@@ -23,7 +23,7 @@ static bit bits[MAX_BITS];
 static int n_bits;
 static float floor_;   /* how high the ground is where bits are thrown */
 static struct { unsigned char fx, step; short wait; } was[CT_SCENE_MAX_OBJECTS];
-static struct { float at[3], col[3], reach;  float paint; } glow[MAX_FX_LIGHTS];
+static struct { float at[3], col[3], reach;  float paint, aim[3]; } glow[MAX_FX_LIGHTS];
 static int n_glow;
 static struct { float at[3], col[3], reach; int age, life; } flash[8];
 static uint32_t on_map, rnd_ = 0x9E3779B9u;
@@ -73,6 +73,7 @@ static void add_glow(float x, float y, float z, const unsigned char *c, float am
     for (int i = 0; i < 3; i++)
         glow[n_glow].col[i] = (float)c[i] / 255.0f * amt;
     glow[n_glow].paint = 0;
+    memset(glow[n_glow].aim, 0, sizeof glow[n_glow].aim);
     glow[n_glow++].reach = reach;
 }
 
@@ -416,16 +417,32 @@ const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
 /* An attack's own light, eased: its pictures come and go every few frames. */
 static struct { float at[3], col[3], reach, amt, want; } shine[8];
 
-void s3d_fx_eye(float x, float y, float z, const float col[3], float size, int lights)
+void s3d_fx_gaze(int k, float x, float y, float z, float dx, float dz, const float col[3], float amt)
 {
-    float on = 0.90f + 0.07f * sinf(2.3f * clock_ + 0.1f * x) + 0.03f * sinf(17 * clock_ + x);
+    static float was[64][2];   /* (a head turns, it doesn't jump) */
+    float *w = was[k & 63], d = sqrtf(dx * dx + dz * dz);
     unsigned char c[3];
+    if (d > 0.01f)
+        w[0] += 0.30f * (dx / d - w[0]), w[1] += 0.30f * (dz / d - w[1]);
+    else
+        w[0] *= 0.7f, w[1] *= 0.7f;
+    float l = sqrtf(w[0] * w[0] + w[1] * w[1]);
+    if (l < 0.2f)
+        return;
     for (int i = 0; i < 3; i++)
         c[i] = (unsigned char)(255 * col[i]);
-    put(K_HALO, x, y, z, 1.5f + 0.8f * size, 1.5f + 0.8f * size, 0.75f * on, 0, col, 0);
-    put(K_HALO, x, y, z, 5.5f + 2 * size, 5.5f + 2 * size, 0.34f * on, 0, col, 0);
-    if (lights)
-        add_glow(x, y, z + 7, c, 0.42f * on, 40);
+    int n = n_glow;
+    add_glow(x + 5 * w[0] / l, y, z + 5 * w[1] / l, c, amt * (1 + 0.033f * sinf(2.3f * clock_)), 85);
+    if (n_glow == n)
+        return;
+    glow[n].aim[0] = 0.72f * w[0] / l, glow[n].aim[1] = -0.694f, glow[n].aim[2] = 0.72f * w[1] / l;
+}
+int s3d_fx_aim(int k, float dir[3])
+{
+    if (k < 0 || k >= n_glow || (glow[k].aim[0] == 0 && glow[k].aim[2] == 0))
+        return 0;
+    memcpy(dir, glow[k].aim, sizeof glow[k].aim);
+    return 1;
 }
 
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach)

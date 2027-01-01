@@ -365,6 +365,48 @@ static void test_models(const char *src)
     packs_unload();
 }
 
+/* A [[pose]] with a surface: on a page of its own, at its picture's place;
+   one of another size is left out, its picture kept. */
+static void test_pose_surface(const char *tmp)
+{
+    char dir[512], path[600];
+    snprintf(dir, sizeof dir, "%s/packs/surfaces", tmp);
+    snprintf(path, sizeof path, "mkdir -p '%s'", dir);
+    CHECK(run_sh(path) == 0, "mkdir");
+    uint8_t img[8 * 8 * 4], surf[8 * 8 * 4];
+    for (int k = 0; k < 64 * 4; k++)
+        img[k] = (uint8_t)((k & 3) == 3 ? 255 : 10 + k / 4), surf[k] = (uint8_t)(200 - k / 4);
+    snprintf(path, sizeof path, "%s/a.png", dir);
+    CHECK(!pngio_write_rgba(path, img, 8, 8), "write the picture");
+    snprintf(path, sizeof path, "%s/a_s.png", dir);
+    CHECK(!pngio_write_rgba(path, surf, 8, 8), "write its surface");
+    snprintf(path, sizeof path, "%s/small.png", dir);
+    CHECK(!pngio_write_rgba(path, surf, 4, 4), "write one too small");
+    snprintf(path, sizeof path, "%s/pack.toml", dir);
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL, "open pack.toml");
+    if (!f)
+        return;
+    fputs("[pack]\nversion = 1\n\n"
+          "[[pose]]\nkey = \"01000001\"\nfile = \"a.png\"\nsurface = \"a_s.png\"\nw = 4\nh = 4\n\n"
+          "[[pose]]\nkey = \"01000002\"\nfile = \"a.png\"\nsurface = \"small.png\"\nw = 4\nh = 4\n\n"
+          "[[pose]]\nkey = \"01000003\"\nfile = \"a.png\"\nsurface = \"../a.png\"\nw = 4\nh = 4\n", f);
+    fclose(f);
+    const char *dirs[1] = {dir};
+    CHECK(packs_load(dirs, 1) == 3, "three poses");
+    int size, pages;
+    const uint8_t *atlas = packs_atlas(&size, &pages);
+    const packs_rect *r = packs_lookup_pose(0x01000001), *s = packs_lookup_pose(0x01000002), *o = packs_lookup_pose(0x01000003);
+    CHECK(r && s && o, "all found");
+    if (!r || !s || !o)
+        return;
+    CHECK(r->surf > r->page && r->surf < pages, "its surface is on page %d of %d", r->surf, pages);
+    CHECK(!s->surf && !o->surf, "a wrong size, a path outside: no surface");
+    size_t at = (((size_t)r->surf * (size_t)size + (size_t)r->y + 3) * (size_t)size + (size_t)r->x + 5) * 4;
+    CHECK(!memcmp(atlas + at, surf + (3 * 8 + 5) * 4, 4), "the surface's pixels");
+    packs_unload();
+}
+
 /* [[model]] keys, and [[pose]] entries with the 2D map's pose pixels. */
 static void test_poses_and_keys(const char *tmp)
 {
@@ -414,6 +456,7 @@ static void test_poses_and_keys(const char *tmp)
     CHECK(r && r->w == 128 && r->h == 64 && r->src_w == 32 && r->src_h == 16 && r->flags == PACKS_FLIP_H,
           "pose lookup");
     CHECK(packs_lookup_tile(0x01000002) == NULL, "poses are not tiles");
+    CHECK(r->surf == 0, "no surface unless it has one");
     int ne;
     const packs_rect *all = packs_entries(&ne);
 
@@ -579,6 +622,7 @@ int main(int argc, char **argv)
     test_dump_and_load(tmp);
     test_models(argv[1]);
     test_poses_and_keys(tmp);
+    test_pose_surface(tmp);
     test_traversal(tmp);
     printf("packs: %ld checks, %ld failed\n", checks, fails);
     return fails ? 1 : 0;

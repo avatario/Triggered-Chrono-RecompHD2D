@@ -66,7 +66,7 @@ int colorIndex(uint tile, ivec2 p)
 // depth, BG or sprite: scene3d.h's packing). An asset pack replaces this
 // function (or branches in it on its own flag) to return its own texture
 // for a (tile, palette); the console's pixels are the default.
-uniform usampler2D uPackRects;   // per entry: (page, x, y, w), (h, src w, src h, 0)
+uniform usampler2D uPackRects;   // per entry: (page, x, y, w), (h, src w, src h, its surface's page or 0)
 uniform highp sampler2DArray uPackAtlas;
 #ifndef SHADOW_PASS
 // Asset packs (docs/ASSET-PACKS.md): BG tiles with a replacement. The
@@ -95,6 +95,13 @@ vec4 tileTexel(uint tile, vec2 uv)
         return textureLod(uPackAtlas, at, 0.0);
 #else
         vec2 s = rect / 8.0 / asize;
+        if (r1.w != 0u) {   // pixel art with a surface: every pixel sharp, and as wide as the next
+            vec2 w = max((abs(duvx) + abs(duvy)) * rect / 8.0, vec2(1e-4));
+            if (max(w.x, w.y) < 2.0) {   // (the quad lies on whole target pixels: s3d_snap_sprites)
+                t = floor(t) + 0.5;
+                return textureLod(uPackAtlas, vec3((vec2(float(r0.y), float(r0.z)) + t) / asize, at.z), 0.0);
+            }
+        }
         return textureGrad(uPackAtlas, at, duvx * s, duvy * s);
 #endif
     }
@@ -370,6 +377,11 @@ uniform highp sampler2D uTop;
 uniform int uStands;
 uniform vec3 uStand[16];
 uniform vec3 uStandSize[16];
+// And what they stand on: feet and half their width; its hue, and how dark it is (0-1).
+uniform int uFeet;
+uniform int uFootWho[16];      // who it is, as uEdges says it (0: not known)
+uniform vec4 uFoot[16];
+uniform vec4 uUnder[16];
 float outline(int k, vec2 q, float r)   // q: across, up, px; r: how blurred, px
 {
     vec2 size = uStandSize[k].xy, cell = vec2(64.0, 128.0);
@@ -470,7 +482,7 @@ uniform vec4 uWin[8];
 uniform float uWinZ[8];
 uniform vec3 uBeam, uBeamCol;
 uniform vec4 uStone;             // floors of hewn stone, masonry below the edges (uFlow), a dungeon: 0-1
-uniform vec4 uRock;              // how much is bare rock, in a cave, under the sky
+uniform vec4 uRock;              // how much is bare rock, in a cave, under the sky, its water is as warm as wood
 uniform vec4 uSand;              // its color, whether it runs
 uniform int uSinks;
 uniform vec3 uSink[6];           // where to: x, y, reach
@@ -759,6 +771,7 @@ vec4 landAt(vec3 n)
 // flame is no point: a shadow is sharp by what throws it, then ever softer.
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
 uniform vec4 uWood;              // a dark wood round the place: its leaves' color; how much of it
 uniform vec3 uRoom;              // how much darker the rest is, the dark art's power, amount
 uniform vec3 uVoid;              // what is no place at all, in the art
@@ -1119,17 +1132,41 @@ float hewn(vec3 p, inout vec3 n, inout vec3 col)
     return smoothstep(0.30, 0.62, 0.5 * own + 0.5 * (1.0 - soil)) * smoothstep(0.02, 0.10, dot(col, vec3(0.3, 0.55, 0.15)));
 }
 #endif
+// A figure whose picture came with a surface (docs/ASSET-PACKS.md): each light
+// falls on it by its slopes, how rough it is and whether it is metal.
+uniform float uFigures;     // 0: lit as any other sprite
+bool fig_ = false;
+vec3 figN = vec3(0.0, 0.0, 1.0), figV = vec3(0.0, 0.0, 1.0);
+float figRough = 1.0, figMetal = 0.0, figF0 = 0.04;
+vec3 figLamps = vec3(0.0);  // from the lamps: what it takes up, its shine, and what a flat one would
+// x: what it takes up, y: its shine (GGX), z: what it would, flat and facing the eye
+vec3 figureLight(vec3 l)
+{
+    float raw = dot(figN, l), nl = clamp(raw, 0.0, 1.0);
+    vec3 h = normalize(l + figV);
+    float nh = clamp(dot(figN, h), 0.0, 1.0), nv = max(dot(figN, figV), 0.05), vh = clamp(dot(figV, h), 0.0, 1.0);
+    float r = max(figRough, 0.14), a2 = r * r * r * r, q = nh * nh * (a2 - 1.0) + 1.0, k = (r + 1.0) * (r + 1.0) / 8.0;
+    float shine = a2 / (3.14159 * q * q) / (4.0 * (nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)) * nl;
+    shine *= figF0 + (1.0 - figF0) * pow(1.0 - vh, 5.0);
+    return vec3((1.0 - 0.55 * figMetal) * clamp(0.8 * raw + 0.2, 0.0, 1.0), min(shine, 3.0), clamp(0.8 * dot(figV, l) + 0.2, 0.15, 1.0));
+}
 vec3 paint_ = vec3(0.0);   // light that colors what it falls on (a time gate's)
 vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
     vec3 sum = vec3(0.0);
     paint_ = vec3(0.0);
+    figLamps = vec3(0.0);
     for (int k = 0; k < 12; k++) {
         if (k >= uLamps)
             break;
         vec3 to = uLampPos[k] - p;
         float d = max(length(to), 1.0), r = uLampEtc[k].x;
         if (d >= r)
+            continue;
+        float beam_ = 1.0;
+        if (dot(uLampDir[k], uLampDir[k]) > 0.25)
+            beam_ = smoothstep(0.84, 0.95, dot(-to / d, uLampDir[k]));
+        if (beam_ <= 0.0)
             continue;
         float face = obj ? clamp(0.62 * dot(n, to / d) + 0.42, 0.0, 1.0) : clamp(0.75 * dot(n, to / d) + 0.25, 0.0, 1.0);
         float near = d / r, fall = (1.0 - near * near) * (1.0 - near * near) / (1.0 + 2.5 * near);
@@ -1146,13 +1183,16 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
         }
         if (open > 0.02)
             open = min(open, pastThem(p, to, 5.0, obj));
-        float turn = 1.0;
+        float turn = beam_;
         if (uLampEtc[k].z > 0.0)   // its stripes go round, and their light with them
-            turn = 0.86 + 0.14 * sin(4.0 * atan(to.z, to.x) + uLampEtc[k].y);
+            turn *= 0.86 + 0.14 * sin(4.0 * atan(to.z, to.x) + uLampEtc[k].y);
         sum += uLampCol[k] * face * fall * open * turn;
+        if (fig_)
+            figLamps += figureLight(to / d) * dot(uLampCol[k], vec3(0.3, 0.59, 0.11)) * fall * open * turn;
         paint_ += uLampEtc[k].z * uLampCol[k] * face * fall * open * turn;
     }
     float most = max(sum.r, max(sum.g, sum.b));   // close by, no brighter than the art can take
+    figLamps /= 1.0 + 0.55 * most;
     return sum / (1.0 + 0.55 * most);
 }
 
@@ -1465,20 +1505,60 @@ void main()
     // Sprites are lit pixel by pixel, each all over as in its middle: their
     // steps stay as hard as they were drawn.
     vec2 du = dFdx(vUV), dv = dFdy(vUV), to = floor(vUV) + 0.5 - vUV;
+    bool packed_ = (vTile & (1u << 26)) != 0u;
+    vec4 surf = vec4(0.0);
+    if (packed_) {   // (a whole picture: its own pixels, not the console's)
+        int i = int(vTile & 0x3FFFFu);
+        ivec2 rc = ivec2((i % 1024) * 2, i / 1024);
+        uvec4 r0 = texelFetch(uPackRects, rc, 0), r1 = texelFetch(uPackRects, rc + ivec2(1, 0), 0);
+        vec2 rect = vec2(float(r0.w), float(r1.x)), px = clamp(floor(vUV / 8.0 * rect), vec2(0.0), rect - 1.0);
+        to = (px + 0.5) * 8.0 / rect - vUV;
+#ifndef WORLD_MAP
+        if (r1.w != 0u && uFigures > 0.0)
+            surf = texelFetch(uPackAtlas, ivec3(ivec2(r0.yz) + ivec2(px), int(r1.w)), 0);
+#endif
+    }
     float det = du.x * dv.y - du.y * dv.x;
     vec2 go = abs(det) > 1e-8 ? vec2(to.x * dv.y - to.y * dv.x, to.y * du.x - to.x * du.y) / det : vec2(0.0);
     vec2 across = vRound + dFdx(vRound) * go.x + dFdy(vRound) * go.y;
     vec3 mid = vWorld + dFdx(vWorld) * go.x + dFdy(vWorld) * go.y;
     uint edge = 0u;
+    // Whoever stands somewhere is in its light: who this is, by the nearest feet.
+    vec4 stood = vec4(1.0, 1.0, 1.0, 0.0);
+    float above_ = 99.0;   // (px over its feet)
+    if (obj && !painted && uFeet > 0) {
+        float best = 30.0;
+        // (all of it the same, however wide it is: its picture says who it is)
+        int who_ = vCell > 0 ? int(texelFetch(uEdges, ivec2((vCell - 1) % 64, (vCell - 1) / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0).r >> 2u) : 0;
+        for (int k = 0; k < 16; k++) {
+            if (k >= uFeet)
+                break;
+            vec2 d = abs(mid.xz - uFoot[k].xz);
+            bool its = who_ > 0 && uFootWho[k] == who_;
+            if (its || (d.x < uFoot[k].w + 2.0 && d.x * 0.3 + d.y < best)) {
+                best = d.x * 0.3 + d.y;
+                stood = uUnder[k];
+                above_ = max((packed_ ? mid.y : vWorld.y) - uFoot[k].y, 0.0);
+                if (its)
+                    break;
+            }
+        }
+    }
     if (obj && vCell > 0) {
         int k = vCell - 1;
-        edge = texelFetch(uEdges, ivec2(k % 64, k / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0).r;
+        uvec4 own = texelFetch(uEdges, ivec2(k % 64, k / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0);
+        edge = own.r & 3u;
         if (piece)
             edge = 0u;
+        else if (own.a > 0u && uFigures > 0.0) {
+            surf = vec4(vec2(own.yz), own.a == 2u ? 77.0 : 230.0, own.a == 2u ? 200.0 : own.a == 3u ? 230.0 : 1.0) / 255.0;
+            if (dFdx(vUV.x) < 0.0)   // (it is told as it stands on the screen)
+                surf.x = (256.0 - float(own.y)) / 255.0;
+        }
         // Full colors and contrast: the art's own steps, further apart.
         float m = dot(col, vec3(0.3, 0.55, 0.15));
         float s = mix(m, m * m * (3.0 - 2.0 * m), 0.5) * 1.06;
-        col = clamp(mix(vec3(s), col * (s / max(m, 0.004)), 1.22), 0.0, 1.0);
+        col = clamp(mix(vec3(s), col * (s / max(m, 0.004)), 1.20 - 0.20 * stood.w), 0.0, 1.0);
         // The line round it is the darkest of it, in a trace of its color.
         float top = max(col.r, max(col.g, col.b));
         if (edge == 1u)
@@ -1549,6 +1629,20 @@ void main()
         float bump = l_.a > 0.5 && r_.a > 0.5 ? clamp(dot(l_.rgb - r_.rgb, vec3(0.4)), -0.35, 0.35) : 0.0;
         n = normalize(vec3(0.85 * across.x - 0.6 * bump, 0.12 + 0.55 * across.y * across.y,
                            sqrt(max(1.0 - 0.72 * across.x * across.x, 0.1))));
+    }
+#endif
+#ifndef MODEL
+    if (surf.a > 0.0) {
+        fig_ = true;
+        vec3 s = surf.xyz * 255.0;
+        vec2 q = (s.xy - 128.0) / 127.0;
+        float across_ = dFdx(vUV.x) < 0.0 ? -1.0 : 1.0;
+        figV = normalize(vec3(0.0, max(uEye.y - mid.y, 0.0), max(uEye.z - mid.z, 1.0)));   // it faces the eye, wherever it is
+        figN = normalize(vec3(q.x * across_, 0.0, 0.0) + q.y * vec3(0.0, figV.z, -figV.y) + sqrt(max(1.0 - dot(q, q), 0.01)) * figV);
+        figRough = surf.b;
+        figMetal = surf.a * 255.0 < 201.0 ? clamp((surf.a * 255.0 - 1.0) / 199.0, 0.0, 1.0) : 0.0;
+        figF0 = mix(0.04, dot(col, vec3(0.3, 0.59, 0.11)), figMetal);
+        n = normalize(vec3(0.0, 0.30, 0.95));   // the place's light takes it as one thing
     }
 #endif
     if (uRoom.y < 0.999)   // dark art, light enough to see
@@ -1656,6 +1750,30 @@ void main()
     if (obj)
         // Sprites have shading of their own: the sun turns it, never burns it.
         rel = min(mix(vec3(shade), (uAmbient * 1.06 + uKey * max(dot(n, L), 0.0) * 1.35 * shade) / flat_, 0.8), vec3(1.0));
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    if (obj && above_ < 98.0) {
+        // The place's dimness, the ground's color thrown back up at it, most
+        // at its feet, and the shade where they meet.
+        float low = exp(-above_ / 11.0);
+        rel *= 1.0 - 0.40 * stood.w;
+        rel *= mix(vec3(1.0), stood.rgb, 0.16 + 0.26 * low);
+        rel *= 1.0 - 0.32 * exp(-above_ / 5.0);
+        vec2 from = L.xz / max(length(L.xz), 0.01);   // (and the side away from the light is its own shade)
+        rel *= mix(vec3(0.74, 0.77, 0.86), vec3(1.0), smoothstep(-0.55, 0.35, n.x * from.x + 0.35 * n.z));
+    } else if (!obj && n.y > 0.6 && uFeet > 0) {   // and on the ground, under them
+        float dark_ = 0.0;
+        for (int k = 0; k < 16; k++) {
+            if (k >= uFeet)
+                break;
+            vec3 d = vWorld - uFoot[k].xyz;
+            if (abs(d.y) < 6.0) {
+                vec2 q = d.xz / vec2(0.62 * uFoot[k].w + 2.0, 4.2);
+                dark_ = max(dark_, exp(-1.1 * dot(q, q)));
+            }
+        }
+        rel *= 1.0 - 0.42 * dark_;
+    }
+#endif
     vec3 lit = col * rel * uTint * (1.0 - uRoom.x * (obj ? 0.85 : 1.0));
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (uWindow.x > 0.0) {   // what is near the window, and the floor it lights, have the most of it
@@ -1673,7 +1791,7 @@ void main()
 #endif
     if (uLamps > 0) {
         vec3 stone = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 1.1, obj ? 0.0 : uWarm);
-        lit += (stone + 0.045) * lampsAt(at_, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
+        lit += (stone + 0.045) * lampsAt(at_, n, obj) * (obj && uFeet > 0 ? 1.02 : 1.3) * uRoom.z;   // (dark ground too)
         paint_ *= 3.0 / (1.0 + 2.2 * paint_.b);   // (far from it too, no more close by)
         float much = clamp(paint_.b, 0.0, 1.0);
         if (much > 0.0) {
@@ -1723,7 +1841,7 @@ void main()
         float run = max(smoothstep(0.1, 0.55, speed), smoothstep(0.0, 0.25, fall));
         float inside = smoothstep(-0.5, 0.6, d);
         float all_ = 0.0;
-        vec3 plain = lit, wet = lit;
+        vec3 plain = lit, wet = lit, dry_ = lit, own_ = col;
         float deep = 2.0 + 10.0 * smoothstep(0.0, 26.0, d);
         if (run < 1.0)
             wet = waterLit(col, lit, shade, L, deep);
@@ -1747,6 +1865,12 @@ void main()
         // (shallow at the edge: it shows the less there)
         lit = mix(plain, wet, max(inside * (0.45 + 0.55 * smoothstep(0.0, 6.0, d)), all_));
         lit = mix(lit, foamLit(lit, shade, w.z, w.w), (1.0 - fall) * inside);
+        // (wood lies over the water, each plank of it)
+        float land = (1.0 - smoothstep(0.0, 0.3, fall)) * smoothstep(0.08, 0.14, tex.r - tex.b) * smoothstep(1.7, 2.2, tex.r / max(tex.b, 0.01)) * (1.0 - step(0.01, uRock.y + uRock.w));
+        // (and the rock at a fall's side is none of it, however far its last tile reaches round)
+        land = max(land, max(smoothstep(0.0, 0.3, fall), smoothstep(0.02, 0.15, w.z)) * (1.0 - smoothstep(6.0, 12.0, d)) * smoothstep(0.04, 0.09, tex.r - tex.b));
+        lit = mix(lit, dry_, land);
+        col = mix(col, own_, land);
     }
 #endif
 #endif
@@ -1782,6 +1906,37 @@ void main()
     if (uLava > 0.0 && !(!obj && ((vTile >> 15u) & 7u) >= 3u && (vTile & (1u << 30)) != 0u))   // (not the lava, the sky)
         lit = lit * mix(1.0, 0.86, uLava) + (mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 1.1, obj ? 0.0 : 0.5) + 0.03) *
               vec3(1.50, 0.56, 0.12) * lavaFrom(at_, n, obj) * uLava * (1.0 + 0.06 * sin(uSky.y * 1.7) + 0.04 * sin(uSky.y * 4.3));
+#endif
+#ifndef MODEL
+    if (fig_) {
+        // The place has said how bright the figure is, and in what hue. Its
+        // shape: how much light each pixel takes against a flat one, in five
+        // steps as if drawn, and one more where it shines.
+        const vec3 LUM = vec3(0.3, 0.59, 0.11);
+        float day = 1.0 - 0.85 * uRoom.x, amb_ = dot(uAmbient * uTint, LUM) * day, sun_ = dot(uKey * uTint, LUM) * shade * day;
+        // (from further round than the sun is: one that shines in the face shows no shape)
+        vec3 side_ = normalize(L - 0.62 * max(dot(L, figV), 0.0) * figV + vec3(0.0, 0.10, 0.0));
+        // (half of what comes from all about comes from the sun's side of the sky)
+        vec3 f = vec3(amb_ * 0.34 * (0.45 + 0.55 * figN.y), 0.0, amb_ * 0.20) +
+                 (0.62 * amb_ + 1.6 * sun_) * figureLight(side_) + 1.02 * uRoom.z * figLamps;
+        f.y *= smoothstep(0.45, 0.75, figMetal);   // only metal shines: cloth, skin and hair are matt
+        f.x /= 1.0 - 0.40 * figMetal;   // (metal: its shine makes up for the rest)
+        // (a third of the light's hue stays out of it: fair hair in blue light is no green)
+        lit = mix(lit, col * (dot(lit, LUM) / max(dot(col, LUM), 0.03)), 0.35 * min(uFigures, 1.0));
+        float art = max(dot(col, LUM), 0.10), form = (f.x + 0.5 * f.y / art) / max(f.z, 0.02);
+        float kind = surf.a * 255.0;
+        if (kind > 250.0)          // the line
+            lit *= 0.30;
+        else if (kind > 210.0)     // it gives light itself
+            lit = max(lit, tex.rgb * 1.5 + 0.06);
+        else {
+            form = form < 0.33 ? 0.34 : form < 0.56 ? 0.50 : form < 0.82 ? 0.72 : form < 1.16 ? 1.0 : figMetal > 0.5 ? 1.20 : 1.06;
+            lit *= mix(1.0, form, uFigures);
+            float lamp_ = dot(lit, LUM) / max(dot(col, LUM), 0.03);
+            if (f.y > 0.30 * max(f.z, 0.02))
+                lit = mix(lit, vec3(1.0, 0.94, 0.87) * min(lamp_, 1.05), 0.34 * uFigures);
+        }
+    }
 #endif
     float molten = 0.0;              // (as bright as it likes, whatever the art under it)
 #if !defined(WORLD_MAP) && !defined(MODEL)
@@ -1824,7 +1979,7 @@ void main()
                 break;
             vec3 to = uLampPos[k] - vWorld;
             float d_ = max(length(to), 1.0), f_ = max(1.0 - d_ / (1.5 * uLampEtc[k].x), 0.0), s_ = max(dot(R, to / d_), 0.0);
-            sum += uLampCol[k] * f_ * (0.60 * pow(s_, 90.0) + 0.16 * pow(s_, 14.0));
+            sum += step(dot(uLampDir[k], uLampDir[k]), 0.25) * uLampCol[k] * f_ * (0.60 * pow(s_, 90.0) + 0.16 * pow(s_, 14.0));
         }
         float fres = pow(1.0 - max(dot(m, V), 0.0), 2.0);
         lit += (0.35 + 0.65 * polish) * max(max(uStone.x, uMetal.x), 0.8 * uRock.x) * (sum * (0.35 + 1.4 * col) * uRoom.z + uKey * uTint * shade * (0.10 * pow(max(dot(R, L), 0.0), 10.0) + 0.07 * fres));

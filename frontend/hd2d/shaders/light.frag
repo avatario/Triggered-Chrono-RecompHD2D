@@ -32,6 +32,7 @@ uniform vec3 uLightDir;       // towards the light, x right, y down, z viewer
 uniform vec3 uKey;            // key light color
 uniform vec3 uAmbient;        // ambient color
 uniform vec3 uHaze;           // distance haze color
+uniform float uForm;          // figures take the light by their shape, as scene3d.frag's do (0: by their drawing)
 uniform ivec2 uShadowOffset;  // where an actor's shadow falls, in pixels
 
 layout(location = 0) out vec4 oLit;
@@ -111,7 +112,23 @@ void main()
 
     // Relief: normals from the brightness field, Lambert from the key
     // light, normalized so a flat surface keeps its color.
-    if (c == C_GROUND || c == C_FORE || c == C_FAR || c == C_ACTOR) {
+    if (c == C_ACTOR && uForm > 0.0) {
+        // Round towards its outline, in five flat steps, matt.
+        vec2 out_ = vec2(0.0);
+        float all_ = 0.0;
+        for (int dy = -4; dy <= 4; dy++)
+            for (int dx = -4; dx <= 4; dx++) {
+                float w = max(5.0 - length(vec2(dx, dy)), 0.0);
+                out_ += vec2(dx, dy) * w * (1.0 - isActor(p + ivec2(dx, dy)));
+                all_ += abs(float(dx)) * w * 0.5;
+            }
+        vec2 q = out_ / max(all_, 0.01);
+        q *= 0.8 / max(length(q), 0.8);
+        vec3 L = normalize(uLightDir);
+        float form = 0.30 + 0.70 * max(dot(normalize(vec3(q, 0.85)), L), 0.0) / max(L.z, 0.05);
+        form = form < 0.33 ? 0.34 : form < 0.56 ? 0.50 : form < 0.82 ? 0.72 : form < 1.16 ? 1.0 : 1.06;
+        lit = col * mix(1.0, form, uForm);
+    } else if (c == C_GROUND || c == C_FORE || c == C_FAR || c == C_ACTOR) {
         float h0 = luma(col);
         float hx = heightAt(p + ivec2(1, 0), c, h0) - heightAt(p - ivec2(1, 0), c, h0);
         float hy = heightAt(p + ivec2(0, 1), c, h0) - heightAt(p - ivec2(0, 1), c, h0);
@@ -153,7 +170,7 @@ void main()
     if (c == C_ACTOR) {
         ivec2 toward = ivec2(sign(uLightDir.x), sign(uLightDir.y));
         float edge = 1.0 - isActor(p + toward);
-        lit += uAmount.w * 0.35 * edge * uKey * (0.4 + luma(col));
+        lit += (1.0 - uForm) * uAmount.w * 0.35 * edge * uKey * (0.4 + luma(col));
     }
 
     // Point lights: light sources found in the frame, blurred, light

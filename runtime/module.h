@@ -123,6 +123,7 @@ typedef struct {
 #define CT_SHAPE_BASE     'N'
 #define CT_SHAPE_BED      'b'   /* a top that people lie on */
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
+#define CT_SHAPE_BALL     'o'   /* all four of a 16 x 16 cell: a round thing on the floor, its picture bent over it */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
 #define CT_SHAPE_STAIRS   'S'   /* floor: stairs, up to the north */
 #define CT_SHAPE_RAIL     '/'   /* a banister beside stairs; elsewhere '2' */
@@ -369,6 +370,7 @@ typedef struct {
     uint16_t back_w, back_h;      /* tiles */
     uint16_t back_chr;
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
+    uint8_t lifeless;             /* in flight, in space or out of the world: nothing lives or grows there, no weather comes */
     uint8_t cabin;                /* a craft from above, open: who is aboard lies under its hull, seen through the hole in it */
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
     int16_t prism[5];             /* CT_SCENE_FIELD: a hollow pyramid of light stands there: its base's

@@ -75,6 +75,9 @@ static void ground_colors(const ct_scene *s, int tx, int ty, uint16_t out[64])
     }
 }
 
+static float warm_water;   /* how much of the open water is as warm as wood: with the sun low over it */
+float s3d_warm_water(void) { return warm_water; }
+
 /* Which pixels are water. Its colors are learnt from where there is nothing
    else; what has them, in one piece with that, is water, as far as it goes:
    to the art's own edge, in a tile of sand and out of the next one. */
@@ -112,6 +115,10 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
                     out_[c]++, n_out++;
             }
         }
+    int warm = 0;
+    for (int c = 0; c < 32768 && n_in; c++)
+        warm += (c & 31) >= (c >> 10 & 31) + 3 ? in_[c] : 0;
+    warm_water = n_in ? (float)warm / (float)n_in : 0;
     for (int y = Y0; y <= Y1; y++)
         for (int x = X0; x <= X1; x++) {
             int c = col[y][x], k = water_kind[y >> 3][x >> 3], r = c & 31, g_ = c >> 5 & 31, u = c >> 10 & 31;

@@ -606,11 +606,29 @@ static int find_terrain(const ct_scene *s)
         low = lev[k] < low ? lev[k] : low;
     for (int k = 1; k <= n_reg; k++)
         lev[k] -= low;
-    /* The corners: a floor's are at its height, the rest between. */
+    /* The corners: a floor's are at its height, the rest between. Of a hollow
+       with but a scrap of dry ground in it, 2 tiles deep, that has open ground
+       much higher right before it: no floor of its own, it slopes up there. */
+    static int16_t size_[MAX_TREG];
+    static uint8_t scrap[MAX_TREG];
+    memset(size_, 0, sizeof size_);
+    memset(scrap, 0, sizeof scrap);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            size_[ter_reg[y][x]] += !thing[y][x] && ter_art[y][x] == A_GROUND ? 1 : 100 * (ter_reg[y][x] > 0 && size_[ter_reg[y][x]] < 200);
+    for (int y = 0; y + 1 < H; y++)
+        for (int x = 0; x < W; x++) {
+            int a = ter_reg[y][x], e = y + 1;
+            if (!a || size_[a] > 6)
+                continue;
+            while (e < H && e < y + 5 && !ter_reg[e][x] && ter_art[e][x] == A_GROUND)
+                e++;
+            scrap[a] |= e < H && ter_reg[e][x] && ter_reg[e][x] != a && lev[ter_reg[e][x]] > lev[a] + 16;
+        }
     memset(ter_fix, 0, sizeof ter_fix);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++)
-            for (int k = 0; ter_reg[y][x] && k < 4; k++) {
+            for (int k = 0; ter_reg[y][x] && !scrap[ter_reg[y][x]] && k < 4; k++) {
                 float *h = &ter_h[y + (k >> 1)][x + (k & 1)], v = lev[ter_reg[y][x]];
                 uint8_t *f = &ter_fix[y + (k >> 1)][x + (k & 1)];
                 int wet = ter_art[y][x] == A_WATER || thing[y][x];   /* (these lie level, whatever is by them) */

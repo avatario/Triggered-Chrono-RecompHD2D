@@ -19,6 +19,14 @@ uniform vec3 uMathAt;            // the screen's corner on the map, how much
 uniform vec3 uFaded, uBleached;  // the place's colors in a fight: what is left of them; how far to white
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
+// How much of lamp k gets to where it is at to from: all, or what is in its beam.
+float beamed(int k, vec3 to)
+{
+    if (dot(uLampDir[k], uLampDir[k]) < 0.25)
+        return 1.0;
+    return 2.2 * smoothstep(0.78, 0.96, dot(-to / max(length(to), 0.01), uLampDir[k]));
+}
 in vec2 vUV;                     // -1 to 1
 in vec3 vWorld;
 flat in vec4 vWhat;
@@ -164,7 +172,7 @@ vec3 onFog(vec3 p)
             break;
         vec3 to = uLampPos[k] - p;
         float d = max(1.0 - length(to * vec3(1.0, 0.8, 1.0)) / (1.15 * uLampEtc[k].x), 0.0);
-        sum += uLampCol[k] * d * d * (0.55 + 0.9 * d * d);
+        sum += beamed(k, to) * uLampCol[k] * d * d * (0.55 + 0.9 * d * d);
     }
     if (uShafts > 0 && uShaftAmt[0].w > 1.5) {
         vec2 to = p.xz - uShaft[0].xz, way = vec2(cos(uShaftAmt[0].y), sin(uShaftAmt[0].y));
@@ -518,6 +526,27 @@ void main()
         oLit = vec4(c * uAir.x * vWhat.x, al * vWhat.x);
         return;
     }
+    if (kind == 68) {             // about a star: a soft glow, and the four points of its light
+        vec2 p = abs(vUV);
+        float off = 1.0 - smoothstep(0.55, 1.0, r), up = max(1.0 - p.y / 0.50, 0.0), side = max(1.0 - p.x / 0.34, 0.0);
+        float wide = exp(-3.4 * r) * off, close = exp(-34.0 * r * r);   // (far and soft, and a bright heart)
+        float ray = exp(-p.x * 75.0) * up * up + exp(-p.y * 75.0) * side * side;
+        vec3 c = vCol * vCol * 0.80 * wide + mix(vCol, vec3(1.0), 0.25) * 0.85 * close + mix(vCol, vec3(1.0), 0.40) * 0.65 * ray;
+        oLit = vec4(c * uAir.x * vWhat.x * smoothstep(-3.0, 10.0, gap), 0.0);
+        return;
+    }
+    if (kind == 67) {             // a face of a star (scene3d_stars.c): light in a crystal, flat, its edges brightest; .y: it is before
+        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))), V = normalize(uEye - vWorld);
+        n = dot(n, V) < 0.0 ? -n : n;
+        vec3 b = vec3(vUV, 1.0 - vUV.x - vUV.y), w = max(fwidth(b), vec3(1e-4)), line = 1.0 - smoothstep(0.6 * w, 2.0 * w, b);
+        float edge = max(line.x, max(line.y, line.z)), solid = smoothstep(-0.5, 1.0, gap), face = dot(n, normalize(vec3(-0.5, 0.75, 0.45)));
+        float tone = floor(clamp(0.5 + 0.5 * face, 0.0, 0.99) * 5.0) / 4.0, core = smoothstep(0.75, 0.0, b.z);   // (b.z: 1 at its point)
+        vec3 c = mix(vCol * 0.85, mix(vCol, vec3(1.0), 0.72) * 1.15, clamp(0.65 * tone + 0.45 * core, 0.0, 1.0));
+        c = mix(c, mix(vCol, vec3(1.0), 0.85) * 1.15, 0.60 * edge);
+        float al = (vWhat.y > 0.5 ? 0.80 : 0.95) * solid * vWhat.x;
+        oLit = vec4(c * uAir.x * al, al);
+        return;
+    }
     if (kind == 66) {             // a pane of light, one side of a barrier: clear, brightest along its edges, and waves climb it
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))), V = normalize(uEye - vWorld);
         vec3 b = vec3(vUV, 1.0 - vUV.x - vUV.y), w = max(fwidth(b), vec3(1e-4)), line = 1.0 - smoothstep(0.6 * w, 2.4 * w, b), near_ = exp(-b * 15.0);
@@ -632,7 +661,7 @@ void main()
                 if (i >= uLamps)
                     break;
                 float d = max(1.0 - length(uLampPos[i] - vWorld) / uLampEtc[i].x, 0.0);
-                light += uLampCol[i] * 0.7 * d * d;
+                light += beamed(i, uLampPos[i] - vWorld) * uLampCol[i] * 0.7 * d * d;
             }
         }
         oLit = vec4(min(c * light, vec3(0.94)) * uAir.x * a, a);
@@ -673,7 +702,7 @@ void main()
             if (k >= uLamps)
                 break;
             float d = max(1.0 - length(uLampPos[k] - vWorld) / uLampEtc[k].x, 0.0);
-            light += uLampCol[k] * 0.7 * d * d;
+            light += beamed(k, uLampPos[k] - vWorld) * uLampCol[k] * 0.7 * d * d;
         }
         oLit = vec4(min(vCol * white * light, vec3(0.94)) * uAir.x * a, a);
         return;
@@ -711,7 +740,7 @@ void main()
             if (k >= uLamps)
                 break;
             float d = max(1.0 - length(uLampPos[k] - vWorld) / uLampEtc[k].x, 0.0);
-            light += uLampCol[k] * 0.7 * d * d;
+            light += beamed(k, uLampPos[k] - vWorld) * uLampCol[k] * 0.7 * d * d;
         }
         vec3 own = min(c.rgb * vCol * light, vec3(0.94)) * uFaded;
         own += (1.0 - own) * uBleached;

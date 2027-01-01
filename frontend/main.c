@@ -521,7 +521,7 @@ static void packs_upload(void)
     const packs_rect *e = packs_entries(&n);
     int *rects = n ? malloc((size_t)n * 8 * sizeof *rects) : NULL;
     for (int k = 0; k < n && rects; k++) {
-        int v[8] = {e[k].page, e[k].x, e[k].y, e[k].w, e[k].h, e[k].src_w, e[k].src_h, 0};
+        int v[8] = {e[k].page, e[k].x, e[k].y, e[k].w, e[k].h, e[k].src_w, e[k].src_h, e[k].surf};
         memcpy(rects + k * 8, v, sizeof v);
     }
     hd2d_pack_atlas(rects ? atlas : NULL, size, pages, rects, rects ? n : 0);

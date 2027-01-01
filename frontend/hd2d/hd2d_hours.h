@@ -16,7 +16,7 @@ static int open_air(const ct_scene *sc)   /* where the hours and the showers com
 {
     if (sc->mode == CT_SCENE_WORLD)
         return sc->climate != CT_CLIMATE_ENCHANTED && sc->climate != CT_CLIMATE_DOOMED;
-    return sc->sky && !dim_sky && !sc->front && !sc->vista && !sc->back_tiles && !sc->lava && (sc->mood == CT_MOOD_DAY || sc->mood == CT_MOOD_PLAIN || sc->mood == CT_MOOD_NIGHT);
+    return sc->sky && !sc->lifeless && !dim_sky && !sc->front && !sc->vista && !sc->back_tiles && !sc->lava && (sc->mood == CT_MOOD_DAY || sc->mood == CT_MOOD_PLAIN || sc->mood == CT_MOOD_NIGHT);
 }
 static int showers_here(const ct_scene *sc)
 {

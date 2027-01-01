@@ -120,15 +120,21 @@ int s3d_again(const ct_scene *s, const int box[4], const int side[2], int low);
 /* Who stands k-th in the last sprite mesh: its feet, half its width and its
    height, its part of the index list. 1: it is solid, 0: an effect or a
    light, -1: no more. */
+/* The ground's own color (0-1, what the map draws there) about someone's feet at (x, z), y high; 0: there is none. */
+int s3d_underfoot(const ct_scene *s, float x, float y, float z, float rgb[3]);
+int s3d_stands_who(int k);   /* who that is, 1-63, as the edge texture's first channel says it (<< 2); 0: nobody known */
 int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first, int *count);
 float s3d_floor_at(const ct_scene *s, float x, float y);
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 
 /* Which pixels of this frame's sprites are the outer edge of the whole
    figure (its tiles know nothing of each other): S3D_EDGE_ROW tiles of 8x8
-   a row, 1: edge, 2: edge of something one or two pixels thin. Returns the
-   rows of tiles in use. */
+   a row, four bytes a pixel. 1: edge, 2: edge of something one or two pixels
+   thin; then which way it faces, right and up (128: at who looks); then what
+   it is (0: nothing, 1: matt, 2: metal, 3: gives light). Returns the rows of
+   tiles in use. */
 #define S3D_EDGE_ROW 64
+#define S3D_FORM_MAX (256 * 256)   /* larger figures are flat */
 const uint8_t *s3d_edges(int *rows);
 void s3d_edges_begin(void);
 /* A figure: every pixel its tiles draw, on the console's screen, then its
@@ -138,6 +144,9 @@ void s3d_edges_begin(void);
 void s3d_figure_begin(void);
 void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, int hf, int vf, int from);
 int s3d_figure_cell(int x, int y, int hf, int vf);
+/* The colors of the pieces added next, and which of them are a machine's eyes
+   and lamps (0: no machine; all the rest of one is metal). */
+void s3d_figure_look(const uint16_t *pal, uint16_t eyes);
 
 /* One textured quad: corner tl, then a step of 8 px along u (the tile's
    +x) and along v (its +y, downward in the image); tile is the packed
@@ -258,7 +267,10 @@ typedef struct {
     float r, g, b;
 } s3d_drop;
 const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n);
-void s3d_fx_eye(float x, float y, float z, const float col[3], float size, int lights);   /* a machine's eye: a glow on it, and its light */
+/* Who sees by light of its own (a machine): it goes out from its eyes, there,
+   the way it faces, over the ground. k: which object. */
+void s3d_fx_gaze(int k, float x, float y, float z, float dx, float dz, const float col[3], float amt);
+int s3d_fx_aim(int k, float dir[3]);   /* whether s3d_fx_light's k-th shines one way only, and which */
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 float s3d_fx_paint(int k);   /* how much it colors what it falls on */
@@ -285,6 +297,7 @@ void s3d_fx_flame(const s3d_flame *f, float on, float stretch);
 /* What the last built map's water does (scene3d_water.h), for each px of its
    picture: 1024 x 1024 x 4. NULL: it has none, nor had the one before. */
 const uint8_t *s3d_water_map(const ct_scene *s);
+float s3d_warm_water(void);   /* 0-1: how much of it has a color wood could have */
 /* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16
    tiles each, one under the other: as s3d_vertex.tile, flips in bits 30, 31.
    A landscape's s3d_vertex.cell says which its quad takes (1..), + 32 x the

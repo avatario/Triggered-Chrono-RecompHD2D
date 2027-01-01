@@ -1194,6 +1194,8 @@ static void figure_entry(const ct_scene *s, int e)
         return;
     uint16_t w1 = s->oam[2 * e + 1];
     int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8;
+    if (s->cgram)
+        s3d_figure_look(&s->cgram[128 + 16 * (w1 >> 9 & 7)], 0);
     for (int ty = 0; ty < n; ty++)
         for (int tx = 0; tx < n; tx++) {
             int col = hf ? n - 1 - tx : tx, row = vf ? n - 1 - ty : ty;

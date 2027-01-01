@@ -134,11 +134,25 @@ int s3d_seams(const ct_scene *s, uint8_t *out)
                 while (n && to > from && !known[to - 1])
                     to--;
                 if (n >= 3 && mean > 0.33f && mean > 1.4f * in / (float)n)
-                    for (int i = from; i < to; i++) {
+                    for (int i = from, til = from; i < to; i++) {
+                        if (i >= til) {   /* as far as there is room for it: where it cannot run out it would end in a line of its own */
+                            for (from = i, til = i; til < to; til++) {
+                                int room = 1;
+                                for (int k = -SEAM_REACH; k < SEAM_REACH && room; k++)
+                                    room = a + k >= 0 && a + k < A && (!KIND_(a + k, til) || KIND_(a + k, til) == CT_SHAPE_ROCK);
+                                if (!room)
+                                    break;
+                            }
+                            if (til < from + 3) {
+                                i = til > i ? til - 1 : i;
+                                til = i + 1;
+                                continue;
+                            }
+                        }
                         float g = (float)sign * mean;
                         if (known[i])
                             g = 0.5f * (g + j[i]);
-                        int end = i - from < to - 1 - i ? i - from : to - 1 - i;
+                        int end = i - from < til - 1 - i ? i - from : til - 1 - i;
                         g = (g > 1.8f ? 1.8f : g < -1.8f ? -1.8f : g) * (end ? 0.5f : 0.3f);   /* (weaker towards the seam's own ends) */
                         for (int side = 0; side < 2; side++)
                             for (int k = 0; k < SEAM_REACH; k++) {

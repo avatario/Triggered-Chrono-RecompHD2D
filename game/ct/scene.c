@@ -58,6 +58,7 @@ static unsigned here;            /* the place on the screen (place_shown) */
 /* The object slot of each object[] entry of the last field scene (poses). */
 static int8_t slot_of[CT_SCENE_MAX_OBJECTS];
 static int n_slots;
+static int16_t whole_step[CT_SCENE_MAX_OBJECTS];   /* drawn whole (whole_objects): at which step of its animation; -1: as its OAM shows */
 
 static unsigned u16at(const uint8_t *w, unsigned a) { return w[a] | w[a + 1] << 8; }
 
@@ -456,6 +457,23 @@ static uint16_t eyes_of(int foe, unsigned id)
     return 0;
 }
 
+/* An object with a picture on the console's screen now. (An empty slot's
+   palette address is 0, and so is Crono's.) */
+static int shown(const uint8_t *w, unsigned q)
+{
+    return (w[OBJ_ACTIVE + q] & 0x80) && !(w[OBJ_TYPE + q] & 0x80) && w[OBJ_DRAWN + q] && !(w[OBJ_DRAWN + q] & 0x80);
+}
+/* The palette object q has its colors in, if it still holds those of object o;
+   -1: another's are there. */
+static int palette_row(const uint8_t *w, unsigned q, unsigned o)
+{
+    int row = w[OBJ_PAL_SLOT + q] >> 1 & 7;
+    for (unsigned r = 0; r < 128; r += 2)
+        if (shown(w, r) && (w[OBJ_PAL_SLOT + r] >> 1 & 7) == row && u16at(w, OBJ_PALETTE + r) != u16at(w, OBJ_PALETTE + o))
+            return -1;
+    return row;
+}
+
 /* The objects the console's screen cuts off or doesn't show (its OAM has
    only what is on it): their whole pictures, from the source graphics.
    The 3D view shows more of the map than the console. */
@@ -469,6 +487,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         ct_scene_object *ob = &out->object[k];
         unsigned i = (unsigned)slot_of[k], o = 2 * i;
         int step = far_step(w, i);
+        whole_step[k] = -1;
         ob->fx = effect_of(w, i);
         ob->fx_step = step >= 0 ? (uint8_t)step : w[OBJ_ANIM_STEP + o];
         if (ob->fx_step == 0xFF)   /* (it wraps) */
@@ -481,6 +500,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         int x = in.x - in.origin_x - out->camera_x, y = in.y - in.origin_y - out->camera_y;
         if (x >= 0 && y >= 0 && x + in.w <= 256 && y + in.h <= 224)
             continue;   /* all on the console's screen: its OAM entries */
+        whole_step[k] = (int16_t)step;
         for (int j = 0; j < in.n_pieces && j < CT_SCENE_MAX_PARTS; j++) {
             unsigned pr = w[OBJ_PRIO + o + !in.piece[j].top] >> 4 & 3;
             ob->part[j].dx = (int8_t)in.piece[j].dx;
@@ -493,11 +513,10 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         }
         /* Its colors as they are on the console now, if a palette there
            holds them (they fade, or are tinted), else as in the ROM. */
-        int row = -1;
+        int row = palette_row(w, o, o);
         for (unsigned q = 0; q < 128 && row < 0; q += 2)
-            if ((w[OBJ_ACTIVE + q] & 0x80) && !(w[OBJ_TYPE + q] & 0x80) &&
-                u16at(w, OBJ_PALETTE + q) == u16at(w, OBJ_PALETTE + o))
-                row = w[OBJ_PAL_SLOT + q] >> 1 & 7;
+            if (shown(w, q) && u16at(w, OBJ_PALETTE + q) == u16at(w, OBJ_PALETTE + o))
+                row = palette_row(w, q, o);
         for (int c = 0; c < 16; c++)
             pal[k * 16 + c] = row >= 0 && out->cgram ? out->cgram[128 + 16 * row + c]
                                                      : in.palette[c];
@@ -1302,6 +1321,19 @@ int ct_game_scene(ct_scene *out)
         out->vapor = CT_VAPOR_LIGHTS;
         out->life = CT_LIFE_FIREFLIES;
     }
+    /* Nothing lives or grows, and no weather comes, aboard what flies (the
+       great machine, inside and out, and the time machine), nor in space and
+       out of the world: the end of time, Lavos and what is in it, the places
+       of the last fights (the third layer's set 12), the fortress over the
+       planet, the void Flea fights in, the peak under the black sun. */
+    static const uint8_t beyond[] = {0x1A, 0x1F, 0x22, 0x2A, 0x0A, 0x17, 0x1D, 0x2E, 0x30, 0x35};
+    out->lifeless = memchr(beyond, ts, sizeof beyond) != NULL || set3 == 0x12 || out->map_id == 0x0AD || out->map_id == 0x1AD;
+    if (out->lifeless) {
+        out->life &= CT_LIFE_DUST | CT_LIFE_STEAM | CT_LIFE_FUMES;
+        out->wild = out->flora = 0;
+        if (out->vapor == CT_VAPOR_RAIN || out->vapor == CT_VAPOR_SNOW)
+            out->vapor = CT_VAPOR_NONE;
+    }
     out->vista = ts == 0x1E ? &night_castle : NULL;
     out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
     lights_of(out);
@@ -1518,7 +1550,7 @@ int ct_game_pose(int obj, ct_scene_pose *out, uint8_t *rgba, int max)
         return -1;
     ct_sprite_info in;
     int r = rgba ? ct_sprite_frame(slot_of[obj], rgba, max, &in)
-                 : ct_sprite_describe(slot_of[obj], &in);
+                 : ct_sprite_describe_step(slot_of[obj], whole_step[obj], &in);
     if (r || in.kind == CT_SPRITE_OTHER)
         return -1;
     memset(out, 0, sizeof *out);

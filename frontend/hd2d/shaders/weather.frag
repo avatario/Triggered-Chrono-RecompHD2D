@@ -14,6 +14,14 @@ uniform vec3 uTint, uRoom;
 uniform vec3 uColor;
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
+// How much of lamp k gets to where it is at to from: all, or what is in its beam.
+float beamed(int k, vec3 to)
+{
+    if (dot(uLampDir[k], uLampDir[k]) < 0.25)
+        return 1.0;
+    return 2.2 * smoothstep(0.78, 0.96, dot(-to / max(length(to), 0.01), uLampDir[k]));
+}
 in vec2 vUV;
 in vec3 vWorld;
 flat in vec4 vWhat;
@@ -100,7 +108,7 @@ void main()
             break;
         vec3 to = uLampPos[k] - vWorld;
         float d = length(to) / uLampEtc[k].x;
-        lit += uLampCol[k] * 0.7 * max(1.0 - d, 0.0) * max(1.0 - d, 0.0);
+        lit += beamed(k, to) * uLampCol[k] * 0.7 * max(1.0 - d, 0.0) * max(1.0 - d, 0.0);
     }
     if (kind == 5 && uWins > 0) {   // dust: hardly there, but for where the sun comes in
         float b = beamAt(vWorld);

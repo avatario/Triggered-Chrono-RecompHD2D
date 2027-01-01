@@ -159,15 +159,21 @@ int s3d_emit_corners(s3d_mesh *m, float c[4][3], uint32_t tile, int hflip, int v
 #define EDGE_CELLS (S3D_EDGE_ROW * S3D_EDGE_ROW)
 #define FIG 640          /* the screen and what may hang past it */
 #define FIG_AT 192
-static uint8_t edge_px[S3D_EDGE_ROW * 8][S3D_EDGE_ROW * 8];
+static uint8_t edge_px[S3D_EDGE_ROW * 8][S3D_EDGE_ROW * 8][4];
 static int n_edge;
 static uint8_t fig[FIG][FIG];
+static uint8_t fig_l[FIG][FIG], fig_k[FIG][FIG];   /* how light it is; 1: matt, 2: metal, 3: gives light */
+static int8_t fig_n[FIG][FIG][2];                  /* which way it faces: right, up */
+static int fig_formed;
+static uint8_t look_l[16];
+static uint16_t look_eyes;
+static int fig_who;            /* whose figure it is: 1-63 (0: nobody's) */
 static int fig_x0 = FIG, fig_y0 = FIG, fig_x1, fig_y1;
 
 const uint8_t *s3d_edges(int *rows)
 {
     *rows = (n_edge + S3D_EDGE_ROW - 1) / S3D_EDGE_ROW;
-    return edge_px[0];
+    return edge_px[0][0];
 }
 
 void s3d_edges_begin(void) { n_edge = 0; }
@@ -176,6 +182,10 @@ void s3d_figure_begin(void)
 {
     for (int y = fig_y0; y < fig_y1; y++)
         memset(&fig[y][fig_x0], 0, (size_t)(fig_x1 - fig_x0));
+    fig_formed = 0;
+    look_eyes = 0;
+    fig_who = 0;
+    memset(look_l, 128, sizeof look_l);
     fig_x0 = fig_y0 = FIG;
     fig_x1 = fig_y1 = 0;
 }
@@ -193,13 +203,134 @@ void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, 
             int b = hf ? u : 7 - u;
             int i = (int)((p >> b & 1) | (p >> (8 + b) & 1) << 1 | (q >> b & 1) << 2 | (q >> (8 + b) & 1) << 3);
             if (i && i < from)
-                fig[y + v][x + u] = 1;
+                fig[y + v][x + u] = 1, fig_l[y + v][x + u] = look_l[i],
+                fig_k[y + v][x + u] = (uint8_t)(!look_eyes ? 1 : look_eyes >> i & 1 ? 3 : 2);
         }
     }
     fig_x0 = x < fig_x0 ? x : fig_x0;
     fig_y0 = y < fig_y0 ? y : fig_y0;
     fig_x1 = x + 8 > fig_x1 ? x + 8 : fig_x1;
     fig_y1 = y + 8 > fig_y1 ? y + 8 : fig_y1;
+}
+
+void s3d_figure_look(const uint16_t *pal, uint16_t eyes)
+{
+    look_eyes = eyes;
+    for (int i = 0; i < 16; i++) {
+        float l = 0;
+        static const float by[3] = {0.21f, 0.72f, 0.07f};
+        for (int c = 0; c < 3; c++)
+            l += by[c] * powf((float)(pal[i] >> (5 * c) & 31) / 31.0f, 2.2f);
+        look_l[i] = (uint8_t)(255 * cbrtf(l));
+    }
+}
+
+/* in, smeared over sd pixels, of what the mask has only. */
+static void smear(const float *in, const uint8_t *mask, int w, int h, float sd, float *out)
+{
+    static float a[S3D_FORM_MAX], b[S3D_FORM_MAX];
+    float g[16];
+    int r = (int)(2.4f * sd + 0.9f);
+    for (int i = 0; i <= r; i++)
+        g[i] = expf(-0.5f * (float)(i * i) / (sd * sd));
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float p = 0, q = 0;
+            for (int i = x - r < 0 ? -x : -r; i <= r && x + i < w; i++)
+                if (mask[y * w + x + i])
+                    p += g[abs(i)] * in[y * w + x + i], q += g[abs(i)];
+            a[y * w + x] = p, b[y * w + x] = q;
+        }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float p = 0, q = 0;
+            if (mask[y * w + x])
+                for (int i = y - r < 0 ? -y : -r; i <= r && y + i < h; i++)
+                    p += g[abs(i)] * a[(y + i) * w + x], q += g[abs(i)] * b[(y + i) * w + x];
+            out[y * w + x] = q > 0 ? p / q : 0;
+        }
+}
+
+/* Which way every pixel of the figure faces: round as its body is, its light
+   parts a little forward, and nothing of its pixels' own steps (they would
+   look like bricks). Kept for the pictures seen lately. */
+static void figure_form(void)
+{
+    static struct { uint32_t key, used; int w, h; int8_t *n; } kept[96];
+    static uint32_t now;
+    static uint8_t mask[S3D_FORM_MAX];
+    static float d[S3D_FORM_MAX], l[S3D_FORM_MAX], p[S3D_FORM_MAX], q[S3D_FORM_MAX];
+    int w = fig_x1 - fig_x0, h = fig_y1 - fig_y0, old = 0;
+    fig_formed = 1;
+    if (w <= 0 || h <= 0)
+        return;
+    if (w * h > S3D_FORM_MAX) {
+        for (int y = fig_y0; y < fig_y1; y++)
+            memset(fig_n[y][fig_x0], 0, 2 * (size_t)w);
+        return;
+    }
+    uint32_t key = 2166136261u;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            mask[i] = fig[fig_y0 + y][fig_x0 + x];
+            l[i] = mask[i] ? (float)fig_l[fig_y0 + y][fig_x0 + x] / 255.0f : 0;
+            key = (key ^ (mask[i] ? 1u + fig_l[fig_y0 + y][fig_x0 + x] : 0u)) * 16777619u;
+        }
+    now++;
+    for (int k = 0; k < 96; k++) {
+        if (kept[k].n && kept[k].key == key && kept[k].w == w && kept[k].h == h) {
+            kept[k].used = now;
+            for (int y = 0; y < h; y++)
+                memcpy(fig_n[fig_y0 + y][fig_x0], kept[k].n + 2 * y * w, 2 * (size_t)w);
+            return;
+        }
+        old = kept[k].used < kept[old].used ? k : old;
+    }
+    /* how far in, then as high as a round body is there */
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            float a = x ? d[i - 1] + 1 : 1, b = y ? d[i - w] + 1 : 1;
+            float c = x && y ? d[i - w - 1] + 1.41f : 1, e = y && x + 1 < w ? d[i - w + 1] + 1.41f : 1;
+            d[i] = mask[i] ? fminf(fminf(a, b), fminf(c, e)) : 0;
+        }
+    const float R = 6.5f;
+    for (int y = h - 1; y >= 0; y--)
+        for (int x = w - 1; x >= 0; x--) {
+            int i = y * w + x;
+            float a = x + 1 < w ? d[i + 1] + 1 : 1, b = y + 1 < h ? d[i + w] + 1 : 1;
+            float c = x + 1 < w && y + 1 < h ? d[i + w + 1] + 1.41f : 1, e = x && y + 1 < h ? d[i + w - 1] + 1.41f : 1;
+            d[i] = mask[i] ? fminf(d[i], fminf(fminf(a, b), fminf(c, e))) : 0;
+        }
+    for (int i = 0; i < w * h; i++) {
+        float in = R - fminf(d[i], R);
+        d[i] = mask[i] ? sqrtf(R * R - in * in) : 0;
+    }
+    smear(d, mask, w, h, 1.0f, d);
+    smear(l, mask, w, h, 1.25f, p);
+    smear(l, mask, w, h, 3.5f, q);
+    for (int i = 0; i < w * h; i++)
+        d[i] += mask[i] ? 4.0f * (p[i] - q[i]) : 0;
+#define AT(x, y) ((x) < 0 || (y) < 0 || (x) >= w || (y) >= h ? 0 : d[(y) * w + (x)])
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float gx = 0, gy = 0;
+            if (mask[y * w + x]) {
+                gx = (AT(x + 1, y - 1) + 2 * AT(x + 1, y) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x - 1, y) - AT(x - 1, y + 1)) / 16;
+                gy = (AT(x - 1, y + 1) + 2 * AT(x, y + 1) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x, y - 1) - AT(x + 1, y - 1)) / 16;
+            }
+            float g = sqrtf(gx * gx + gy * gy), m = g > 0.8f ? 0.8f / g : 1, u = 127.0f / sqrtf(m * m * g * g + 0.85f * 0.85f);
+            fig_n[fig_y0 + y][fig_x0 + x][0] = (int8_t)(-gx * m * u);
+            fig_n[fig_y0 + y][fig_x0 + x][1] = (int8_t)(gy * m * u);
+        }
+#undef AT
+    int8_t *n = realloc(kept[old].n, 2 * (size_t)(w * h));
+    if (!n)
+        return;
+    kept[old].n = n, kept[old].key = key, kept[old].w = w, kept[old].h = h, kept[old].used = now;
+    for (int y = 0; y < h; y++)
+        memcpy(n + 2 * y * w, fig_n[fig_y0 + y][fig_x0], 2 * (size_t)w);
 }
 
 int s3d_figure_cell(int x, int y, int hf, int vf)
@@ -209,6 +340,8 @@ int s3d_figure_cell(int x, int y, int hf, int vf)
     if (n_edge >= EDGE_CELLS || x < 2 || y < 2 || x + 10 > FIG || y + 10 > FIG)
         return 0;
     int c = n_edge++;
+    if (!fig_formed)
+        figure_form();
     for (int v = 0; v < 8; v++)
         for (int u = 0; u < 8; u++) {
             const uint8_t *f = &fig[y + v][x + u];
@@ -219,7 +352,12 @@ int s3d_figure_cell(int x, int y, int hf, int vf)
                 int high = up && dn ? 3 : up ? 1 + up + f[-2 * FIG] : dn ? 1 + dn + f[2 * FIG] : 1;
                 e = wide < 3 || high < 3 ? 2 : 1;
             }
-            edge_px[c / S3D_EDGE_ROW * 8 + (vf ? 7 - v : v)][c % S3D_EDGE_ROW * 8 + (hf ? 7 - u : u)] = (uint8_t)e;
+            uint8_t *to = edge_px[c / S3D_EDGE_ROW * 8 + (vf ? 7 - v : v)][c % S3D_EDGE_ROW * 8 + (hf ? 7 - u : u)];
+            const int8_t *way = fig_n[y + v][x + u];
+            to[0] = (uint8_t)(e | fig_who << 2);
+            to[1] = (uint8_t)(128 + (*f ? way[0] : 0));
+            to[2] = (uint8_t)(128 + (*f ? way[1] : 0));
+            to[3] = *f ? fig_k[y + v][x + u] : 0;
         }
     return c + 1;
 }
@@ -1282,6 +1420,11 @@ static void place_shapes(build_ctx *c)
                     k[l] = CT_SHAPE_FLOOR;
                 spot *p = &spots[l][y][x];
                 int hedge = 0;
+                if (k[l] == CT_SHAPE_BALL) {
+                    *p = (spot){empty ? 0 : CT_SHAPE_BALL, 1, 0, 0};
+                    own[l] = 0;
+                    continue;
+                }
                 if (k[l] == CT_SHAPE_RAIL) {
                     k[l] = '2';
                     rails[l][y][x] = !empty;
@@ -1358,7 +1501,7 @@ static void place_shapes(build_ctx *c)
                     continue;
                 }
                 if (k[l] == CT_SHAPE_DECAL)
-                    *p = on ? *o : (spot){'_', 0, 0, 0};
+                    *p = on && !(l == 1 && leaves[0][y][x]) ? *o : (spot){'_', 0, 0, 0};   /* (not up on the leaves before it) */
                 else if (below[l] == CT_SHAPE_CUTOUT)
                     *p = (spot){'f', 1, (int16_t)(spots[l][y + 1][x].h + 8), spots[l][y + 1][x].z};
                 else if (below[!l] == CT_SHAPE_CUTOUT && k[!l] != CT_SHAPE_CUTOUT)   /* (drawn on both layers) */
@@ -1612,6 +1755,34 @@ static void emit_patch(build_ctx *c, int l, int x, int y, float c4[4][3], float 
     }
 }
 
+/* A ball, or a bowl as round, as large as the cell it is drawn in: each px of
+   its picture is where the original's line of sight meets it. */
+static void emit_ball(build_ctx *c, int l, int x, int y)
+{
+    enum { N = 16 };
+    const float r = 7.4f, lift = 5.5f, X = 8.0f * (float)x + 8, Y = 8.0f * (float)y + 8, g = ground_at(c->s, X, Y + 4);
+    static float at[N + 1][N + 1][3], n[N + 1][N + 1][2];
+    for (int j = 0; j <= N; j++)
+        for (int i = 0; i <= N; i++) {
+            float u = ((float)i - 8) / 8 * r, t = ((float)j - 8) / 8 * r * 1.414f, in = r * r - u * u;
+            float q = sqrtf(fmaxf(2 * in - t * t, 0)), h = 0.5f * (q - t), z = 0.5f * (q + t);
+            at[j][i][0] = X + u, at[j][i][1] = g + fmaxf(lift + h, 0.1f), at[j][i][2] = Y + lift + g + z;
+            n[j][i][0] = u / r, n[j][i][1] = z / r;
+        }
+    for (int j = 0; j < N; j++)
+        for (int i = 0; i < N; i++) {
+            float p[4][3];
+            for (int k = 0; k < 4; k++)
+                memcpy(p[k], at[j + (k >> 1)][i + (k & 1)], sizeof p[k]);
+            int was = c->m->nv;
+            emit_patch(c, l, x + (i >> 3), y + (j >> 3), p, (float)(i & 7), (float)(j & 7), 1);
+            for (int k = 0; was < c->m->nv && k < 4; k++) {
+                c->m->v[was + k].side = n[j + (k >> 1)][i + (k & 1)][0];
+                c->m->v[was + k].up = n[j + (k >> 1)][i + (k & 1)][1] + 4;
+            }
+        }
+}
+
 /* ---- trees ----
    Foliage is one rounded surface over the ground it covers: a height per 4
    px, made of a dome per tree, each of its own height, falling off at the
@@ -1843,6 +2014,44 @@ static void trunk_point(const ct_scene *s, int l, int x, int y, int wall, float 
     q[2] = z - back * (5 - 3 * fabsf(sinf(X * 0.2f)));
 }
 
+static int map_color(const ct_scene *s, const ct_scene_layer *L, int x, int y);
+static int grass_blue;   /* a wood by night, without any green */
+/* Where a row of trunks ends, the picture goes on beside the last one's bark
+   with the grass behind it: that is no wall. Whether pixel (X, Y) of the map,
+   on tile (x, y) of the wall, is such, outside of all the bark there. */
+static int is_bark(const ct_scene *s, const ct_scene_layer *L, int X, int Y)
+{
+    int k = X < 0 || X >= 16 * s->map_w ? -1 : map_color(s, L, X, Y);
+    return k >= 0 && 10 * (k & 31) >= 9 * (k >> 5 & 31) && 2 * (k >> 10 & 31) >= (k & 31) && (k & 31) >= 6 && (k & 31) + (k >> 5 & 31) + (k >> 10 & 31) >= 18;
+}
+static int wall_at(const ct_scene *s, int l, int x, int y)
+{
+    return x < 0 || x >= 2 * s->map_w || barky[l][y][x] || leaves[l][y][x];
+}
+static int past_bark(const ct_scene *s, int l, int x, int y, int X, int Y)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    if (!L || grass_blue || is_bark(s, L, X, Y))
+        return 0;
+    for (int e = -1; e <= 1; e += 2) {
+        int end = x, far_ = 14 + (int)(6 * tree_rand(Y / 2, x, 41));
+        while (abs(end - x) < 2 && wall_at(s, l, end + e, y))
+            end += e;
+        int next = is_bark(s, L, X - e, Y);   /* (the line round the bark is its own) */
+        for (int i = 1; i <= 7 && !next; i++)   /* (nor between two of them: the dark there is the wood's) */
+            for (int v = y > 8 ? y - 8 : 0; v <= y + 1 && v < 2 * s->map_h && !next; v++)   /* (one may end higher up than the other) */
+                next = end + e * i >= 0 && end + e * i < 2 * s->map_w && barky[l][v][end + e * i];
+        if (next)
+            continue;
+        int edge = e > 0 ? 8 * end + 8 : 8 * end - 1, out = abs(edge - X) <= far_;
+        for (int i = X; out && i != edge; i += e)
+            out = !is_bark(s, L, i, Y);
+        if (out)
+            return 1;
+    }
+    return 0;
+}
+
 static void emit_trees(build_ctx *c)
 {
     n_sprigs = 0;
@@ -1857,7 +2066,9 @@ static void emit_trees(build_ctx *c)
             for (int x = 0; x < 2 * c->s->map_w; x++) {
                 if (!leaves[l][y][x] || !spots[l][y][x].kind)
                     continue;
-                int wall = leaves[l][y][x] == 2 ? y : trunk_row(c->s, l, x, y);
+                int wall = leaves[l][y][x] == 2 ? y : trunk_row(c->s, l, x, y), cut = 0;
+                for (int k = 0; barky[l][y][x] && k < 64 && !cut; k++)
+                    cut = past_bark(c->s, l, x, y, 8 * x + (k & 7), 8 * y + (k >> 3));
                 for (int k = 0; k < 4; k++) {
                     float px = (float)(k & 1) * d, py = (float)(k >> 1) * d, q[4][3];
                     for (int j = 0; j < 4; j++) {
@@ -1881,7 +2092,20 @@ static void emit_trees(build_ctx *c)
                             trunk_point(c->s, l, x, y, wall, X, Y, q[j]);
                         }
                     }
-                    emit_patch(c, l, x, y, q, px, py, d);
+                    for (int i = 0; cut && i < 16; i++) {   /* what is left of it, px by px */
+                        float one[4][3];
+                        int u = (int)px + (i & 3), v = (int)py + (i >> 2);
+                        if (past_bark(c->s, l, x, y, 8 * x + u, 8 * y + v))
+                            continue;
+                        for (int j = 0; j < 4; j++) {
+                            float a = (float)((i & 3) + (j & 1)) / 4, b = (float)((i >> 2) + (j >> 1)) / 4;
+                            for (int n = 0; n < 3; n++)
+                                one[j][n] = (q[0][n] * (1 - a) + q[1][n] * a) * (1 - b) + (q[2][n] * (1 - a) + q[3][n] * a) * b;
+                        }
+                        emit_patch(c, l, x, y, one, (float)u, (float)v, 1);
+                    }
+                    if (!cut)
+                        emit_patch(c, l, x, y, q, px, py, d);
                     if (leaves[l][y][x] == 1 && !barky[l][y][x] && coverage(c->s, l, x, y) >= 24 && (tree_rand(4 * x + k, y, 31 + l) < 0.80f || q[2][1] < q[0][1] - 9 || fabsf(q[1][1] - q[0][1]) > 7))
                         sprigs(c, l, x, y, q, px, py, d, 3.9f, 0);
                 }
@@ -2412,7 +2636,7 @@ static void find_windows(const ct_scene *s)
 
 /* The map's grass: the cell (its tile) it repeats most that is all green
    floor; -1: none. */
-static int grass_x, grass_y, grass_blue;   /* (the last: by night, in a wood without any green) */
+static int grass_x, grass_y;
 static int grassy(const float m[3])
 {
     return grass_blue ? m[2] > 1.5f * m[0] && m[2] > 1.2f * m[1] && m[2] > 0.14f : m[1] > 1.12f * m[0] && m[1] > 1.3f * m[2];
@@ -2465,12 +2689,12 @@ static void find_grass(const ct_scene *s, int blue_)
 /* The grass laid under trees ends in blades over the ground beside it, each a
    pixel wide, and not along the tiles' edges. */
 static uint8_t grass_laid[T][T];
-static int is_green(const ct_scene *s, int x, int y)
+static int is_green(const ct_scene *s, int x, int y, float like)   /* and about as light as that */
 {
     for (int l = 0; l < 2; l++) {
         float m[3], blue;
         if (spots[l][y][x].kind == '_' && tile_mean(s, l, x, y, m, &blue) >= 40)
-            return grassy(m);
+            return grassy(m) && m[0] + m[1] + m[2] > 0.72f * like && m[0] + m[1] + m[2] < 1.4f * like;
     }
     return 0;
 }
@@ -2483,13 +2707,16 @@ static void emit_fringe(build_ctx *c)
         return;
     int l = spots[0][grass_y][grass_x].kind == '_' ? 0 : 1;
     const ct_scene_layer *L = layer_of(c->s, l);
+    float own[3] = {0, 0, 0}, blue;
+    if (L)
+        tile_mean(c->s, l, grass_x, grass_y, own, &blue);
     for (int y = 0; L && y < H; y++)
         for (int x = 0; x < W; x++)
             for (int k = 0; grass_laid[y][x] && k < 4; k++) {
                 int nx = x + dir[k][0], ny = y + dir[k][1];
                 if (nx < 0 || ny < 0 || nx >= W || ny >= H || grass_laid[ny][nx] ||
                     (spots[0][ny][nx].kind != '_' && spots[1][ny][nx].kind != '_') ||
-                    spots[0][ny][nx].loose || is_green(c->s, nx, ny) ||
+                    spots[0][ny][nx].loose || is_green(c->s, nx, ny, own[0] + own[1] + own[2]) ||
                     (dir[k][1] > 0 && (leaves[0][y][x] == 2 || leaves[1][y][x] == 2)))   /* (behind trunks: their roots are before it) */
                     continue;
                 uint16_t e = L->tiles[(grass_y + (ny & 1)) * CT_SCENE_STRIDE + grass_x + (nx & 1)];
@@ -2522,6 +2749,7 @@ static void emit_fringe(build_ctx *c)
 
 #include "scene3d_water.h"
 #include "scene3d_vista.h"
+#include "scene3d_blades.h"
 
 int s3d_color_at(const ct_scene *s, int x, int y)
 {
@@ -2851,6 +3079,11 @@ static void build_shaped(build_ctx *c)
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x] || (l && sky_astray(s, x, y)))
                     continue;
+                if (p->kind == CT_SHAPE_BALL) {
+                    if (!(x & 1) && !(y & 1))
+                        emit_ball(c, l, x, y);
+                    continue;
+                }
                 if (rails[l][y][x] > 1) {
                     emit_rail(c, l, x, y);
                     continue;
@@ -3060,6 +3293,7 @@ static void build_shaped(build_ctx *c)
         fclose(df);
     }
     emit_fringe(c);
+    emit_blades(c);
     emit_shape_sides(c);
     emit_level_sides(c);
     emit_tents(c);
@@ -3282,16 +3516,35 @@ static unsigned enemy_set(const ct_scene *s, const ct_scene_object *o)   /* 1-3:
     unsigned set = o->n_pieces ? s->oam[2 * (o->piece[0] & 127) + 1] >> 9 & 7 : 0;
     return set <= 3 ? set : 0;
 }
+/* Whether b is another part of what o is: in a fight, a foe's pictures; else,
+   what stands on the very same spot in the same colors (the dragon tank's
+   head and wheel). */
+static int same_thing(const ct_scene *s, const ct_scene_object *o, const ct_scene_object *b)
+{
+    if (b == o)
+        return 1;
+    if (b->fx || b->lights || b->top)
+        return 0;
+    if (s->battle)
+        return (b->y == o->y || (enemy_set(s, o) && enemy_set(s, b) == enemy_set(s, o))) && abs(b->x - o->x) <= 12 && abs(b->y - o->y) <= 80;
+    return !o->party && !b->party && o->n_pieces && b->n_pieces && b->x == o->x && b->y == o->y &&
+           !((s->oam[2 * (o->piece[0] & 127) + 1] ^ s->oam[2 * (b->piece[0] & 127) + 1]) & 0x0E00);
+}
+/* Who it is, 1-63: the number of its first part. */
+static int who_is(const ct_scene *s, const ct_scene_object *o)
+{
+    int k = 0;
+    while (k < s->n_objects && !same_thing(s, o, &s->object[k]))
+        k++;
+    return k < 63 ? k + 1 : 0;
+}
 static void figure_of(const ct_scene *s, const ct_scene_object *o)
 {
     s3d_figure_begin();
-    figure_add(s, o);
-    for (int k = 0; s->battle && k < s->n_objects; k++) {
-        const ct_scene_object *b = &s->object[k];
-        if (b != o && !b->fx && !b->lights && !b->top && (b->y == o->y || (enemy_set(s, o) && enemy_set(s, b) == enemy_set(s, o))) &&
-            abs(b->x - o->x) <= 12 && abs(b->y - o->y) <= 80)
-            figure_add(s, b);
-    }
+    fig_who = who_is(s, o);
+    for (int k = 0; k < s->n_objects; k++)
+        if (same_thing(s, o, &s->object[k]))
+            figure_add(s, &s->object[k]);
 }
 
 static void figure_add(const ct_scene *s, const ct_scene_object *o)
@@ -3302,6 +3555,8 @@ static void figure_add(const ct_scene *s, const ct_scene_object *o)
             continue;
         uint16_t w1 = s->oam[2 * e + 1];
         int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8, pal = w1 >> 9 & 7;
+        if (s->cgram)
+            s3d_figure_look(&s->cgram[128 + 16 * pal], o->eyes);
         for (int ty = 0; ty < n; ty++)
             for (int tx = 0; tx < n; tx++) {
                 int col = hf ? n - 1 - tx : tx, row = vf ? n - 1 - ty : ty;
@@ -3408,7 +3663,7 @@ static void shine_of(const ct_scene *s, const ct_scene_object *o, float foot_z, 
 }
 
 /* A machine's eyes and lamps: where its picture has their colors just now. */
-static void light_eyes(const ct_scene *s, const ct_scene_object *o, float foot_z, float base_y, int foot_sy,
+static void light_eyes(const ct_scene *s, const ct_scene_object *o, int who, float foot_z, float base_y, int foot_sy,
                        float lift, float stretch)
 {
     struct { float x, y, n, c[3]; } at[5];
@@ -3442,13 +3697,28 @@ static void light_eyes(const ct_scene *s, const ct_scene_object *o, float foot_z
                 all++;
             }
     }
+    /* They shine in the picture itself (the shader); from between them one
+       light goes out the way it faces, in a fight at those it fights. */
+    float x = 0, y = 0, sum = 0, c[3] = {0, 0, 0}, to[2] = {0, 0};
     for (int k = 0; k < n && all < 60; k++) {
-        float top = fmaxf(at[k].c[0], fmaxf(at[k].c[1], at[k].c[2])), c[3] = {0.20f, 0.30f, 0.42f};   /* (a dark lens: a faint pale one) */
-        for (int m = 0; m < 3 && top > 0.35f * at[k].n; m++)
-            c[m] = powf(at[k].c[m] / top, 1.6f);
-        s3d_fx_eye((float)s->camera_x + at[k].x / at[k].n + 0.5f, base_y + ((float)foot_sy - at[k].y / at[k].n - 0.5f + lift) * stretch,
-                   foot_z + 1.5f, c, sqrtf(at[k].n), k == n / 2);
+        x += at[k].x, y += at[k].y, sum += at[k].n;
+        for (int m = 0; m < 3; m++)
+            c[m] += at[k].c[m];
     }
+    float top = fmaxf(c[0], fmaxf(c[1], c[2]));
+    if (sum < 1 || top < 0.35f * sum)   /* (a dark lens) */
+        return;
+    for (int m = 0; m < 3; m++)
+        c[m] = powf(c[m] / top, 1.6f);
+    if (s->battle) {
+        for (int k = 0; k < s->n_objects; k++)
+            if ((k < 3) != (who < 3) && s->object[k].n_pieces)
+                to[0] += (float)(s->object[k].x - o->x), to[1] += (float)(s->object[k].y - o->y);
+    } else if (o->facing <= 3) {
+        static const float way[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        to[0] = way[o->facing][0], to[1] = way[o->facing][1];
+    }
+    s3d_fx_gaze(who, (float)s->camera_x + x / sum + 0.5f, base_y + ((float)foot_sy - y / sum - 0.5f + lift) * stretch, foot_z, to[0], to[1], c, 0.5f);
 }
 
 /* The row below the lowest pixel object k's parts draw, from its foot
@@ -3479,6 +3749,8 @@ static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, floa
     const float U[3] = {1, 0, 0}, V[3] = {0, -stretch, 0};
     if (figure_on) {
         s3d_figure_begin();
+        if (s->part_pal)
+            s3d_figure_look(&s->part_pal[16 * k], o->eyes);
         for (int j = 0; j < o->n_parts * 4; j++)
             s3d_figure_add(&s->part_chr[k * CT_SCENE_PART_WORDS + j * 16], 15, 0,
                            100 + o->part[j >> 2].dx + (j & 1) * 8, 150 + o->part[j >> 2].dy + (j >> 1 & 1) * 8,
@@ -3577,8 +3849,8 @@ static void emit_cover(const ct_scene *s, s3d_mesh *m, const ct_scene_object *o,
 }
 
 /* The objects in the last sprite mesh, for s3d_snap_sprites. */
-static struct { int v0, v1, solid; float x, y, z, stretch; } stood[CT_SCENE_MAX_OBJECTS];
-static int n_stood;
+static struct { int v0, v1, solid, who; float x, y, z, stretch; } stood[CT_SCENE_MAX_OBJECTS];
+static int n_stood, standing;   /* standing: who_is being built */
 
 static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float stretch)
 {
@@ -3601,12 +3873,14 @@ static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float st
     stood[n_stood].v0 = v0;
     stood[n_stood].v1 = m->nv;
     stood[n_stood].solid = figure_on;
+    stood[n_stood].who = figure_on ? standing : 0;
     stood[n_stood].x = x;
     stood[n_stood].y = y;
     stood[n_stood].z = z;
     stood[n_stood++].stretch = stretch;
 }
 
+int s3d_stands_who(int k) { return k < n_stood ? stood[k].who : 0; }
 int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first, int *count)
 {
     if (k >= n_stood)
@@ -3639,9 +3913,8 @@ static void sprite_px(const s3d_view *v, float scale, float stretch, float *kx, 
     }
     if (was[i].k < 1 || fabsf(scale - was[i].k) > 0.68f)
         was[i].k = fmaxf(1, floorf(scale + 0.5f));
-    *kx = was[i].k;
-    float up = stretch * v->up[1];
-    *ky = fabsf(up - 1) < 0.16f ? *kx : fmaxf(1, floorf(*kx * up + 0.75f));
+    (void)stretch;
+    *kx = *ky = was[i].k;   /* (square however steep the view: as it turned they would squat and stand up) */
 }
 
 void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)
@@ -3782,6 +4055,24 @@ float s3d_floor_at(const ct_scene *s, float x, float y)
     return ctx_ok && shaped ? ground_at(s, x, y) : 0.0f;
 }
 
+int s3d_underfoot(const ct_scene *s, float x, float y, float z, float rgb[3])
+{
+    int n = 0, px = (int)x, py = (int)(z - y), W = 16 * s->map_w, H = 16 * s->map_h;
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    for (int j = -8; ctx_ok && j <= 12; j += 4)
+        for (int i = -14; i <= 14; i += 4) {
+            int u = px + i, v = py + j, c = u < 0 || v < 0 || u >= W || v >= H ? -1 : ground_color(s, u, v);
+            if (c < 0)
+                continue;
+            for (int k = 0; k < 3; k++)
+                rgb[k] += (float)(c >> 5 * k & 31) / 31;
+            n++;
+        }
+    for (int k = 0; k < 3 && n; k++)
+        rgb[k] /= (float)n;
+    return n >= 8;
+}
+
 static int drawn_over(const ct_scene *s, int l, int x, int y, int prio)
 {
     const ct_scene_layer *L = layer_of(s, l);
@@ -3822,6 +4113,17 @@ static float clear_of_ground(const ct_scene *s, int k, int prio, const s3d_param
                 need = n;
         }
     return need;
+}
+
+/* That, for who stays where they are, the most of all their poses: standing
+   still they don't shift in depth as they breathe. */
+static float steady_clear(const ct_scene *s, int k, float need)
+{
+    static struct { int x, y; uint32_t map; float need; } was[CT_SCENE_MAX_OBJECTS];
+    const ct_scene_object *o = &s->object[k];
+    if (was[k].map != s->map_id || was[k].x != o->x || was[k].y != o->y || need > was[k].need)
+        was[k].map = s->map_id, was[k].x = o->x, was[k].y = o->y, was[k].need = need;
+    return was[k].need;
 }
 
 /* The most object k may come forward: not past what is made to be walked
@@ -3881,7 +4183,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     int in_land = ctx_ok && shaped && have_terrain;
     for (int k = 0; in_land && k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++)
         if (s->object[k].n_pieces || (s->object[k].n_parts && s->part_chr))
-            clear[k] = clear_of_ground(s, k, object_prio(s, &s->object[k]), p);
+            clear[k] = steady_clear(s, k, clear_of_ground(s, k, object_prio(s, &s->object[k]), p));
     /* Whoever stands before another stays before them. */
     float back[CT_SCENE_MAX_OBJECTS];
     memcpy(back, clear, sizeof back);
@@ -3919,6 +4221,12 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 continue;
             int pa = object_prio(s, a), pb = object_prio(s, b);
             if (pa < pb || (pa == pb && first[k] > first[j]))
+                continue;
+            /* (People keep to their own ground: who stands still isn't drawn
+               nearer as another walks up to them, whatever their priorities,
+               which are for the map's tiles. Only who is up on something
+               large, or what is held right before someone.) */
+            if (!s->battle && (b->party || (box[j][2] - box[j][0] <= 40 && box[j][3] - box[j][1] <= 48)) && (pa > pb || b->y - a->y > 8))
                 continue;
             float d = (float)(b->y - a->y) + s3d_ground(s, j) - s3d_ground(s, k) + 2;
             over[k] = d > over[k] ? d : over[k];
@@ -4045,6 +4353,12 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             base_y = at[1];
             foot_z = at[2] > (float)s->vista->foot - 20 ? at[2] + 4 : (float)s->vista->foot - 16;
         }
+        /* Another part of what has been placed already (a tank's head): where that is. */
+        static struct { float lift, foot_z, base_y, near_px; } put[CT_SCENE_MAX_OBJECTS];
+        int lead = s->battle ? 0 : who_is(s, o) - 1;
+        if (lead > 0 && lead < k)
+            lift = put[lead].lift, foot_z = put[lead].foot_z, base_y = put[lead].base_y, near_px = put[lead].near_px;
+        put[k].lift = lift, put[k].foot_z = foot_z, put[k].base_y = base_y, put[k].near_px = near_px;
         if (o->fx > CT_FX_SHINE && p->fx &&
             ((!prio && o->fx != CT_FX_GATE) ||   /* behind it all: not to be seen */
              s3d_fx_object(s, k, foot_z, base_y, p->stretch))) {
@@ -4070,7 +4384,15 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             continue;
         }
         figure_on = !o->fx && !o->lights;
-        if (parts) {
+        standing = who_is(s, o);
+        s3d_sprite_image im;
+        int whole_pic = sprite_hook && sprite_hook(sprite_hook_user, s, k, &im);
+        if (o->eyes && o->party && p->fx && !lying && o->facing <= 3)
+        {
+            static const float way[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}}, green[3] = {120 / 255.0f, 1, 205 / 255.0f};
+            s3d_fx_gaze(k, (float)o->x, base_y + 24 * p->stretch, foot_z, way[o->facing][0], way[o->facing][1], green, 1.5f);
+        }
+        if (parts && !whole_pic) {
             emit_parts(s, m, k, foot_z, base_y, lift, p->stretch);
             for (int j = v0; j < m->nv && o->fx && p->fx; j++)
                 m->v[j].tile |= S3D_SHINE;
@@ -4078,22 +4400,43 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             note_top(k, v0, m);
             continue;
         }
-        s3d_sprite_image im;
-        if (sprite_hook && sprite_hook(sprite_hook_user, s, k, &im)) {
+        if (whole_pic) {
             /* one quad for the whole picture, where its entries would be */
             float st = p->stretch, h = (float)(foot_sy - im.y) + lift;
             float tl[3] = {(float)(s->camera_x + im.x), base_y + h * st,
-                           foot_z + (float)(127 - o->piece[0]) * 0.004f};
-            const float U[3] = {(float)im.w / 8.0f, 0, 0}, V[3] = {0, -st * (float)im.h / 8.0f, 0};
-            s3d_emit(m, tl, U, V,
-                     (im.tile & (S3D_PACKED | S3D_ENTRY_MASK)) | S3D_OBJ |
-                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED |
-                         (s3d_hole && s->battle && prio < 2 ? S3D_SUNK : 0),
-                     im.hflip, im.vflip);
+                           foot_z + (float)(127 - (o->n_pieces ? o->piece[0] : k)) * 0.004f};
+            const float U[3] = {(float)im.w / 8.0f, 0, 0};
+            float V[3] = {0, -st * (float)im.h / 8.0f, 0};
+            if (lying) {   /* on a bed: flat there, as its pieces would be (emit_sprite_quad) */
+                float push = (float)(127 - (o->n_pieces ? o->piece[0] : k)) * 0.004f;
+                tl[1] = (float)lying + 0.3f + push, tl[2] = (float)(s->camera_y + im.y + lying);
+                V[1] = 0, V[2] = (float)im.h / 8.0f;
+            }
+            /* In strips as high as a tile: seen from above it is further away at
+               its feet, and one tall quad would squeeze the pixels there. */
+            for (int y0 = 0; y0 < im.h; y0 += 8) {
+                int y1 = y0 + 8 < im.h ? y0 + 8 : im.h, q0 = m->nv;
+                float a = (float)y0 / (float)im.h, b = (float)y1 / (float)im.h, at[3], W[3];
+                for (int i = 0; i < 3; i++)
+                    at[i] = tl[i] + 8 * a * V[i], W[i] = (b - a) * V[i];
+                s3d_emit(m, at, U, W,
+                         (im.tile & (S3D_PACKED | S3D_ENTRY_MASK)) | S3D_OBJ |
+                             (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED |
+                             (s3d_hole && s->battle && prio < 2 ? S3D_SUNK : 0),
+                         im.hflip, 0);
+                for (int i = q0; i < m->nv; i++) {
+                    float t = i - q0 < 2 ? a : b;
+                    m->v[i].v = 8 * (im.vflip ? 1 - t : t);
+                }
+            }
             stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
             note_top(k, v0, m);
             for (int j = 0; j < o->n_pieces; j++)
                 owned[o->piece[j] & 127] = 1;
+            if (o->eyes && !o->party && p->fx && !lying)
+                light_eyes(s, o, k, foot_z, base_y, foot_sy, lift, st);
+            if (lying)   /* and its blanket over it */
+                emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
             continue;
         }
         if (figure_on)
@@ -4111,8 +4454,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             shine_of(s, o, foot_z, base_y, foot_sy, lift, p->stretch, o->lights || o->hit ? 1 : S3D_FX_COLOR);
         for (int j = v0; j < m->nv && o->fx && p->fx; j++)
             m->v[j].tile |= S3D_SHINE;
-        if (o->eyes && p->fx)
-            light_eyes(s, o, foot_z, base_y, foot_sy, lift, p->stretch);
+        if (o->eyes && !o->party && p->fx)
+            light_eyes(s, o, k, foot_z, base_y, foot_sy, lift, p->stretch);
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
         note_top(k, v0, m);
         if (lying || (!shaped && !s->vista))   /* (elsewhere tiles would jump out as someone comes near) */
@@ -4121,14 +4464,40 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     lying = 0;
     near_px = 0;
     figure_on = 0;
-    /* The rest (effects, markers): each stands at its own bottom edge. */
-    for (int e = 0; e < 128; e++) {
-        int x, y, size;
-        if (owned[e] || !oam_visible(s, e, &x, &y, &size))
+    /* The rest (effects, markers, bats): each stands at its own bottom edge;
+       those of one picture, side by side in the same colors, as one. */
+    struct { int x, y, size, of; } loose[128];
+    for (int e = 0; e < 128; e++)
+        loose[e].of = owned[e] || !oam_visible(s, e, &loose[e].x, &loose[e].y, &loose[e].size) ? -1 : e;
+    for (int go = 1; go;) {
+        go = 0;
+        for (int e = 0; e < 128; e++)
+            for (int i = 0; i < e && loose[e].of >= 0; i++)
+                if (loose[i].of >= 0 && loose[i].of != loose[e].of && !((s->oam[2 * e + 1] ^ s->oam[2 * i + 1]) & 0x3E00) &&
+                    loose[i].x <= loose[e].x + loose[e].size && loose[e].x <= loose[i].x + loose[i].size &&
+                    loose[i].y <= loose[e].y + loose[e].size && loose[e].y <= loose[i].y + loose[i].size)
+                    loose[e].of = loose[i].of = loose[e].of < loose[i].of ? loose[e].of : loose[i].of, go = 1;
+    }
+    for (int g = 0; g < 128; g++) {
+        int x0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20), v0 = m->nv, back = 0;
+        for (int e = g; e < 128; e++)
+            if (loose[e].of == g) {
+                x0 = loose[e].x < x0 ? loose[e].x : x0;
+                x1 = loose[e].x + loose[e].size > x1 ? loose[e].x + loose[e].size : x1;
+                y1 = loose[e].y + loose[e].size > y1 ? loose[e].y + loose[e].size : y1;
+                back = (s->oam[2 * e + 1] >> 12 & 3) < 3;
+            }
+        if (x1 < x0)
             continue;
-        float up = ctx_ok && shaped ? ground_at(s, (float)(s->camera_x + x + size / 2), (float)(s->camera_y + y + size - 1)) : 0.0f;
-        lying = s->cabin && s->back_tiles && (s->oam[2 * e + 1] >> 12 & 3) < 3 ? UNDER_HULL : 0;
-        emit_piece(s, m, e, (float)(s->camera_y + y + size) + up, up, y + size, 0.0f, p->stretch);
+        float mid = (float)(s->camera_x + (x0 + x1) / 2);
+        float up = ctx_ok && shaped ? ground_at(s, mid, (float)(s->camera_y + y1 - 1)) : 0.0f, z = (float)(s->camera_y + y1) + up;
+        lying = s->cabin && s->back_tiles && back ? UNDER_HULL : 0;
+        for (int e = g; e < 128; e++)
+            if (loose[e].of == g)
+                emit_piece(s, m, e, z, up, y1, 0.0f, p->stretch);
+        stand(v0, m, mid, up, z, p->stretch);
+        for (int i = v0; i < m->nv; i++)
+            m->v[i].side = m->v[i].up = 0;
     }
     lying = 0;
     s3d_fx_end();

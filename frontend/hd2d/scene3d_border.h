@@ -65,12 +65,16 @@ static void find_wood(const ct_scene *s)
     float best = 0;
     for (int l = 0; l < 2; l++)
         for (int y = 0; layer_of(s, l) && y + 2 <= H; y++)
-            for (int x = 0; x + 2 <= W; x++) {
+            for (int x = 0; x < W; x++) {   /* (one tile wide: the trunk alone, nothing of the dark beside it) */
                 float light = 0;
                 int ok = 1;
-                for (int k = 0; k < 4 && ok; k++) {
-                    ok = leaves[l][y + k / 2][x + k % 2] == 2 && coverage(s, l, x + k % 2, y + k / 2) == 64;
-                    light += ok ? art_light(s, l, x + k % 2, y + k / 2) : 0;
+                for (int k = 0; k < 2 && ok; k++) {
+                    ok = leaves[l][y + k][x] == 2 && coverage(s, l, x, y + k) == 64;
+                    light += ok ? 0.02f * art_light(s, l, x, y + k) : 0;
+                }
+                for (int k = 0; k < 128 && ok; k++) {
+                    int p = map_color(s, layer_of(s, l), 8 * x + (k & 7), 8 * y + (k >> 3));
+                    light += p >= 0 && (p & 31) + (p >> 5 & 31) + (p >> 10 & 31) >= 15 ? 1.0f : 0.0f;
                 }
                 if (ok && light > best)
                     best = light, bark = (art_at){(int8_t)l, (int16_t)x, (int16_t)y}, has_bark = 1;
@@ -152,7 +156,7 @@ static void border_tree(build_ctx *c, float x, float z, float tall, uint32_t *s)
                     n[k][0] = cosf(w), n[k][1] = 0, n[k][2] = sinf(w);
                     p[k][0] = x + lean * t + d * n[k][0], p[k][1] = foot + stem * t, p[k][2] = z + d * n[k][2];
                 }
-                wood_quad(c, bark.l, bark.x + (i & 1), bark.y + (j & 1), p, n);
+                wood_quad(c, bark.l, bark.x, bark.y + (j & 1), p, n);
             }
     float top[3] = {x + lean, foot + tall - r * 0.85f, z};
     crown(c, top, r, 0.85f, a, s);
@@ -205,11 +209,11 @@ static void emit_border(build_ctx *c)
         got += wooded(W, H, x, y0, 0, 1), wood_top = 5 * got > 2 * (x1 - x0);
     /* The ground goes on under them, and ends nowhere in a line; without
        grass it is undergrowth. */
-    for (int y = y0 - 9; y < y1 + 12 && !have_terrain; y++)
-        for (int x = x0 - 11; x < x1 + 11; x++) {
+    for (int y = y0 - 12; y < y1 + 13 && !have_terrain; y++)
+        for (int x = x0 - 13; x < x1 + 13; x++) {
             int ox = x < x0 ? x0 - x : x >= x1 ? x - x1 + 1 : 0, oy = y < y0 ? y0 - y : y >= y1 ? y - y1 + 1 : 0;
             int ix = x < x0 ? x0 : x >= x1 ? x1 - 1 : x, iy = y < y0 ? y0 : y >= y1 ? y1 - 1 : y;
-            if (!(ox | oy) || (x < x0 && !ends[0]) || (y < y0 && !ends[1]) || (x >= x1 && !ends[2]) || (y >= y1 && !ends[3]) || (float)(ox + oy) > 8 + 3 * sinf(0.9f * (float)x + 1.3f * (float)y) + 2 * sinf(0.37f * (float)(x - y)) ||
+            if (!(ox | oy) || (x < x0 && !ends[0]) || (y < y0 && !ends[1]) || (x >= x1 && !ends[2]) || (y >= y1 && !ends[3]) || (float)(ox + oy) > 10 + 2 * sinf(0.9f * (float)x + 1.3f * (float)y) + sinf(0.37f * (float)(x - y)) ||
                 !((ox && wood_side[x >= x1]) || wooded(W, H, ix, iy, ox ? x < x0 ? 1 : -1 : 0, oy ? y < y0 ? 1 : -1 : 0)))
                 continue;
             float p[4][3], up[4][3] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
