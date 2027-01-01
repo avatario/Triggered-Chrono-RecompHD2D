@@ -52,6 +52,55 @@ static int roomy(const ct_scene *sc, int x, int z, int reach)
         }
     return 1;
 }
+/* Beams painted on the third layer: real ones where they end. Two bits a
+   pixel; a beam is some tiles wide and more of them high. */
+static void find_beams(const ct_scene *sc)
+{
+    enum { N = CT_SCENE_STRIDE };
+    static uint8_t on[N][N];
+    const ct_scene_layer *L = &sc->layer[2];
+    int W = sc->overlay_w < N ? sc->overlay_w : N, H = sc->overlay_h < N ? sc->overlay_h : N;
+    if (L->bpp != 2 || !L->tiles)
+        return;
+    long all = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            uint16_t e = L->tiles[y * N + x];
+            int px = 0;
+            for (unsigned r = 0; r < 8; r++) {
+                unsigned v = sc->vram[(L->chr_base + (e & 0x3FFu) * 8u + r) & 0x7FFF];
+                for (v = (v | v >> 8) & 0xFF; v; v &= v - 1)
+                    px++;
+            }
+            all += on[y][x] = px > 20;
+        }
+    if (!all || 3 * all > W * H)
+        return;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W && n_shafts < MAX_SPOTS; x++) {
+            if (!on[y][x] || (x && on[y][x - 1]))
+                continue;
+            int w = 0, h = 0;
+            while (x + w < W && on[y][x + w])
+                w++;
+            while (y + h < H && on[y + h][x + w / 2])
+                h++;
+            for (int v = y; v < y + h + 2 && v < H; v++)
+                for (int u = x > 1 ? x - 2 : 0; u < x + w + 2 && u < W; u++)
+                    on[v][u] = 0;
+            if (w < 3 || h < 8)
+                continue;
+            accent = ACC_GAP;
+            float r = 4.0f * (float)w, px = 8.0f * (float)x + r, pz = 8.0f * (float)(y + h) - 0.6f * r;
+            shaft[n_shafts].x = px, shaft[n_shafts].z = pz, shaft[n_shafts].y = s3d_floor_at(sc, px, pz);
+            shaft[n_shafts].r = 0.95f * r, shaft[n_shafts].beat = 1.9f * (float)n_shafts;
+            shaft[n_shafts].lit = 2.4f, shaft[n_shafts].flat = 0.72f, shaft[n_shafts++].torn = 0.10f;
+        }
+}
+static int golden(const ct_scene *sc)
+{
+    return sc->sand || (sc->beams && n_shafts);
+}
 static void find_accent(const ct_scene *sc, int day)
 {
     static uint32_t map = ~0u, gen;
@@ -62,6 +111,10 @@ static void find_accent(const ct_scene *sc, int day)
     map = sc->map_id, gen = sc->map_generation, was_day = day;
     accent = ACC_NONE;
     n_shafts = 0;
+    if (sc->beams)
+        find_beams(sc);
+    if (n_shafts)
+        return;
     if (sc->sand && sc->cells) {
         /* Over sand the day falls in through cracks: no two of a size, a shape
            or a brightness, beside the places where it sinks, never on them;
@@ -122,6 +175,8 @@ static void find_accent(const ct_scene *sc, int day)
             ok = fabsf(shaft[i].x - px) + fabsf(shaft[i].z - pz) > d;
         for (int i = 0; i < sc->n_lamps && ok; i++)   /* (a flame has the place to itself) */
             ok = abs(sc->lamp[i].x - (int)px) + abs(sc->lamp[i].y - (int)pz) > 76;
+        if (ok && (s3d_is_water((int)px, (int)pz) || s3d_is_water((int)px, (int)pz - 12)))   /* (no window over the sea) */
+            continue;
         if (ok && accent != ACC_CANOPY && !s3d_level_floor(sc, px, pz, 12))   /* (what falls in from above lies on the ground) */
             continue;
         int c = ok ? s3d_color_at(sc, (int)px, (int)pz) : -1;   /* (nothing is there to be lit) */
@@ -162,7 +217,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
         on *= sc->sky ? 0.5f : 1, dir[0] = 0.34f, dir[1] = 1, dir[2] = -0.10f;
     v3_norm(dir);
     p_glUniform3f(U(P, "uShaftDir"), dir[0], dir[1], dir[2]);
-    float gold = sc->sand ? 1.0f : 0.0f, moon = accent == ACC_GAP ? night_now * (1 - gold) : 0;   /* (the same hole, the moon in it) */
+    float gold = golden(sc) ? 1.0f : 0.0f, moon = accent == ACC_GAP ? night_now * (1 - gold) : 0;   /* (the same hole, the moon in it) */
     p_glUniform3f(U(P, "uShaftCol"), col[accent][0] + (0.46f - col[accent][0]) * moon + 0.20f * gold, col[accent][1] + (0.62f - col[accent][1]) * moon - 0.16f * gold, col[accent][2] - 0.48f * gold);
     float eye[MAX_SHAFTS][3];
     for (int k = 0; k < n; k++) {
@@ -176,7 +231,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
             eye[k][0] = x, eye[k][1] = shaft[use[k]].y + 46, eye[k][2] = z + shaft[use[k]].y;
         } else if (accent == ACC_SEARCH)
             x += 58 * sinf(t * 0.37f + b), z += 20 * sinf(t * 0.23f + 2 * b);
-        else if (sc->sand)
+        else if (golden(sc))
             lit *= shaft[use[k]].lit;
         else
             lit *= (0.9f + 0.1f * sinf(t * 0.31f + b)) * (sc->mood == CT_MOOD_CAVE ? 0.5f : 1);
@@ -189,7 +244,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
             p_glUniform4f(U(P, nm[1][k]), lit, 1.35f + 0.5f * sinf(3 * b), 1.15f * rest, 2);
             continue;
         }
-        if (sc->sand) {
+        if (golden(sc)) {
             p_glUniform4f(U(P, nm[1][k]), lit, b, shaft[use[k]].torn, -shaft[use[k]].flat);
             continue;
         }

@@ -1054,10 +1054,21 @@ static void place_shapes(build_ctx *c)
     for (int x = 0; x < 2 * c->s->map_w; x++) {
         int own[2] = {0, 0}, cap = 0;
         char below[2] = {0, 0};
+        int bare = 0;   /* rows with nothing drawn on them, from the last thing down */
         for (int y = 2 * c->s->map_h - 1; y >= 0; y--) {
             /* (what is south of the camera's limits is another place: nothing here stands on it) */
             if (c->s->area[2] > 0 && 8 * y + 8 == c->s->area[3])
-                own[0] = own[1] = below[0] = below[1] = cap = 0;
+                own[0] = own[1] = below[0] = below[1] = cap = bare = 0;
+            /* A wall stands where its drawing ends, not at the far end of
+               the dark below it. */
+            int hollow = 0;
+            if (blank_cell(c->s, x / 2, y / 2))
+                hollow = ++bare >= 8 && own[0] >= 64;
+            else {
+                if (bare >= 8 && own[0] >= 64 && own[1] >= 0)
+                    own[0] = own[1] = below[0] = below[1] = cap = 0;
+                bare = 0;
+            }
             char k[2];
             int was[2] = {own[0], own[1]};
             for (int l = 0; l < 2; l++) {
@@ -1078,6 +1089,11 @@ static void place_shapes(build_ctx *c)
                     k[l] = was[l] < most ? CT_SHAPE_FRONT : CT_SHAPE_TOP;
                     hedge = 1;
                     leaves[l][y][x] = trunk ? 2 : 1;
+                }
+                if (hollow) {   /* (the dark itself: nothing that stands) */
+                    *p = (spot){'_', 0, 0, 0};
+                    own[l] = was[l] + 8;
+                    continue;
                 }
                 int base = was[l] || (k[l] >= '1' && k[l] <= '9') ? was[l] : was[!l];
                 own[l] = 0;
@@ -1940,7 +1956,7 @@ static void find_windows(const ct_scene *s)
     static int16_t q[T * T][2];
     memset(lit, 0, sizeof lit);
     n_windows = 0;
-    if (s->sky)
+    if (s->sky || (s->water && s->mood == CT_MOOD_NIGHT))   /* (a shore: what shines there is the sky) */
         return;
     int W = 2 * s->map_w, H = 2 * s->map_h;
     for (int y = 0; y < H; y++)
@@ -2363,6 +2379,10 @@ static void build_shaped(build_ctx *c)
         for (int u = 0; u <= W; u++)
             void_low = ter_h[v][u] < void_low ? ter_h[v][u] : void_low;
     void_low -= 1;
+    int void_l = -1;
+    uint16_t void_ink;
+    if (!have_terrain && !s->sky && s3d_void_color(s, &void_ink))
+        void_l = layer_of(s, 0) && !tile_empty(s, layer_of(s, 0), layer_of(s, 0)->tiles[0]) ? 0 : 1;
     int dark_l = -1, dark_at = 0;   /* a tile of the dark itself */
     for (int i = 0; have_terrain && dark_l < 0 && i < W * H; i++)
         for (int l = 0; ter_void[i / W][i % W] && dark_l < 0 && l < 2; l++)
@@ -2431,6 +2451,14 @@ static void build_shaped(build_ctx *c)
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
                         top_h[y + p->h / 8][x] = p->h;
                 }
+            }
+            if (void_l >= 0 && layer_of(s, void_l)->tiles[y * CT_SCENE_STRIDE + x] != layer_of(s, void_l)->tiles[0]) {
+                /* The void goes on under rooms: seen where one isn't shown. */
+                const ct_scene_layer *D = layer_of(s, void_l);
+                float c4[4][3];
+                for (int j = 0; j < 4; j++)
+                    c4[j][0] = 8.0f * (float)(x + (j & 1)), c4[j][1] = -1, c4[j][2] = 8.0f * (float)(y + (j >> 1)) - 1;
+                s3d_emit_corners(c->m, c4, pack(D, D->tiles[0], S3D_N_UP, S3D_OPAQUE), 0, 0);
             }
             if (have_terrain && s->rocky && !s->sky && dark_l >= 0) {
                 /* The dark between caves: a ground far enough down to hide
@@ -2528,7 +2556,8 @@ static void build_shaped(build_ctx *c)
     const char *dump = getenv("CT_HD2D_SPOTS");
     FILE *df = dump ? fopen(dump, "w") : NULL;
     if (df) {
-        fprintf(df, "view %d %d area %d %d %d %d\n", s->camera_x, s->camera_y, s->area[0], s->area[1], s->area[2], s->area[3]);
+        fprintf(df, "view %d %d area %d %d %d %d over %d %d blend %d vapor %d back %d present %d\n", s->camera_x, s->camera_y, s->area[0], s->area[1], s->area[2], s->area[3],
+                s->overlay_w, s->overlay_h, s->overlay_blend, s->vapor, s->back_tiles != NULL, s->layer[2].present);
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
                 fprintf(df, "%d %d %c %d %d %d %c %d %d %d %.0f %.0f %d\n", x, y, spots[0][y][x].kind ? spots[0][y][x].kind : '.', spots[0][y][x].loose, spots[0][y][x].h, spots[0][y][x].z,

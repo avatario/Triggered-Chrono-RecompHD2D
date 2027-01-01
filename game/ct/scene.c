@@ -1015,6 +1015,7 @@ int ct_game_scene(ct_scene *out)
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
     out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST
                  : set3 == 0x10 ? ts == 0x0E ? CT_VAPOR_RAIN : CT_VAPOR_SNOW : CT_VAPOR_NONE;
+    out->beams = ts == 0x13 && (w[L3_ON] & 1);   /* the burrows */
     out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
     out->life = life_of(ts);
     grounds_of(ts, out);
@@ -1024,7 +1025,7 @@ int ct_game_scene(ct_scene *out)
         out->life = CT_LIFE_FIREFLIES;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
-    out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 ? 2 : 0;
+    out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
     lights_of(out);
     wear_of(out);
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
@@ -1083,6 +1084,14 @@ int ct_game_scene(ct_scene *out)
         out->back_w = out->back_h = 32;
         out->back_chr = out->layer[1].chr_base;
         out->layer[1].present = 0;
+    }
+    if (ts == 0x25 && out->layer[1].present && mh >= 16) {   /* the stairs up the tower: part of the moon is painted, behind the wall the rest would be */
+        static uint16_t night[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+        const uint16_t *t = out->layer[1].tiles;
+        for (unsigned y = 0; y < CT_SCENE_STRIDE; y++)
+            for (unsigned x = 0; x < CT_SCENE_STRIDE; x++)
+                night[y * CT_SCENE_STRIDE + x] = x < 4 ? t[y * CT_SCENE_STRIDE + 3 - x] ^ 0x4000 : t[y * CT_SCENE_STRIDE + x - 4];
+        out->layer[1].tiles = night;
     }
     if (ts == 0x2F && out->layer[1].present) {   /* the snow bridges: far mountains behind them, one screen of them */
         out->back_tiles = out->layer[1].tiles;

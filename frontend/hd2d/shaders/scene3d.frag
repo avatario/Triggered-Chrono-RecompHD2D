@@ -187,6 +187,9 @@ uniform sampler2D uWorldNrm;
 uniform usampler2D uOverlayMap;
 uniform int uOverlayChr;
 uniform vec4 uOverlay;
+#ifdef WORLD_MAP
+uniform vec4 uOnce;              // the screen's corner on the map; a picture that doesn't repeat: across 1, down 2; added 1
+#endif
 uniform vec4 uCloud;
 uniform vec2 uCloudClear;        // where it thins out (over the player)
 uniform float uTime;             // seconds
@@ -411,8 +414,8 @@ float shaftAt(vec3 p, float time)
             float c_ = uShaftAmt[k].y, w_;
             q = mat2(cos(c_), -sin(c_), sin(c_), cos(c_)) * q / vec2(1.0, -uShaftAmt[k].w);
             w_ = atan(q.y, q.x);
-            float e = length(q) / r * (1.0 + uShaftAmt[k].z * (0.5 * sin(2.0 * w_ + 3.0 * c_) + 0.3 * sin(3.0 * w_ - 5.0 * c_) + 0.2 * sin(7.0 * w_ + c_)));
-            sum += smoothstep(1.15, 0.45, e) * uShaftAmt[k].x;
+            float e = length(q) / r * (1.0 + uShaftAmt[k].z * (0.38 * sin(2.0 * w_ + 3.0 * c_) + 0.16 * sin(3.0 * w_ - 5.0 * c_) + 0.07 * sin(5.0 * w_ + c_)));
+            sum += smoothstep(1.3, 0.2, e) * uShaftAmt[k].x;
             continue;
         }
         float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
@@ -1178,6 +1181,8 @@ void main()
     float open = 1.0;   // the rooms the game doesn't show just now: not there
     if (uAround.w > 0.7 && !outside) {
         open = texture(uRooms, vec2(vWorld.x, vWorld.z - vWorld.y - 0.05) / 1024.0).r;
+        if (((vTile >> 20u) & 7u) == 0u && (vTile & (1u << 19)) == 0u && vWorld.y < -0.5)   // (the void under it)
+            open = 1.0;
         if (open < 0.02)
             discard;
     }
@@ -1190,7 +1195,7 @@ void main()
         if ((uSides.x >= 0.0 && q.x < uSides.x) || (uSides.y >= 0.0 && q.x > uSides.y))
             discard;
         far.x = uSides.x >= 0.0 && q.x < uSides.x + 16.0 ? 0.0 : uSides.y >= 0.0 && q.x > uSides.y - 16.0 ? 0.0 : far.x;
-        open *= smoothstep(12.0, 0.0, max(far.x, far.y));
+        open *= smoothstep(uArea.y > 0.0 && q.y < uArea.y ? 1.5 : 12.0, 0.0, max(far.x, far.y));
         if (uStage > 0.0)   // a stage: dark comes in from its sides
             open *= smoothstep(0.0, -36.0, far.x);
         if (open < 0.02)
@@ -1236,7 +1241,15 @@ void main()
                 discard;   // (a landscape's sparkles are waterLit's and the drops' now)
             c.rgb *= 0.5;
         }
-        oLit = vec4(c.rgb * uDepth.z * uCloud.z, uCloud.y);
+        float there = 1.0;   // one picture, as large as the console's screen: not a second one beside it
+        vec2 on = at - uOnce.xy;
+        if (mod(uOnce.z, 2.0) > 0.5)
+            there *= smoothstep(-2.0, 14.0, on.x) * smoothstep(258.0, 242.0, on.x);
+        if (uOnce.z > 1.5)
+            there *= smoothstep(-2.0, 10.0, on.y) * smoothstep(226.0, 206.0, on.y);
+        if (there < 0.02)
+            discard;
+        oLit = vec4(c.rgb * uDepth.z * uCloud.z * mix(1.0, there, uOnce.w), uCloud.y * there);
         oMat = vec4(0.0);
         return;
     }

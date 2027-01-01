@@ -2139,7 +2139,7 @@ static uint32_t s3d_empty_hash(const ct_scene *sc)
 /* The overlay plane, in the sprite mesh after the sprites: the world map's
    clouds, or a room's third layer (fog, light, water). */
 static int cloud_first, cloud_ni;
-static int fog_on, fog_mode, fog_main;
+static int fog_on, fog_mode, fog_main, fog_held;   /* (held: a text box has its layer) */
 static int veil[2] = {1, 1};   /* the third layer is mixed with the front one; with the back one */
 static int mix_mode;   /* the back layer on the front one: 0 not, 2 half and half, 3 added, 4 taken away */
 /* The bright windows of the map the light comes in through. */
@@ -2443,6 +2443,7 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
 static int torch_age, crystals;
 static const uint8_t *below_px;   /* on its way to the GPU, some rows a frame */
 static int below_rows;
+static int n_shafts;   /* (hd2d_sunlight.h) */
 static float sink_at[S3D_MAX_SINKS][3], sand_ink[3];
 static int n_sink;
 static float wear_at[24][5];
@@ -2700,7 +2701,15 @@ static float vapor_color(const ct_scene *sc, float c[3])
     static float col[3], thick;
     const ct_scene_layer *L = &sc->layer[2];
     int W = sc->overlay_w < 32 ? sc->overlay_w : 32, H = sc->overlay_h < 32 ? sc->overlay_h : 32;
-    if (L->bpp == 2 && L->tiles && (map != sc->map_id || !(g.frame & 63))) {
+    /* (a text box writes itself over the layer: then what it was counts) */
+    static uint32_t first;
+    uint32_t now = 2166136261u;
+    int due = L->bpp == 2 && L->tiles && (map != sc->map_id || (!fog_held && !(g.frame & 63)));
+    for (int y = 0; due && y < H; y++)
+        for (int x = 0; x < W; x++)
+            now = (now ^ L->tiles[y * CT_SCENE_STRIDE + x]) * 16777619u;
+    if (due && (map != sc->map_id || now == first)) {
+        first = now;
         double sum[3] = {0}, n = 0;
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {
@@ -2718,14 +2727,48 @@ static float vapor_color(const ct_scene *sc, float c[3])
                     }
                 }
             }
+        /* (its colors are the box's too: darker ones are not the clouds') */
+        if (map != sc->map_id || sum[0] + sum[1] + sum[2] > 0.95 * n * (col[0] + col[1] + col[2])) {
+            thick = W * H ? fminf(0.35f + (float)(n / (16.0 * W * H)) * 1.3f, 1.0f) : 0.0f;
+            for (int j = 0; j < 3; j++)
+                col[j] = n > 0 ? (float)(sum[j] / n) : 0.0f;
+        }
         map = sc->map_id;
-        thick = W * H ? fminf(0.35f + (float)(n / (16.0 * W * H)) * 1.3f, 1.0f) : 0.0f;
-        for (int j = 0; j < 3; j++)
-            col[j] = n > 0 ? (float)(sum[j] / n) : 0.0f;
     }
     for (int j = 0; j < 3; j++)
         c[j] = col[j];
     return thick;
+}
+
+/* Whether a room's third layer is one picture, not a pattern: its ends
+   don't meet, across (1) or down (2). */
+static int overlay_once(const ct_scene *sc)
+{
+    static uint32_t map = ~0u;
+    static int once;
+    const ct_scene_layer *L = &sc->layer[2];
+    if (L->bpp != 2 || !L->tiles || sc->overlay_w != 32 || sc->overlay_h != 32)
+        return 0;
+    if (map == sc->map_id && (fog_held || g.frame & 63))
+        return once;
+    map = sc->map_id;
+    int differ[2] = {0, 0}, some[2] = {0, 0};
+    for (int k = 0; k < 256; k++) {
+        int on[4];
+        for (int j = 0; j < 4; j++) {   /* left, right, top, foot */
+            int x = j == 0 ? 0 : j == 1 ? 255 : k, y = j == 2 ? 0 : j == 3 ? 255 : k;
+            uint16_t e = L->tiles[y / 8 * CT_SCENE_STRIDE + x / 8];
+            unsigned v = e & 0x8000 ? 7 - (y & 7) : y & 7, u = e & 0x4000 ? x & 7 : 7 - (x & 7);
+            unsigned w = sc->vram[(L->chr_base + (e & 0x3FFu) * 8u + v) & 0x7FFF];
+            on[j] = (w >> u & 1) | (w >> (u + 8) & 1) << 1;
+        }
+        for (int a = 0; a < 2; a++) {
+            differ[a] += on[2 * a] != on[2 * a + 1];
+            some[a] += on[2 * a] || on[2 * a + 1];
+        }
+    }
+    once = (3 * differ[0] > some[0] && some[0] > 12 ? 1 : 0) | (3 * differ[1] > some[1] && some[1] > 12 ? 2 : 0);
+    return once;
 }
 
 /* Whether a room's third layer is the shade of its things, painted for the
@@ -2739,7 +2782,7 @@ static int painted_shade(const ct_scene *sc)
     int W = sc->overlay_w, H = sc->overlay_h;
     if (L->bpp != 2 || W < 2 * sc->map_w || H < 2 * sc->map_h || fog_mode == 3)
         return 0;
-    if (map != sc->map_id || !(g.frame & 63)) {
+    if (map != sc->map_id || (!fog_held && !(g.frame & 63))) {
         long n = 0;
         map = sc->map_id;
         first = -1;
@@ -3231,7 +3274,7 @@ static void s3d_update(const ct_scene *sc)
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
-        if (sc->overlay_w && !sc->sand && sc->layer[2].present && sc->layer[2].tiles &&
+        if (sc->overlay_w && !sc->sand && !(sc->beams && n_shafts) && sc->layer[2].present && sc->layer[2].tiles &&
             CT_SCENE_STRIDE <= CT_SCENE_WORLD_STRIDE && (sc->vapor == CT_VAPOR_LIGHTS || (!painted_shade(sc) && (!sc->vapor || (falling(sc) && !weather_on()))))) {
             fog_on = 1;
             if (fog_gen != sc->map_generation || fog_id != sc->map_id) {
@@ -4204,6 +4247,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                       (float)(sc->overlay_y - sc->camera_y), 8.0f * sc->overlay_w,
                       8.0f * sc->overlay_h);
         p_glUniform4f(U(P, "uCloud"), 0.0f, fog_mode == 1 ? 1.0f : 0.5f, 1.0f, sc->vapor == CT_VAPOR_LIGHTS ? 1.0f : 0.0f);
+        p_glUniform4f(U(P, "uOnce"), (float)sc->camera_x, (float)sc->camera_y, (float)overlay_once(sc), fog_mode >= 3 ? 1.0f : 0.0f);
         p_glUniform3f(U(P, "uOffset"), 0.0f, 0.0f, 0.0f);
         p_glDepthFunc(GL_LEQUAL);   /* the same surfaces */
         p_glDepthMask(0);
@@ -4745,6 +4789,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
        Here both fit: it stays, until it has been off a while with no box. */
     {
         static int held, held_main, off;
+        fog_held = 0;
         static uint32_t held_map = ~0u;
         int talk = 0;
         for (int k = 0; boxes && k < SCHED_WIDTH * SCHED_HEIGHT && !talk; k += 5)
@@ -4763,6 +4808,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             off = talk ? 0 : off;
             fog_mode = held;
             fog_main = held_main;
+            fog_held = 1;
         } else {
             held = 0;
         }

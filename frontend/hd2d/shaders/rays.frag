@@ -97,8 +97,8 @@ float shaftAt(vec3 p, float time)
             float c_ = uShaftAmt[k].y, w_;
             q = mat2(cos(c_), -sin(c_), sin(c_), cos(c_)) * q / vec2(1.0, -uShaftAmt[k].w);
             w_ = atan(q.y, q.x);
-            float e = length(q) / r * (1.0 + uShaftAmt[k].z * (0.5 * sin(2.0 * w_ + 3.0 * c_) + 0.3 * sin(3.0 * w_ - 5.0 * c_) + 0.2 * sin(7.0 * w_ + c_)));
-            sum += smoothstep(1.15, 0.45, e) * uShaftAmt[k].x;
+            float e = length(q) / r * (1.0 + uShaftAmt[k].z * (0.38 * sin(2.0 * w_ + 3.0 * c_) + 0.16 * sin(3.0 * w_ - 5.0 * c_) + 0.07 * sin(5.0 * w_ + c_)));
+            sum += smoothstep(1.3, 0.2, e) * uShaftAmt[k].x;
             continue;
         }
         float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
