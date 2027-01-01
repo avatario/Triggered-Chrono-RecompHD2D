@@ -87,7 +87,7 @@ static const struct {
     uint8_t tileset;
     uint16_t meta;
     int8_t x, y;
-    uint8_t reach, flicker, kind;
+    uint8_t reach, flicker, kind, half;
 } lamp_tiles[] = {
 #define FIRE 1, CT_LAMP_FIRE
 #define CANDLES 1, CT_LAMP_CANDLES
@@ -103,7 +103,7 @@ static const struct {
     {0x2C, 0x14A, 8, 6, 100, FIRE},  {0x2C, 0x156, 15, 8, 130, FIRE}, {0x2C, 0x146, 15, 8, 130, FIRE},
     {0x1B, 0x007, 8, 12, 110, FIRE},
     {0x0C, 0x109, 0, 8, 110, FIRE},                              /* fires */
-    {0x03, 0x1BF, 8, 8, 140, FIRE},  {0x1B, 0x11B, 2, 3, 140, FIRE},  {0x1B, 0x10B, 2, 8, 140, FIRE},
+    {0x03, 0x1BF, 16, 14, 140, FIRE, 12},  {0x1B, 0x11B, 2, 3, 140, FIRE},  {0x1B, 0x10B, 2, 8, 140, FIRE},
     {0x21, 0x0EE, 14, 8, 80, FIRE},  {0x21, 0x0EF, 2, 8, 80, FIRE},  {0x21, 0x1C3, 8, 8, 100, FIRE},
     {0x23, 0x172, 8, 8, 150, FIRE},
     {0x23, 0x051, 8, 8, 150, CANDLES}, {0x23, 0x0D4, 8, 9, 150, CANDLES},   /* candle stands, wall torches */
@@ -154,7 +154,7 @@ static void find_lamps(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
                         j++;
                     if (j == n_lamps && n_lamps < CT_SCENE_MAX_LAMPS)
                         lamps[n_lamps++] = (ct_scene_lamp){(int16_t)px, (int16_t)py, (uint8_t)l,
-                                                           lamp_tiles[k].reach, lamp_tiles[k].flicker, lamp_tiles[k].kind};
+                                                           lamp_tiles[k].reach, lamp_tiles[k].flicker, lamp_tiles[k].kind, lamp_tiles[k].half};
                 }
             }
 }
@@ -198,6 +198,32 @@ static uint32_t life_of(int tileset)
         [0x23] = CT_LIFE_SPIDERS | CT_LIFE_BATS, [0x28] = CT_LIFE_FLOCKS, [0x2D] = CT_LIFE_FLOCKS,
     };
     return tileset < 64 ? life[tileset] : 0;
+}
+
+/* What grows, lies and crawls on its floor. */
+static void grounds_of(int tileset, ct_scene *out)
+{
+    enum { TUFT = CT_FLORA_TUFTS, BLOOM = CT_FLORA_FLOWERS, FERN = CT_FLORA_FERNS, SHROOM = CT_FLORA_SHROOMS, CAPS = CT_FLORA_GLOWCAPS,
+           LEAF = CT_FLORA_LITTER, STONE = CT_FLORA_PEBBLES, RUBBLE = CT_FLORA_RUBBLE, BONE = CT_FLORA_BONES,
+           SCORP = CT_WILD_SCORPIONS, RAT = CT_WILD_RATS, SLIME = CT_WILD_SLIMES, BOT = CT_WILD_BOTS, LIZ = CT_WILD_LIZARDS,
+           FROG = CT_WILD_FROGS, FLIT = CT_WILD_DRAGONFLIES, ROACH = CT_WILD_ROACHES, SPID = CT_WILD_SPIDERS,
+           HARE = CT_WILD_HARES, FOX = CT_WILD_FOXES, OWL = CT_WILD_OWLS };
+    static const struct { uint32_t flora, wild; } of[64] = {
+        [0x00] = {TUFT, 0}, [0x01] = {TUFT | BLOOM | STONE, LIZ},
+        [0x03] = {TUFT | FERN | SHROOM | LEAF, HARE | FOX | OWL | FROG},
+        [0x06] = {0, BOT}, [0x07] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x08] = {STONE, HARE | FOX},
+        [0x09] = {RUBBLE, BOT | ROACH}, [0x0B] = {RUBBLE | BONE, RAT | ROACH | OWL | SPID},
+        [0x0C] = {STONE | CAPS | BONE, SPID | SLIME | ROACH | RAT}, [0x0D] = {TUFT | BLOOM | STONE, FROG | FLIT},
+        [0x0E] = {TUFT | FERN | BLOOM | LEAF | STONE, FROG | FLIT | LIZ | ROACH | SCORP},
+        [0x0F] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x13] = {STONE | SHROOM | BONE, SPID | ROACH | RAT},
+        [0x14] = {TUFT | BLOOM | LEAF | STONE, HARE | FOX | FROG | FLIT | LIZ}, [0x15] = {TUFT | BLOOM | LEAF, HARE},
+        [0x16] = {TUFT | BLOOM | STONE, LIZ}, [0x18] = {0, BOT}, [0x19] = {0, BOT},
+        [0x1B] = {TUFT | FERN | BLOOM | LEAF | STONE, HARE | OWL | LIZ | FROG}, [0x1F] = {RUBBLE, BOT | ROACH},
+        [0x21] = {RUBBLE | BONE, RAT | ROACH | SLIME | SPID}, [0x23] = {RUBBLE | BONE, RAT | SPID | OWL},
+        [0x25] = {0, RAT}, [0x2A] = {0, BOT}, [0x2B] = {0, BOT}, [0x2C] = {RUBBLE | SHROOM, RAT | SLIME | ROACH | SPID},
+    };
+    out->flora = tileset < 64 ? of[tileset].flora : 0;
+    out->wild = tileset < 64 ? of[tileset].wild : 0;
 }
 
 /* Its chests: in each set of tiles that has them one metatile of the front
@@ -971,6 +997,7 @@ int ct_game_scene(ct_scene *out)
     out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST
                  : set3 == 0x10 ? ts == 0x0E ? CT_VAPOR_RAIN : CT_VAPOR_SNOW : CT_VAPOR_NONE;
     out->life = life_of(ts);
+    grounds_of(ts, out);
     if (out->map_id == 0x050 || out->map_id == 0x051)   /* the fair at night */
     {
         out->vapor = CT_VAPOR_LIGHTS;
@@ -979,7 +1006,10 @@ int ct_game_scene(ct_scene *out)
     out->vista = ts == 0x1E ? &night_castle : NULL;
     out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 ? 2 : 0;
     lights_of(out);
-    out->sky_art = 0;
+    out->sky_art = ts == 0x16 ? 3 : 0;   /* (the clouds round the islands in the sky) */
+    memset(out->sky_ink, 0, sizeof out->sky_ink);
+    if (out->sky_art)
+        out->sky_ink[2] = 0x00FE, out->sky_ink[6] = 0x0600, out->sky_ink[7] = 0xFFFE;
     out->flying = ts == 0x1A || ts == 0x22 || ts == 0x2A;
     out->n_chests = (uint8_t)n_chests;
     memcpy(out->chest, chests, sizeof chests);

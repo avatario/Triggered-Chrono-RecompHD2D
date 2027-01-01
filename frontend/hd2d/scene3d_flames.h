@@ -12,7 +12,7 @@
 static struct {
     s3d_flame f;
     int16_t x0, y0, x1, y1;
-    uint8_t lamp, layer, hue, stale, looks;
+    uint8_t lamp, layer, hue, stale, looks, half;
     int16_t lx, ly;          /* its lamp */
     float want, w, h, at[3];
 } flames[MAX_FLAMES];
@@ -57,7 +57,7 @@ static int raw_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, f
     return 0x8000 | (int)(c[0] * 31 + 0.5f) | (int)(c[1] * 31 + 0.5f) << 5 | (int)(c[2] * 31 + 0.5f) << 10;   /* (black: as none) */
 }
 
-static void fill_flame(const ct_scene *s, int coals, int l, int X0, int Y0, int X1, int Y1)
+static void fill_flame(const ct_scene *s, int coals, float soot, int l, int X0, int Y0, int X1, int Y1)
 {
     static float v[FILL_W * FILL_W][3];
     static uint8_t d[FILL_W * FILL_W];   /* how far in, 0: known; 255: nothing there */
@@ -122,7 +122,7 @@ static void fill_flame(const ct_scene *s, int coals, int l, int X0, int Y0, int 
                 if (X < X0 || Y < Y0 || X > X1 || Y > Y1)
                     continue;
                 int q = (Y - Y0) * w + X - X0, m = flame_px[l][Y * FLAME_PX + X];
-                float in = d[q] == 255 ? 0 : fminf((float)d[q], 5) / 5, dark = 1 - 0.72f * in;
+                float in = d[q] == 255 ? 0 : fminf((float)d[q], 5) / 5, dark = 1 - soot * in;
                 uint32_t o = 1u << 26 | (uint32_t)m << 24;
                 /* (layer 0 gives way to whatever layer 1 has: the same with its flame there or not) */
                 if (m && other && other->bpp == 4 && (!l || !flame_px[!l][Y * FLAME_PX + X]) && map_pixel(s, other, X, Y, c))
@@ -143,6 +143,11 @@ static int mark_flame(const ct_scene *s, int j)
     int X0 = flames[j].x0 - mx, X1 = flames[j].x1 + mx, Y0 = flames[j].y0 - up, Y1 = flames[j].y1 + down;
     X0 = X0 < 0 ? 0 : X0, Y0 = Y0 < 0 ? 0 : Y0;
     X1 = X1 > FLAME_PX - 1 ? FLAME_PX - 1 : X1, Y1 = Y1 > FLAME_PX - 1 ? FLAME_PX - 1 : Y1;
+    if (flames[j].half) {
+        int a = flames[j].half;
+        X0 = X0 < flames[j].lx - a ? flames[j].lx - a : X0, X1 = X1 > flames[j].lx + a ? flames[j].lx + a : X1;
+        Y0 = Y0 < flames[j].ly - 2 * a ? flames[j].ly - 2 * a : Y0, Y1 = Y1 > flames[j].ly + a - 3 ? flames[j].ly + a - 3 : Y1;
+    }
     int w = X1 - X0 + 1, h = Y1 - Y0 + 1;
     if (w < 1 || h < 1 || w > FILL_W - 8 || h > FILL_W - 8)
         return 0;
@@ -215,7 +220,7 @@ static int mark_flame(const ct_scene *s, int j)
     X1 = X1 < FLAME_PX - 3 ? X1 + 2 : FLAME_PX - 1, Y1 = Y1 < FLAME_PX - 3 ? Y1 + 2 : FLAME_PX - 1;
     for (int l = 0; l < 2; l++)
         if (layer_of(s, l) && layer_of(s, l)->bpp == 4)
-            fill_flame(s, flames[j].f.kind == CT_LAMP_PIT, l, X0, Y0, X1, Y1);
+            fill_flame(s, flames[j].f.kind == CT_LAMP_PIT, flames[j].half ? 0.12f : 0.72f, l, X0, Y0, X1, Y1);
     return 1;
 }
 
@@ -233,6 +238,8 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
     for (int y = 0; y < W; y++)
         for (int x = 0; x < W; x++) {
             is[y][x] = 0;
+            if (l->half && (abs(x - FLAME_BOX) > l->half || y < FLAME_BOX - 2 * l->half || y > FLAME_BOX + l->half - 3))
+                continue;
             if (!map_pixel(s, L, l->x + x - FLAME_BOX, l->y + y - FLAME_BOX, c) || !flameish(c, hue))
                 continue;
             float hi = fmaxf(c[0], fmaxf(c[1], c[2]));
@@ -254,7 +261,7 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
         flames[n_flames].hue = 1;
         memcpy(flames[n_flames].at, f->at, sizeof f->at);
         flames[n_flames].lx = l->x, flames[n_flames].ly = l->y;
-        flames[n_flames].lamp = (uint8_t)k, flames[n_flames++].layer = l->layer;
+        flames[n_flames].half = l->half, flames[n_flames].lamp = (uint8_t)k, flames[n_flames++].layer = l->layer;
         flame_looks[k] = FLAME_LOOKS - 1;
         return 1;
     }
@@ -301,7 +308,7 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
                 memset(&flames[j], 0, sizeof flames[j]);
                 flames[j].x0 = (int16_t)x0, flames[j].x1 = (int16_t)x1, flames[j].y0 = (int16_t)y0, flames[j].y1 = (int16_t)y1;
                 flames[j].lx = l->x, flames[j].ly = l->y;
-                flames[j].lamp = (uint8_t)k, flames[j].layer = l->layer;
+                flames[j].half = l->half, flames[j].lamp = (uint8_t)k, flames[j].layer = l->layer;
                 flames[j].f.kind = l->kind;
                 flames[j].f.seed = (float)(j * 7 % 31) * 0.37f;
             }
@@ -315,6 +322,8 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
                 f->col[i] = sum[i] / most;
             flames[j].w = (float)(flames[j].x1 - flames[j].x0 + 1);
             flames[j].h = (float)(flames[j].y1 - flames[j].y0 + 1);
+            if (l->half)
+                flames[j].w = 1.6f * (float)l->half, flames[j].h = 2.7f * (float)l->half;
             float cx = 0.5f * (float)(flames[j].x0 + flames[j].x1 + 1);
             float row = l->kind == CT_LAMP_GLOW ? 0.5f * (float)(flames[j].y0 + flames[j].y1 + 1) : (float)flames[j].y1 + 0.5f;
             float at[3];

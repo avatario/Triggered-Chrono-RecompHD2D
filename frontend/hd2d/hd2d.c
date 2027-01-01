@@ -187,6 +187,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glUniform2f, (GLint loc, GLfloat a, GLfloat b))                                   \
     X(void, glUniform2i, (GLint loc, GLint a, GLint b))                                       \
     X(void, glUniform3i, (GLint loc, GLint a, GLint b, GLint c))                              \
+    X(void, glUniform4ui, (GLint loc, GLuint a, GLuint b, GLuint c, GLuint d))                \
     X(void, glUniform4i, (GLint loc, GLint a, GLint b, GLint c, GLint d))                     \
     X(void, glUniform3f, (GLint loc, GLfloat a, GLfloat b, GLfloat c))                        \
     X(void, glUniform4f, (GLint loc, GLfloat a, GLfloat b, GLfloat c, GLfloat d))             \
@@ -2183,6 +2184,7 @@ static int dim_sky;             /* outdoors at night, by the art */
 static GLuint math_tex;
 static int math_on;
 static const uint8_t *math_shown;
+static const sched_ppu_state *math_st;
 static const sched_prov_px *math_px;
 static const sched_vmem *math_mem;
 void hd2d_set_math(const uint8_t *shown, const sched_prov_px *px, const sched_vmem *mem)
@@ -2225,7 +2227,13 @@ static void math_update(const ct_scene *sc)
     static uint8_t out[W * H * 4];
     static float d[H][W][3];
     math_on = 0;
-    if (!sc->battle || !math_shown || !math_px || !math_mem)
+    if (!math_shown || !math_px || !math_mem)
+        return;
+    /* (Out of a fight: a light laid over part of the place, one color inside
+       a window's edges.) */
+    int beam = !sc->battle;
+    if (beam && (sc->mode != CT_SCENE_FIELD || !math_st || math_st->sub_enabled || math_st->subtract_color || !(math_st->math_enabled & 3) ||
+                 sc->brightness < 4 || mix_mode || fog_mode))
         return;
     /* how bright the picture is: its pixels without math against their colors */
     double shown = 0, tile = 0;
@@ -2242,6 +2250,14 @@ static void math_update(const ct_scene *sc)
     }
     if (some < 64)
         return;
+    if (beam) {
+        int in = 0, all = 0;
+        for (int i = 0; i < W * H; i += 3)
+            if (math_px[i].flags && !(math_px[i].flags & SCHED_PROV_OBJ) && (math_px[i].layer & 7) < 2)
+                all++, in += math_px[i].layer >> 3 & 1;
+        if (in * 50 < all || in * 20 > all * 19)
+            return;
+    }
     float lum = tile > 4000 ? (float)(shown / tile) : 1.0f;
     lum = lum > 0.93f ? 1.0f : lum < 0.05f ? 0.05f : lum;
     /* Where it darkens: how much of its light a spot keeps, over 8 x 8 px and
@@ -2455,6 +2471,7 @@ static void light_lamps(const ct_scene *sc, const float *at)
                 from[1] += 0.9f * sinf(t * 4.3f + 2.1f * h);
                 from[2] += 0.7f * sinf(t * 3.7f + 0.7f * h);
             }
+            on *= sc->lamp[k].half ? 0.5f : 1.0f;   /* (the ground is painted in its light) */
             add_lamp(d, q, from, c, on * (1.0f + mood_now.fire), (float)sc->lamp[k].reach,
                      red ? 1.0f : 0.0f);
         }
@@ -2818,10 +2835,10 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
         }
         if (c_ == CT_CLIMATE_FAIR) {
             w[n++] = (weather_what){5, 420, 0.95f, 0.75f * amt, {1, 0.98f, 0.90f}, {9 + 12 * gust, 1.2f, 2}, 90, 3};
-            w[n++] = (weather_what){4, 34, 1.7f, amt, {0.58f, 0.74f, 0.28f}, {16 + 14 * gust, -12, 5}, 120, 3};
+            w[n++] = (weather_what){4, 9, 1.7f, amt, {0.58f, 0.74f, 0.28f}, {16 + 14 * gust, -12, 5}, 120, 3};
         } else if (c_ == CT_CLIMATE_MISTY) {
             w[n++] = (weather_what){8, 36, 72, 0.42f * amt, {0.74f, 0.80f, 0.84f}, {7, 0, 1.5f}, 34, 3};
-            w[n++] = (weather_what){4, 46, 1.8f, amt, {0.86f, 0.52f, 0.18f}, {14 + 12 * gust, -13, 4}, 120, 3};
+            w[n++] = (weather_what){4, 10, 1.8f, amt, {0.86f, 0.52f, 0.18f}, {14 + 12 * gust, -13, 4}, 120, 3};
         } else if (c_ == CT_CLIMATE_PRIMEVAL) {
             w[n++] = (weather_what){5, 520, 1.0f, 0.80f * amt, {0.96f, 0.97f, 0.60f}, {4, 1.0f, 1.5f}, 80, 3};
             w[n++] = (weather_what){8, 24, 62, 0.26f * amt, {0.86f, 0.90f, 0.78f}, {4, 0, 1}, 40, 3};
@@ -2837,8 +2854,13 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
     }
     uint32_t life = user_life && g.s3.life > 0 ? sc->life : 0;
     if (life & (CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES)) {
-        int red = (life & CT_LIFE_RED_LEAVES) != 0;
-        w[n++] = (weather_what){4, red ? 30 : 16, 2.3f, amt, {red ? 0.84f : 0.46f, red ? 0.42f : 0.62f, red ? 0.15f : 0.20f}, {13, -17, 4}, 150};
+        static float leaf[3];   /* off its own trees, one now and then */
+        static int have;
+        static uint32_t of = ~0u;
+        if (of != sc->map_id || g.frame % 64 == 0)
+            have = s3d_leaf_color(sc, leaf), of = sc->map_id;
+        if (have)
+            w[n++] = (weather_what){4, 5, 1.9f, amt, {leaf[0], leaf[1], leaf[2]}, {13, -17, 4}, 150};
     }
     if (life & CT_LIFE_DUST)
         w[n++] = (weather_what){5, 130, 0.62f, 0.34f * amt, {1, 0.93f, 0.78f}, {1.5f, -1.6f, 0.8f}, 90};
@@ -3190,11 +3212,15 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     bind_tex(4, room_tex ? room_tex : g.t_mat);
     p_glUniform1i(U(P, "uMath"), 9);
     bind_tex(9, math_tex ? math_tex : g.t_mat);
-    p_glUniform1f(U(P, "uMathAmt"), sc->battle && math_tex && math_on ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uMathAmt"), math_tex && math_on ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
-    p_glUniform2i(U(P, "uSkyArt"), world && g.s3.clouds > 0 ? sc->sky_art : 0, sc->layer[1].chr_base);
+    unsigned sky[4] = {0, 0, 0, 0};
+    for (int k = 0; k < 8 && g.s3.clouds > 0 && sc->sky_art; k++)
+        sky[k >> 1] |= (unsigned)sc->sky_ink[k] << (16 * (k & 1));
+    p_glUniform4ui(U(P, "uSkyArt"), sky[0], sky[1], sky[2], sky[3]);
+    p_glUniform1i(U(P, "uSkyGap"), world ? (int)sc->layer[1].chr_base : -1);
     p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim + (float)sc->dim / 255.0f) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
@@ -3903,7 +3929,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uAt"), (float)sc->back_x, (float)sc->back_y, (float)ui_x * k, (float)ui_w * k);
         p_glUniform1f(U(P, "uBright"), bright);
         p_glUniform1i(U(P, "uStill"), sc->back_still);
-        int math = sc->battle && math_tex && math_on;
+        int math = math_tex && math_on;
         bind_tex(9, math_tex ? math_tex : g.t_mat);
         p_glUniform1i(U(P, "uMath"), 9);
         p_glUniform1f(U(P, "uMathAmt"), math ? 1.0f : 0.0f);
@@ -4082,13 +4108,17 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* What flies has clouds under it: real ones for the console's picture. */
     float below[3];
     int land = world && sc->sky_art;
+    int isles = !world && sc->sky_art;   /* (places on such a land: straight above them) */
+    if (isles)
+        below[0] = 0.90f, below[1] = 0.95f, below[2] = 1.0f;
     if (land)   /* (the same from a land that floats, and the sky over them) */
         below[0] = 0.96f, below[1] = 0.97f, below[2] = 1.0f;
-    if (g.s3.clouds > 0 && (land || (!world && !sc->battle && sc->flying && clouds_below(sc, below)))) {
+    if (g.s3.clouds > 0 && (land || isles || (!world && !sc->battle && sc->flying && clouds_below(sc, below)))) {
         static uint32_t map = ~0u;
         static int was[2];
         static float gone[2];
-        int w = land ? 1536 : 8 * sc->back_w, h = land ? 1024 : 8 * sc->back_h, here[2] = {land ? 0 : sc->back_x, land ? 0 : sc->back_y};
+        int still = land || isles, w = still ? 1536 : 8 * sc->back_w, h = still ? 1024 : 8 * sc->back_h;
+        int here[2] = {still ? 0 : sc->back_x, still ? 0 : sc->back_y};
         int d[2] = {here[0] - was[0], here[1] - was[1]};
         was[0] = here[0], was[1] = here[1];
         if (map != sc->map_id)
@@ -4455,6 +4485,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
        map view; else the 2D path; both while crossfading. Fading out with
        no scene left (a battle starting), the last 3D frame stays. */
     const ct_scene *sc = g.s3.scene;
+    math_st = st;
     if (sc)
         wash_update(sc, st);
     int want3 = s->scene3d && g.s3.ok && sc &&

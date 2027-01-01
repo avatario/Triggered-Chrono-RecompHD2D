@@ -14,7 +14,10 @@
 enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING, C_MOTH,
        C_MOUSE, C_MOUSE2, C_BIRD, C_BIRD_PECK, C_SPIDER, C_SPIDER2, C_WEB, C_THREAD,
        C_FISH, C_FISH2, C_LEAPER, C_PTERO_WING, C_PTERO, C_CRAWL, C_CRAWL2, C_WHALE_TAIL, C_WHALE,
-       C_LONG_TAIL, C_LONG, C_LONG_TAIL2, C_LONG2, C_HORNED, C_HORNED2, C_RUNNER, C_RUNNER2, C_SWIMMER, C_COUNT };
+       C_LONG_TAIL, C_LONG, C_LONG_TAIL2, C_LONG2, C_HORNED, C_HORNED2, C_RUNNER, C_RUNNER2, C_SWIMMER,
+       C_TUFT, C_TUFT2, C_TALL, C_FERN, C_BLOOM, C_BLOOM2, C_PEBBLE, C_PEBBLE2, C_SHROOM, C_SHROOM2, C_CAP, C_LEAF, C_BONES,
+       C_RUBBLE, C_RUBBLE2, C_SCORPION, C_SCORPION2, C_RAT, C_RAT2, C_SLIME, C_SLIME2, C_BOT, C_BOT2, C_LIZARD, C_LIZARD2,
+       C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -51,10 +54,45 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_SWIMMER] = {{"..........kkkk..", ".........kEEwEk.", ".........kEkkk..", "........kEek....", "........kEek....", "........kEek....", ".......kEek.....", "..kkkk.kEek.....", "kkEEEEkEek......", "kEeeEeeEek......", "keeeeeeek.......", ".kkkkkkk........"}},
     [C_WHALE_TAIL] = {{"kNk.............", "knNk.........kkk", ".knNk....kkkkNNN", "..knnkkkkNNNnnnn", "..knnnnnnnnnnnnn", ".knnkkknnnnnnnnn", "knnk...kknnnnnnn", "kkk......kkknnnn", "............kkkk", "................", "................"}},
     [C_WHALE] = {{"..kkkkkkk.......", "kkNNNNNNNkkk....", "NNnnnnnnnNNNkk..", "nnnnnnnnnnnnNNk.", "nnnnnnnnnnwknnNk", "nnnnnnnnnnkknnnk", "nnnnnnnnllllllk.", "nknnllllllllkk..", "kknnkkkkkkkk....", "..knk...........", "...k............"}},
+    [C_TUFT] = {{"...1....", ".1..2..1", ".2.12.1.", "..2232.2", "2.3233.2", ".233332."}},
+    [C_TUFT2] = {{"..1...", "1.2.1.", "2.2.2.", ".3232.", ".2333."}},
+    [C_TALL] = {{"....1....", ".1..1..1.", ".1.12..1.", "..212.12.", "1.2221.2.", ".2.323.2.", ".232332.1", "..333322.", "..23332.."}},
+    [C_FERN] = {{"......1......", "..11..2..11..", ".1221.2.1221.", "1232.121.2321", "...2322232...", ".112.232.211.", "122332323221.", "1..2333332..1", "....23332...."}},
+    [C_BLOOM] = {{".1.", "1y1", ".1."}},
+    [C_BLOOM2] = {{"1.1", ".y.", "1.1"}},
+    [C_PEBBLE] = {{".12...", "12233.", "2233.1", ".33.23"}},
+    [C_PEBBLE2] = {{"..112..", ".122233", "1222333", ".33333."}},
+    [C_SHROOM] = {{"..XXX..", ".XwXXX.", "XXXXwXx", ".xxxxx.", "..tt...", "..tt..."}},
+    [C_SHROOM2] = {{".XX.", "XwXx", "xxxx", ".tt."}},
+    [C_CAP] = {{"..qqq..", ".qwqqq.", "qqqqqqN", ".NNNNN.", "..cc...", "..cc...", "..cN..."}},
+    [C_LEAF] = {{"..11.", ".1213", "12123", ".232.", "3...."}},
+    [C_BONES] = {{".ww....t...", "wwwt..tt.w.", "wkwkt.tw.tt", "wwwtwtwtwt.", ".wkt..t..t."}},
+    [C_RUBBLE] = {{"...11....", "..1223.1.", ".122331223", "1223332333"}},
+    [C_RUBBLE2] = {{".111..", "12223.", "223331", "333322"}},
+    [C_SCORPION] = {{"..xx........", ".x..o.......", ".x..........", ".xx......xx.", "..XXXXxx..XX", ".xXXXXXXxxx.", "..XXXXXx..XX", ".k.k.k.k.xx."}},
+    [C_SCORPION2] = {{".xx.........", "x..o........", "x...........", ".xx.....xx..", "..XXXXxx.XX.", ".xXXXXXXxx..", "..XXXXXx.XX.", "k.k.k.k.xx.."}},
+    [C_RAT] = {{"..........kk...", "....kkkkkkggk..", "..kkgggggggkgk.", "k.kgggggggggggt", "kkggglgglggkkk.", ".tkk.tk...tk..."}},
+    [C_RAT2] = {{"..........kk...", "....kkkkkkggk..", "k.kkgggggggkgk.", "kkkgggggggggggt", "..kgglggllgkkk.", "..tk..tk.tk...."}},
+    [C_SLIME] = {{"....ssss....", "..sswwsssS..", ".sswsssssSS.", ".sssssSsssS.", "ssSssssssSSS", "SSSSSSSSSSSS"}},
+    [C_SLIME2] = {{".....sss.....", "...sswsssS...", "..ssssssSsSS.", "ssssSsssssSSS", "SSSSSSSSSSSSS"}},
+    [C_BOT] = {{"...kkkkk...", "..kaaaaak..", ".kalaaqqak.", "kAaaaaqqaAk", "k.kAAAAAk.k", "k.k.k.k.k.k", "..k.k.k.k.."}},
+    [C_BOT2] = {{"...kkkkk...", "..kaaaaak..", ".kalaaqqak.", "kAaaaaqqaAk", ".kkAAAAAkk.", ".k.k.k.k.k.", "k..k...k..k"}},
+    [C_LIZARD] = {{"...........kk..", "..kkkkkkkkEEEk.", "kkeEEfEEfEEEkE.", "..kkeeEEeeEkkk.", "....ke..kek...."}},
+    [C_LIZARD2] = {{"...........kk..", ".kkkkkkkkkEEEk.", "k.eEEfEEfEEEkE.", "..kkeeEEeeEkkk.", "...ke...ke....."}},
+    [C_FROG] = {{".....kk.", "..kkkEwk", ".kEEEEEE", "kEEfEEff", "keEkeEfk", "kkkk.kk."}},
+    [C_FROG2] = {{"......kk.", "...kkkEwk", ".kkEEEEEE", "kEEEfEffk", "ke.kkk.k.", "k....k..."}},
+    [C_HARE] = {{"......k.k..", "......BkB..", "......BtB..", "...kkkBBBk.", "..kBBBBkBBk", "wkBBBBBBBtk", "wkBBBBBBtk.", ".kkBtkkBtk."}},
+    [C_HARE2] = {{".....kk.....", "......kBBkk.", "..kkkkkBBBBk", "wkBBBBBBBkBk", "wkBBBBBBBttk", "kBBkkktBBk..", "kk......kk.."}},
+    [C_FOX] = {{"............k.k.", "............XkX.", "kk....kkkkkkXXXk", "wXXkkXXXXXXXXkXX", ".wXXXXXXXXXXXXww", "..kkXXXXXXXXwk..", "....Xk.Xk.kXk...", "....kk.kk.kkk..."}},
+    [C_FOX2] = {{"............k.k.", "kk..........XkX.", "wXkk..kkkkkkXXXk", ".wXXXXXXXXXXXkXX", "...kXXXXXXXXXXww", "...kXXXXXXXXwk..", "..kXk...kk.kXk..", "..kk.......kk..."}},
+    [C_OWL_WING] = {{"tBBtBBtBk...", "BtBBtBBBBBk.", "bBtBBtBBBBBk", "tBbtBbtBbBk.", ".tb.tb.tbk..", "..t..t..k..."}},
+    [C_OWL] = {{".tBt.", "twBwt", "tBoBt", "BtBtB", "BBtBB", "tBtBt", ".BtB.", ".bBb.", ".t.t."}},
+    [C_FLIT_WING] = {{"cccccc.", "ccccccc", ".......", "ccccccc", ".ccccc."}},
+    [C_FLIT] = {{"3", "1", "1", "2", "2", "1", "2", "1", "2"}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
-static uint8_t atlas[96][128][4];
+static uint8_t atlas[160][128][4];
 
 const uint8_t *s3d_life_atlas(int *w, int *h)
 {
@@ -63,10 +101,11 @@ const uint8_t *s3d_life_atlas(int *w, int *h)
         {'w', {236, 236, 238}}, {'b', {84, 58, 42}},    {'B', {138, 98, 64}},  {'t', {202, 166, 124}}, {'o', {226, 142, 52}},
         {'r', {176, 48, 40}},   {'y', {232, 190, 80}},  {'c', {206, 210, 220}}, {'1', {250, 250, 250}}, {'2', {190, 190, 190}},
         {'3', {112, 104, 110}}, {'n', {58, 74, 98}},    {'N', {92, 112, 138}},
-        {'e', {74, 92, 62}},    {'E', {112, 136, 84}},  {'f', {168, 178, 124}}, {'x', {138, 70, 40}},  {'X', {190, 108, 58}},
+        {'e', {74, 92, 62}},    {'E', {112, 136, 84}},  {'f', {168, 178, 124}}, {'s', {120, 206, 88}},  {'S', {56, 124, 62}},   {'q', {120, 238, 246}}, {'a', {134, 146, 162}}, {'A', {74, 84, 100}},
+        {'x', {138, 70, 40}},  {'X', {190, 108, 58}},
     };
     *w = 128;
-    *h = 96;
+    *h = 160;
     for (int k = 0; k < C_COUNT && !art_w[C_COUNT - 1]; k++)
         for (int y = 0; y < 16 && art[k].row[y]; y++) {
             art_h[k] = y + 1;
@@ -108,6 +147,11 @@ enum { D_LONG, D_HORNED, D_RUNNER };
 typedef struct { float x, z, tx, tz, t, step, seed; uint8_t kind, first, going; int8_t flip; } dino;   /* first: who leads it */
 static dino dinos[MAX_DINOS];
 static int n_dinos;
+static void find_clutter(const ct_scene *s);
+static void find_wild(const ct_scene *s);
+static void step_wild(const ct_scene *s, float dt);
+static int bits_age;
+static float rnd(void);
 static uint32_t life_map = ~0u, life_mode, rnd_ = 0x2545F491u;
 static float dry = 1, clock_, look[3], reach_, calm;   /* calm 0: a fight */
 static const ct_scene *now;
@@ -184,6 +228,9 @@ static home *settle(int kind, int x, int y, float apart)
 static void find_homes(const ct_scene *s)
 {
     uint32_t has = s->life;
+    for (uint32_t k = CT_LIFE_BUTTERFLIES; k <= CT_LIFE_SPIDERS; k <<= 1)   /* (not all of them every time) */
+        if (k != CT_LIFE_FIREFLIES && rnd() < 0.4f)
+            has &= ~k;
     n_homes = 0;
     if (s->mode != CT_SCENE_FIELD || !has || s->vista)
         return;
@@ -196,20 +243,20 @@ static void find_homes(const ct_scene *s)
             for (int k = 0; k < 9 && wet; k++)
                 wet = s3d_is_water(px + 14 * (k % 3 - 1), py + 14 * (k / 3 - 1));
             if (wet)
-                settle(H_FISH, px, py, 60);
+                settle(H_FISH, px, py, 110);
         }
         if (!floor_cell(s, x, y) || s3d_is_water(px, py) || s3d_is_water(px - 14, py + 14) || s3d_is_water(px + 14, py + 14))
             continue;
         int wall = blocked(s, x, y - 1);
         if (has & (CT_LIFE_BUTTERFLIES | CT_LIFE_FIREFLIES | CT_LIFE_BIRDS) && !wall) {
             int green = grassy(s, x, y);
-            if (has & CT_LIFE_BUTTERFLIES && green && h % 7 == 0)
-                settle(H_BUTTERFLY, px, py, 75);
+            if (has & CT_LIFE_BUTTERFLIES && green && h % 11 == 0)
+                settle(H_BUTTERFLY, px, py, 130);
             if (has & CT_LIFE_FIREFLIES && green && h % 3 == 0)
-                settle(H_FIREFLY, px, py, 30);
+                settle(H_FIREFLY, px, py, 46);
             int room = floor_cell(s, x - 1, y) && floor_cell(s, x + 1, y) && floor_cell(s, x, y + 1);
             if (has & CT_LIFE_BIRDS && room && h % 11 == 0) {
-                home *b = settle(H_BIRD, px, py, 170);
+                home *b = settle(H_BIRD, px, py, 300);
                 for (int k = 1 + (int)(h >> 9 & 1); b && k > 0; k--)   /* they come in twos and threes */
                     settle(H_BIRD, px + (k & 1 ? 13 : -11), py + (k & 1 ? 6 : 8), 5);
             }
@@ -326,7 +373,9 @@ static void dino_step(const ct_scene *s, dino *d, float dt)
         if (s->object[k].n_pieces && u * u + v * v < near)
             near = u * u + v * v, who[0] = u, who[1] = v;
     }
-    int shy = near < (d->kind == D_RUNNER ? 46 * 46 : 26 * 26);
+    int shy = near < 62 * 62;
+    if (shy && d->going && (d->tx - d->x) * who[0] + (d->tz - d->z) * who[1] > 0)
+        d->going = 0, d->t = 0;   /* (not that way) */
     if (!d->going) {
         const dino *l = &dinos[d->first];
         int led = l != d && l->going;
@@ -347,7 +396,7 @@ static void dino_step(const ct_scene *s, dino *d, float dt)
         d->t = d->going ? 0 : 0.5f;
         return;
     }
-    float u = d->tx - d->x, v = d->tz - d->z, l = sqrtf(u * u + v * v), go = speed[d->kind] * dt * ease(0.25f + 2 * d->t) * (shy ? 1.5f : 1.0f);
+    float u = d->tx - d->x, v = d->tz - d->z, l = sqrtf(u * u + v * v), go = (shy ? 120.0f : speed[d->kind]) * dt * (shy ? 1 : ease(0.25f + 2 * d->t));   /* (no one gets near it) */
     d->t += dt;
     d->step += go;
     if (fabsf(u) > 2)
@@ -390,10 +439,15 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         wait_whale = 6 + 16 * rnd();
         calm = s->battle ? 0.0f : 1.0f;
         find_homes(s);
+        find_wild(s);
+        bits_age = 0;
         n_dinos = 0;
         if (s->mode == CT_SCENE_WORLD && s->life & CT_LIFE_DINOSAURS)
             find_dinos(s);
     }
+    if (bits_age < 91 && bits_age++ % 30 == 0)   /* (a place may fade in: its colors come late) */
+        find_clutter(s);
+    step_wild(s, dt);
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
     int world = s->mode == CT_SCENE_WORLD;
     uint32_t has = s->life;
@@ -452,7 +506,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
             continue;
         float dx = 1, dy = 0, d = nearest(s, (float)h->x, (float)h->y, &dx, &dy);
         if (h->kind == H_BIRD) {   /* 0 about, 1 off, 2 gone, 3 back */
-            if (h->state == 0 && (d < 38 || s->battle)) {
+            if (h->state == 0 && (d < 52 || s->battle)) {
                 h->state = 1;
                 h->t = 0;
                 h->away[0] = dx / (d + 1) + 0.5f * (h->seed - 0.5f);
@@ -467,6 +521,12 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
                 h->state = 0;
                 h->t = 10 * h->seed;
             }
+        } else if (h->kind == H_BUTTERFLY || h->kind == H_FIREFLY || h->kind == H_FISH) {   /* they drift out of the way */
+            d = nearest(s, (float)h->x + h->away[0], (float)h->y + h->away[1], &dx, &dy);
+            for (int i = 0; i < 2; i++)
+                h->away[i] = d < 62 ? h->away[i] + (i ? dy : dx) / (d + 1) * fminf(62 - d, 30) * 0.10f : h->away[i] * 0.985f;
+        } else if (h->kind == H_SPIDER) {   /* up its thread */
+            h->amt += ((d < 58 ? 1.0f : 0.0f) - h->amt) * 0.12f;
         } else if (h->kind == H_MOUSE || h->kind == H_CRAWLER) {   /* 0 hidden, 1 on its way */
             float mx = (float)h->x + ((float)h->to - (float)h->x) * h->away[0];
             d = nearest(s, mx, (float)h->y, &dx, &dy);
@@ -493,7 +553,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
 }
 
 /* ---- drawing ---- */
-#define MAX_Q 2600
+#define MAX_Q 5200
 static s3d_drop quads[6 * MAX_Q];
 static int nq;
 enum { Q_DROP = 0, Q_SPRAY = 1, Q_RING = 2, Q_SPARK = 4, Q_HALO = 5, Q_BEAST = 10, Q_SHADE = 11, Q_SHADOW = 12 };
@@ -592,6 +652,9 @@ static float near_of(const home *h)
     return seen_ ? seen_((float)h->x, (float)h->y) : 1.0f;
 }
 
+#include "scene3d_clutter.h"
+#include "scene3d_wild.h"
+
 static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
 {
     float p[3], t = h->t, show = near_of(h) * (h->kind == H_SPIDER || h->kind == H_DRIP || h->kind == H_FISH ? 1 : calm);
@@ -601,7 +664,7 @@ static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
     switch (h->kind) {
     case H_BUTTERFLY: {
         static const float cols[5][3] = {{1, 0.95f, 0.55f}, {1, 1, 1}, {0.55f, 0.75f, 1}, {1, 0.66f, 0.34f}, {0.98f, 0.72f, 0.86f}};
-        float x = (float)h->x + 24 * lump(0.42f * t, h->seed), y = (float)h->y + 15 * lump(0.37f * t, h->seed + 0.3f);
+        float x = (float)h->x + h->away[0] + 24 * lump(0.42f * t, h->seed), y = (float)h->y + h->away[1] + 15 * lump(0.37f * t, h->seed + 0.3f);
         float go[3] = {24 * (lump(0.42f * t + 0.05f, h->seed) - lump(0.42f * t, h->seed)), 0.02f,
                        15 * (lump(0.37f * t + 0.05f, h->seed + 0.3f) - lump(0.37f * t, h->seed + 0.3f))};
         float rest = ease(3 * sinf(0.21f * t + 30 * h->seed) - 1.9f);   /* now and then it sits */
@@ -662,6 +725,7 @@ static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
         float q[3] = {h->at[0] + side * 6.5f, h->at[1] - 6.5f, h->at[2] + 0.7f};
         picture(C_WEB, q, a, c, 0.30f * show, white);
         float down = 7 + 7 * ease(1.6f * lump(0.23f * t, h->seed) + 0.5f) + 0.6f * sinf(1.9f * t);
+        down = 1 + (down - 1) * (1 - h->amt);
         float x = h->at[0] + side * (9 + 1.1f * sinf(0.9f * t)), top = h->at[1] - 4;
         float th[3] = {x, top - 0.5f * down, h->at[2] + 1.4f};
         picture(C_THREAD, th, (const float[3]){0.22f, 0, 0}, (const float[3]){0, 0.5f * down, 0}, 0.45f * show, white);
@@ -673,7 +737,7 @@ static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
     case H_FIREFLY: {
         const float col[3] = {0.78f, 1, 0.36f};
         float pulse = ease(1.7f * sinf((0.9f + 0.5f * h->seed) * t + 40 * h->seed) - 0.3f);
-        place(s, (float)h->x + 20 * lump(0.23f * t, h->seed), (float)h->y + 13 * lump(0.19f * t, h->seed + 0.4f), 9 + 7 * lump(0.31f * t, h->seed + 0.7f), p);
+        place(s, (float)h->x + h->away[0] + 20 * lump(0.23f * t, h->seed), (float)h->y + h->away[1] + 13 * lump(0.19f * t, h->seed + 0.4f), 9 + 7 * lump(0.31f * t, h->seed + 0.7f), p);
         float a[3], c[3], A[3], B[3];
         for (int i = 0; i < 3; i++)
             a[i] = 1.5f * v->right[i], c[i] = 1.5f * v->up[i], A[i] = 7 * v->right[i], B[i] = 7 * v->up[i];
@@ -700,7 +764,7 @@ static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
         break;
     }
     case H_FISH: {   /* a shape under the water, that turns */
-        float w = 0.28f * t + 6.28f * h->seed, x = (float)h->x + 11 * lump(w, h->seed), y = (float)h->y + 8 * lump(0.8f * w, h->seed + 0.5f);
+        float w = 0.28f * t + 6.28f * h->seed, x = (float)h->x + h->away[0] + 11 * lump(w, h->seed), y = (float)h->y + h->away[1] + 8 * lump(0.8f * w, h->seed + 0.5f);
         float gx = 11 * (lump(w + 0.04f, h->seed) - lump(w, h->seed)), gy = 8 * (lump(0.8f * w + 0.032f, h->seed + 0.5f) - lump(0.8f * w, h->seed + 0.5f));
         float l = sqrtf(gx * gx + gy * gy) + 1e-4f;
         if (!s3d_is_water((int)x, (int)y))
@@ -727,6 +791,10 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
     if (!s)
         return quads;
     int world = s->mode == CT_SCENE_WORLD;
+    if (!world) {
+        draw_clutter(s, v);
+        draw_wild(s, v, light);
+    }
     for (int k = 0; k < n_homes && !world; k++)
         if (fabsf((float)homes[k].x - look[0]) < reach_ + 60 && fabsf((float)homes[k].y + look[1] - look[2]) < reach_ + 60)
             draw_home(s, v, &homes[k]);

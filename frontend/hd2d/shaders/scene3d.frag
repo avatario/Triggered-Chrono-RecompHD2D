@@ -614,6 +614,23 @@ vec4 plainAt(int which, vec2 p)
         uv.y = 8.0 - uv.y;
     return tileTexel(e & 0x7FFFFu, uv);
 }
+// Rock in lumps, each from somewhere else of its piece: laid out evenly, a
+// small piece shows as a woven pattern. They meet in a ragged line, on whole
+// pixels.
+vec2 lumps(vec2 p)
+{
+    vec2 q = floor(p), r = q + 7.0 * vec2(noise2(q / 5.0), noise2(q / 5.0 + 31.0)) + 2.5 * hash2(q), i = floor(r / vec2(22.0, 30.0)), at = i;
+    float near = 1e9;
+    for (int k = 0; k < 9; k++) {
+        vec2 o = i + vec2(k % 3 - 1, k / 3 - 1);
+        vec2 d = (o + 0.15 + 0.7 * vec2(hash2(o), hash2(o + 57.0))) * vec2(22.0, 30.0) - r;
+        if (dot(d, d) < near) {
+            near = dot(d, d);
+            at = o;
+        }
+    }
+    return p + floor(128.0 * vec2(hash2(at + 13.0), hash2(at + 91.0)));
+}
 vec4 landAt(vec3 n)
 {
     float w = max(n.y + n.z, 0.05), hx = -n.x / w, hy = -n.z / w;   // its rise across the picture and down it
@@ -629,7 +646,8 @@ vec4 landAt(vec3 n)
         own = rock;
     if (own == 0)
         return vec4(0.0);
-    return plainAt(own, !steep ? vWorld.xz : abs(n.x) > abs(n.z) ? vec2(vWorld.z * 0.6, -vWorld.y) : vec2(vWorld.x, -vWorld.y));
+    vec2 on = !steep ? vWorld.xz : abs(n.x) > abs(n.z) ? vec2(vWorld.z * 0.6, -vWorld.y) : vec2(vWorld.x, -vWorld.y);
+    return plainAt(own, own == rock ? lumps(on) : on);
 }
 #endif
 
@@ -770,12 +788,16 @@ vec3 flameless(vec3 c)
 }
 #endif
 
-uniform ivec2 uSkyArt;           // the palette of what below.frag draws instead, + 1; the address of the empty tile
+uniform uvec4 uSkyArt;           // the colors below.frag draws the sky of instead: a bit for each of the 8 x 16
+uniform int uSkyGap;             // the address of the empty tile over it (-1: none)
 
 void main()
 {
-    if (uSkyArt.x > 0 && (int((vTile >> 15u) & 7u) == uSkyArt.x - 1 || int(vTile & 0x7FFFu) == uSkyArt.y) && (vTile & (1u << 19)) == 0u && ((vTile >> 20u) & 7u) != 5u)
-        discard;
+    if (uSkyArt != uvec4(0u) && (vTile & (1u << 19)) == 0u && ((vTile >> 20u) & 7u) != 5u) {
+        uint q = ((vTile >> 15u) & 7u) * 16u + uint(colorIndex(vTile, clamp(ivec2(vUV), ivec2(0), ivec2(7))));
+        if (int(vTile & 0x7FFFu) == uSkyGap || (uSkyArt[q >> 5u] >> (q & 31u) & 1u) != 0u)
+            discard;
+    }
     float open = 1.0;   // the rooms the game doesn't show just now: not there
     if (uAround.w > 0.7) {
         open = texture(uRooms, vec2(vWorld.x, vWorld.z - vWorld.y - 0.05) / 1024.0).r;
@@ -1232,7 +1254,10 @@ void main()
     float dist = length(vWorld - uEye);
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
     bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
-    lit = nothing ? uAround.rgb : mix(uAround.rgb, lit, open);
+    vec3 none = uAround.rgb;
+    if (nothing && uMathAmt > 0.0 && uFight < 0.5)   // (but a beam of light is seen before it)
+        none += 0.55 * max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
+    lit = nothing ? none : mix(uAround.rgb, lit, open);
 #ifndef MODEL
     if (!obj && vRound.x > 8.0)   // a vista's sky: the moon has its own light
         lit = 0.85 * tex.rgb * uDepth.z;

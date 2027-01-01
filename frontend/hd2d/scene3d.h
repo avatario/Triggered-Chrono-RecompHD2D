@@ -180,6 +180,8 @@ int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos);
 /* The color (0-1) of what shines at map px (x, y) of a layer, off its
    bright pixels; returns how bright those are (0: out). */
 float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
+/* What color the leaves of its trees and hedges are; 0: it has none. */
+int s3d_leaf_color(const ct_scene *s, float *rgb);
 
 /* How bright the art in the console's view is, black left out (0-1; < 0:
    nothing to tell by). */

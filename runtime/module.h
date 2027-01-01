@@ -241,6 +241,8 @@ typedef struct {
     uint8_t reach;           /* how far it lights, px */
     uint8_t flicker;         /* 1: a flame, 0: steady */
     uint8_t kind;            /* CT_LAMP_*: what a view with depth puts in its picture's place */
+    uint8_t half;            /* it is no wider than this to each side, px: the ground about it
+                                is painted in its colors (0: as far as it looks like one) */
 } ct_scene_lamp;
 #define CT_SCENE_MAX_LAMPS 128
 
@@ -261,6 +263,16 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
        CT_LIFE_STORM = 1 << 17,        /* lightning, far off */
        CT_LIFE_DINOSAURS = 1 << 18 };  /* large and small, over open land; one at sea */
+/* What grows and lies about in a place, and the small animals on its floor:
+   for a view with depth, pictures only, as above. */
+enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,
+       CT_FLORA_GLOWCAPS = 1 << 4,     /* mushrooms that shine */
+       CT_FLORA_LITTER = 1 << 5,       /* a few fallen leaves, where its trees have some */
+       CT_FLORA_PEBBLES = 1 << 6, CT_FLORA_RUBBLE = 1 << 7, CT_FLORA_BONES = 1 << 8 };
+enum { CT_WILD_SCORPIONS = 1 << 0, CT_WILD_RATS = 1 << 1, CT_WILD_SLIMES = 1 << 2, CT_WILD_BOTS = 1 << 3,
+       CT_WILD_LIZARDS = 1 << 4, CT_WILD_FROGS = 1 << 5, CT_WILD_DRAGONFLIES = 1 << 6, CT_WILD_ROACHES = 1 << 7,
+       CT_WILD_SPIDERS = 1 << 8, CT_WILD_HARES = 1 << 9, CT_WILD_FOXES = 1 << 10,
+       CT_WILD_OWLS = 1 << 16 };       /* they come for rats and hares */
 
 /* The air over a world map: how each age feels. Where it is frozen or hot the
    view sees for itself. */
@@ -312,6 +324,7 @@ typedef struct {
     const ct_scene_lamp *lamp;
     const ct_scene_vista *vista;   /* CT_SCENE_FIELD: what the map is a picture of; NULL: a place like any other */
     uint32_t life;           /* CT_LIFE_*, and CT_SCENE_WORLD too */
+    uint32_t flora, wild;    /* CT_SCENE_FIELD: CT_FLORA_*, CT_WILD_* */
     /* CT_SCENE_WORLD: what is in the air. Its object's x, y is the place on
        the ground below it; the flat shadow the console draws there is among
        sprite_off (a bit per OAM entry), for a view that casts its own. */
@@ -356,6 +369,7 @@ typedef struct {
     int16_t moved_x[CT_SCENE_MAX_OBJECTS];   /* CT_SCENE_WORLD: object[]'s pieces are this far left of where it is */
     uint8_t flying;          /* CT_SCENE_FIELD: the place is in the air: clouds behind it lie far below */
     uint8_t sky_art;         /* 1 + the palette all of a floating land's sky and clouds are painted in, 0: none */
+    uint16_t sky_ink[8];     /* ... the colors of each palette that are that sky, a bit each */
     int16_t sky_line;        /* and where on the map its horizon is, px */
     uint8_t n_lights;        /* CT_SCENE_FIELD */
     uint8_t dim;             /* and how much darker the place is for them, 255: black */

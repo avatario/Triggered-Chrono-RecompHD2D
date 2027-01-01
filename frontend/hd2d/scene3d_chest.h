@@ -114,13 +114,15 @@ static void emit_chest(build_ctx *c, const ct_scene_chest *b)
     chest_flat(c, b->pic, 3, dark, 13, dark + 0.8f, deep, 0, 1);
 }
 
-/* s, its front layer without the chests' pictures and its cells free there. */
+/* s, its front layer without the chests' pictures and its cells free there;
+   and nothing where a painted sky covered the back layer: no ground shows
+   once that sky is gone. */
 static const ct_scene *without_chests(const ct_scene *s)
 {
     static ct_scene bare;
     static uint16_t t[CT_SCENE_STRIDE * CT_SCENE_STRIDE], t1[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
     static ct_scene_cell cells_[CT_SCENE_MAX_CELLS * CT_SCENE_MAX_CELLS];
-    if (!s->n_chests || !s->layer[0].tiles || !s->cells || !s->vram)
+    if ((!s->n_chests && !s->sky_art) || !s->layer[0].tiles || !s->cells || !s->vram)
         return s;
     int none = -1;
     for (int e = 0; e < 1024 && none < 0; e++)
@@ -160,6 +162,9 @@ static const ct_scene *without_chests(const ct_scene *s)
         cells_[y / 2 * CT_SCENE_MAX_CELLS + x / 2].cls = CT_CELL_FLAT;
         cells_[y / 2 * CT_SCENE_MAX_CELLS + x / 2].flags &= (uint8_t)~CT_CELL_OVERHEAD;
     }
+    for (int at = 0; s->sky_art && s->layer[1].tiles && at < 2 * s->map_h * CT_SCENE_STRIDE; at++)
+        if ((t[at] >> 10 & 7) == s->sky_art - 1)
+            t1[at] = (uint16_t)none;
     bare.layer[0].tiles = t;
     if (s->layer[1].tiles)
         bare.layer[1].tiles = t1;

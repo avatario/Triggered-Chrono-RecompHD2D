@@ -1602,6 +1602,7 @@ int s3d_content(const ct_scene *s, int box[4], int side[2])
                     m += off > 0.07f && q[0] + q[1] + q[2] > 0.2f;
                     break;
                 }
+            m += 5 * (s3d_is_water(8 * x + 4, 8 * y + 4) != 0);   /* (a sea at night is there, however dark) */
             lit[y][x] = m > 1;
             if (m > 1 && 8 * x + 8 > s->camera_x && 8 * x < s->camera_x + 256 && 8 * y + 8 > s->camera_y && 8 * y < s->camera_y + 224) {
                 lit[y][x] = 2;
@@ -1628,12 +1629,15 @@ int s3d_content(const ct_scene *s, int box[4], int side[2])
     box[0] = 8 * a, box[1] = 8 * b, box[2] = 8 * c + 8, box[3] = 8 * d + 8;
     for (int k = 0; k < 2; k++) {
         side[k] = -1;
-        int x = k ? c : a, m = 0;
+        int x = k ? c : a, m = 0, sea = 0;
         if (x != (k ? x1 - 1 : x0))
             continue;
-        for (int y = b; y <= d; y++)
+        for (int y = b; y <= d; y++) {
             m += lit[y][x] == 2;
-        if (m * 100 >= 90 * (d - b + 1))
+            sea += s3d_is_water(8 * x + 4, 8 * y + 4) != 0;
+        }
+        /* (a sea goes on, whatever dark there is in the sky over it) */
+        if (m * 100 >= (5 * sea > 2 * (d - b) ? 70 : 90) * (d - b + 1))
             side[k] = k ? 8 * x + 8 : 8 * x;
     }
     return 1;
@@ -1858,6 +1862,40 @@ static void emit_fringe(build_ctx *c)
 int s3d_color_at(const ct_scene *s, int x, int y)
 {
     return x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h ? -1 : ground_color(s, x, y);
+}
+
+int s3d_leaf_color(const ct_scene *s, float *rgb)
+{
+    float sum[3] = {0}, n = 0;
+    int tiles = 0;
+    if (s->mode != CT_SCENE_FIELD || !s->vram || !s->cgram)
+        return 0;
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = layer_of(s, l);
+        for (int y = 0; L && L->shapes && L->bpp == 4 && y < 2 * s->map_h; y++)
+            for (int x = y & 1; x < 2 * s->map_w; x += 2) {
+                char k = L->shapes[y * CT_SCENE_STRIDE + x];
+                if (k != CT_SHAPE_LEAVES && k != CT_SHAPE_TRUNKS && k != CT_SHAPE_SLOPE)
+                    continue;
+                for (int j = 0; j < 4; j++) {
+                    float c[3], m;
+                    if (!map_pixel(s, L, 8 * x + 1 + 2 * j, 8 * y + 2 + (3 * j & 3), c))
+                        continue;
+                    m = fmaxf(c[0], fmaxf(c[1], c[2]));
+                    if (m < 0.35f || c[2] > 0.9f * m)   /* (its lit parts; no snow) */
+                        continue;
+                    for (int i = 0; i < 3; i++)
+                        sum[i] += m * c[i];
+                    n += m;
+                }
+                tiles++;
+            }
+    }
+    if (tiles < 20 || n < 12)
+        return 0;
+    for (int i = 0; i < 3; i++)
+        rgb[i] = sum[i] / n;
+    return 1;
 }
 
 int s3d_wall_corner(const ct_scene *s, int k, float at[3])

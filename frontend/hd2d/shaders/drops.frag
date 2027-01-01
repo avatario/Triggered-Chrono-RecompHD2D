@@ -138,7 +138,7 @@ void main()
     float r = length(vUV), a, white = 1.0;
     int kind = int(vWhat.w + 0.5);
     float behind = texture(uDepth, gl_FragCoord.xy * uProj.zw).r * 2.0 - 1.0;
-    float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd);
+    float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd) + (kind == 7 ? 176.0 : 0.0);
     if (kind == 44) {             // the shadow of one who stands in the shaft, away from it
         float d = 0.5 - 0.5 * vUV.y, w = mix(0.62, 0.92, d);
         float al = vWhat.x * (1.0 - smoothstep(0.25, 1.0, abs(vUV.x) / w)) * smoothstep(0.0, 0.10, d) * (1.0 - smoothstep(0.35, 1.0, d));

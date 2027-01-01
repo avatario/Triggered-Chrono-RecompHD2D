@@ -491,6 +491,8 @@ int ct_world_scene(ct_scene *out)
     out->climate = climate[map & 7];
     out->sky_art = map == 0x1F5 ? 7 : 0;
     out->sky_line = 344;
+    memset(out->sky_ink, 0, sizeof out->sky_ink);
+    out->sky_ink[6] = 0xFFFF;
     out->life = life[map & 7];
     out->mood = map == 0x1F2 || map == 0x1F4 || map == 0x1F6 ? CT_MOOD_GLOOM : CT_MOOD_DAY;   /* (under a dark sky) */
 
