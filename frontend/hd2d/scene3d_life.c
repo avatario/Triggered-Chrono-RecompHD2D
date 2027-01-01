@@ -13,7 +13,8 @@
 /* ---- pictures: 16 x 16 cells, 8 a row ---- */
 enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING, C_MOTH,
        C_MOUSE, C_MOUSE2, C_BIRD, C_BIRD_PECK, C_SPIDER, C_SPIDER2, C_WEB, C_THREAD,
-       C_FISH, C_FISH2, C_LEAPER, C_PTERO_WING, C_PTERO, C_CRAWL, C_CRAWL2, C_COUNT };
+       C_FISH, C_FISH2, C_LEAPER, C_PTERO_WING, C_PTERO, C_CRAWL, C_CRAWL2, C_WHALE_TAIL, C_WHALE,
+       C_LONG_TAIL, C_LONG, C_LONG_TAIL2, C_LONG2, C_HORNED, C_HORNED2, C_RUNNER, C_RUNNER2, C_SWIMMER, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -39,10 +40,21 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_PTERO_WING] = {{"ttttttttbbk.", "tBBBBBBttttk", "tBBBBBbbk...", ".tBBbk......", "..bk........"}},
     [C_PTERO] = {{"..t..", "..t..", ".tBt.", "btBtb", ".tBt.", ".tBt.", "..b..", "..b.."}},
     [C_CRAWL] = {{"k.k.k...", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", "k.k.k..."}},
+    [C_LONG_TAIL] = {{"................", "................", "................", "................", "................", "................", "................", "..........kkkkkk", "........kkEEEEEE", ".......kEEeEEEeE", "....kkkEEEEEEEEE", "kkkkEEeeEEEEffff", ".kkkkkk.keefffff", "........keek.kek", "........keek.kek", "........kkkk.kkk"}},
+    [C_LONG] = {{".........kkk....", "........kEEEkk..", "........kEwkEEk.", ".......kEEkkkkk.", "......kEEk......", "......kEek......", ".....kEEk.......", "k...kEEek.......", "EkkkEEEk........", "EEEEEEek........", "EeEEEek.........", "EEEEek..........", "feeek...........", "keek............", "keek............", "kkkk............"}},
+    [C_LONG_TAIL2] = {{"................", "................", "................", "................", "................", "................", "................", "..........kkkkkk", "........kkEEEEEE", ".......kEEeEEEeE", "....kkkEEEEEEEEE", "kkkkEEeeEEEEffff", ".kkkkkk.keefffff", ".......keek..kee", "......keek...kek", "......kkkk...kkk"}},
+    [C_LONG2] = {{".........kkk....", "........kEEEkk..", "........kEwkEEk.", ".......kEEkkkkk.", "......kEEk......", "......kEek......", ".....kEEk.......", "k...kEEek.......", "EkkkEEEk........", "EEEEEEek........", "EeEEEek.........", "EEEEek..........", "feeek...........", "k.kek...........", "k..keek.........", "k..kkkk........."}},
+    [C_HORNED] = {{"..........kk....", "....kkk..kBBk.kt", "..kkBBBkkBtBkkt.", ".kBBBBBBBBtBBkkt", "kBBBBBBBBkBBwBBk", "kkBBBBBBBkBBBBk.", "k.kbbttttbkkkk..", "..kbbkkkbbk.....", "..kbk...kbk.....", "..kkk...kkk....."}},
+    [C_HORNED2] = {{"..........kk....", "....kkk..kBBk.kt", "..kkBBBkkBtBkkt.", ".kBBBBBBBBtBBkkt", "kBBBBBBBBkBBwBBk", "kkBBBBBBBkBBBBk.", "k.kbbttttbkkkk..", "..kbbkkbbkk.....", "...kbk.kbbk.....", "...kkk..kkk....."}},
+    [C_RUNNER] = {{".......kkk..", "......kXwXkk", "......kXXXXk", "k.....kXkkk.", "kk..kkXXk...", ".kkkXXXXkk..", "..kxXXXkk...", "...kkxxk....", "....kkk.k...", "....k..k...."}},
+    [C_RUNNER2] = {{".......kkk..", "......kXwXkk", "......kXXXXk", "k.....kXkkk.", "kk..kkXXk...", ".kkkXXXXkk..", "..kxXXXkk...", "...kkxxk....", "....k.kk....", "...k...k...."}},
+    [C_SWIMMER] = {{"..........kkkk..", ".........kEEwEk.", ".........kEkkk..", "........kEek....", "........kEek....", "........kEek....", ".......kEek.....", "..kkkk.kEek.....", "kkEEEEkEek......", "kEeeEeeEek......", "keeeeeeek.......", ".kkkkkkk........"}},
+    [C_WHALE_TAIL] = {{"kNk.............", "knNk.........kkk", ".knNk....kkkkNNN", "..knnkkkkNNNnnnn", "..knnnnnnnnnnnnn", ".knnkkknnnnnnnnn", "knnk...kknnnnnnn", "kkk......kkknnnn", "............kkkk", "................", "................"}},
+    [C_WHALE] = {{"..kkkkkkk.......", "kkNNNNNNNkkk....", "NNnnnnnnnNNNkk..", "nnnnnnnnnnnnNNk.", "nnnnnnnnnnwknnNk", "nnnnnnnnnnkknnnk", "nnnnnnnnllllllk.", "nknnllllllllkk..", "kknnkkkkkkkk....", "..knk...........", "...k............"}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
-static uint8_t atlas[64][128][4];
+static uint8_t atlas[96][128][4];
 
 const uint8_t *s3d_life_atlas(int *w, int *h)
 {
@@ -50,10 +62,11 @@ const uint8_t *s3d_life_atlas(int *w, int *h)
         {'k', {26, 22, 30}},    {'d', {58, 48, 62}},    {'p', {96, 70, 92}},   {'g', {112, 106, 108}}, {'l', {184, 188, 198}},
         {'w', {236, 236, 238}}, {'b', {84, 58, 42}},    {'B', {138, 98, 64}},  {'t', {202, 166, 124}}, {'o', {226, 142, 52}},
         {'r', {176, 48, 40}},   {'y', {232, 190, 80}},  {'c', {206, 210, 220}}, {'1', {250, 250, 250}}, {'2', {190, 190, 190}},
-        {'3', {112, 104, 110}},
+        {'3', {112, 104, 110}}, {'n', {58, 74, 98}},    {'N', {92, 112, 138}},
+        {'e', {74, 92, 62}},    {'E', {112, 136, 84}},  {'f', {168, 178, 124}}, {'x', {138, 70, 40}},  {'X', {190, 108, 58}},
     };
     *w = 128;
-    *h = 64;
+    *h = 96;
     for (int k = 0; k < C_COUNT && !art_w[C_COUNT - 1]; k++)
         for (int y = 0; y < 16 && art[k].row[y]; y++) {
             art_h[k] = y + 1;
@@ -86,8 +99,15 @@ typedef struct { float x, y, z, hx, hz, speed, t, seed; uint8_t on, kind, n; } f
 enum { F_GULLS, F_DARK, F_BATS, F_PTERO };
 static flock flocks[3];
 static struct { float x, z, t, hx; uint8_t on; } leap;
-static float wait_flock, wait_bats, wait_leap;
+static struct { float x, z, t, hx; uint8_t on; } whale;
+static float wait_flock, wait_bats, wait_leap, wait_whale;
 
+#define WHALE_T 16.0f
+enum { D_LONG, D_HORNED, D_RUNNER };
+#define MAX_DINOS 90
+typedef struct { float x, z, tx, tz, t, step, seed; uint8_t kind, first, going; int8_t flip; } dino;   /* first: who leads it */
+static dino dinos[MAX_DINOS];
+static int n_dinos;
 static uint32_t life_map = ~0u, life_mode, rnd_ = 0x2545F491u;
 static float dry = 1, clock_, look[3], reach_, calm;   /* calm 0: a fight */
 static const ct_scene *now;
@@ -237,6 +257,110 @@ static float nearest(const ct_scene *s, float x, float y, float *dx, float *dy)
     return sqrtf(best);
 }
 
+/* Nothing but water for 2 n tiles about. */
+static int open_sea(const ct_scene *s, float x, float z, int n)
+{
+    int W = s->map_w, H = s->map_h, cx = (int)floorf(x / 8), cz = (int)floorf(z / 8);
+    for (int v = -n; v <= n; v++)
+        for (int u = -n; u <= n; u++)
+            if (s3d_world_class(((cx + 2 * u) % W + W) % W, ((cz + 2 * v) % H + H) % H) != S3D_W_WATER)
+                return 0;
+    return 1;
+}
+
+/* Open land for r px about, and all the way there. */
+static int open_land(const ct_scene *s, float x, float z, float r)
+{
+    for (int k = 0; k < 9; k++) {
+        int cx = (int)floorf((x + r * (float)(k % 3 - 1)) / 8), cz = (int)floorf((z + r * (float)(k / 3 - 1)) / 8);
+        cx = (cx % s->map_w + s->map_w) % s->map_w, cz = (cz % s->map_h + s->map_h) % s->map_h;
+        if (s3d_world_class(cx, cz) != S3D_W_FLOOR || s->cells[cz * CT_SCENE_WORLD_STRIDE + cx].flags & CT_CELL_EVENT)
+            return 0;
+    }
+    return 1;
+}
+static int way_there(const ct_scene *s, float x, float z, float tx, float tz)
+{
+    float d = sqrtf((tx - x) * (tx - x) + (tz - z) * (tz - z));
+    for (float k = 6; k < d + 6; k += 6)
+        if (!open_land(s, x + (tx - x) * fminf(k / d, 1), z + (tz - z) * fminf(k / d, 1), 5))
+            return 0;
+    return 1;
+}
+static void find_dinos(const ct_scene *s)
+{
+    int W = s->map_w, H = s->map_h;
+    n_dinos = 0;
+    for (int i = 0; i < W * H && n_dinos < MAX_DINOS - 4; i++) {
+        int j = (int)((uint32_t)i * 2654435761u % (uint32_t)(W * H)), near = 0;
+        float x = 8.0f * (float)(j % W) + 4, z = 8.0f * (float)(j / W) + 4;
+        uint32_t h = number(s->map_id, (uint32_t)j, 5);
+        if (!open_land(s, x, z, 10))
+            continue;
+        for (int k = 0; k < n_dinos && !near; k++)
+            near = (dinos[k].x - x) * (dinos[k].x - x) + (dinos[k].z - z) * (dinos[k].z - z) < 105 * 105;
+        if (near)
+            continue;
+        int kind = h % 7 < 2 ? D_LONG : h % 7 < 4 ? D_HORNED : D_RUNNER, n = kind == D_LONG ? 1 + (int)(h >> 8 & 1) : kind == D_HORNED ? 2 : 3;
+        for (int k = 0, first = n_dinos; k < n; k++) {
+            float a = (float)(h >> 12 & 15) + 2.1f * (float)k, r = k ? kind == D_LONG ? 30.0f : 15.0f : 0.0f;
+            float u = x + r * cosf(a), v = z + 0.7f * r * sinf(a);
+            if (k && !open_land(s, u, v, 6))
+                continue;
+            dinos[n_dinos++] = (dino){.x = u, .z = v, .tx = u, .tz = v, .t = 6 * rnd(), .seed = rnd(), .kind = (uint8_t)kind, .first = (uint8_t)first, .flip = (int8_t)(h >> 9 & 1)};
+        }
+    }
+}
+/* How far b is from a, the short way round the map. */
+static float round_to(float b, float a, int cells)
+{
+    float w = 8.0f * (float)cells, d = fmodf(b - a, w);
+    return d > 0.5f * w ? d - w : d < -0.5f * w ? d + w : d;
+}
+static void dino_step(const ct_scene *s, dino *d, float dt)
+{
+    static const float speed[3] = {7, 11, 44}, rest[3] = {6, 5, 2.5f}, far_[3] = {60, 70, 110};
+    float who[2] = {0, 0}, near = 1e9f;
+    for (int k = 0; k < s->n_objects && !s->n_flyers; k++) {
+        float u = round_to((float)s->object[k].x, d->x, s->map_w), v = round_to((float)s->object[k].y, d->z, s->map_h);
+        if (s->object[k].n_pieces && u * u + v * v < near)
+            near = u * u + v * v, who[0] = u, who[1] = v;
+    }
+    int shy = near < (d->kind == D_RUNNER ? 46 * 46 : 26 * 26);
+    if (!d->going) {
+        const dino *l = &dinos[d->first];
+        int led = l != d && l->going;
+        if ((d->t -= dt) > 0 && !shy && !led)
+            return;
+        for (int k = 0; k < 6; k++) {
+            float a = 6.283f * rnd(), r = far_[d->kind] * (0.35f + 0.65f * rnd());
+            float tx = d->x + r * cosf(a), tz = d->z + 0.8f * r * sinf(a);
+            if (led && k < 4)   /* they keep together */
+                tx = l->tx + 24 * cosf(a), tz = l->tz + 18 * sinf(a);
+            if (shy && (tx - d->x) * who[0] + (tz - d->z) * who[1] > 0)
+                tx = 2 * d->x - tx, tz = 2 * d->z - tz;
+            if (fabsf(tx - d->x) + fabsf(tz - d->z) < 8 || !way_there(s, d->x, d->z, tx, tz))
+                continue;
+            d->tx = tx, d->tz = tz, d->going = 1;
+            break;
+        }
+        d->t = d->going ? 0 : 0.5f;
+        return;
+    }
+    float u = d->tx - d->x, v = d->tz - d->z, l = sqrtf(u * u + v * v), go = speed[d->kind] * dt * ease(0.25f + 2 * d->t) * (shy ? 1.5f : 1.0f);
+    d->t += dt;
+    d->step += go;
+    if (fabsf(u) > 2)
+        d->flip = u < 0;
+    if (l <= go) {
+        d->going = 0;
+        d->t = rest[d->kind] * (0.4f + 1.2f * rnd());
+        return;
+    }
+    d->x += go * u / l;
+    d->z += go * v / l;
+}
+
 static void start(flock *f, int kind, int n, float high, float speed)
 {
     float a = 0.5f * (rnd() - 0.5f) + (rnd() < 0.5f ? 0 : 3.14159f), off = (rnd() - 0.5f) * 0.9f * reach_;
@@ -259,12 +383,16 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         life_map = s->map_id;
         life_mode = s->mode;
         memset(flocks, 0, sizeof flocks);
-        leap.on = 0;
+        leap.on = whale.on = 0;
         wait_flock = 4 + 8 * rnd();
         wait_bats = 3 + 6 * rnd();
         wait_leap = 3 + 5 * rnd();
+        wait_whale = 6 + 16 * rnd();
         calm = s->battle ? 0.0f : 1.0f;
         find_homes(s);
+        n_dinos = 0;
+        if (s->mode == CT_SCENE_WORLD && s->life & CT_LIFE_DINOSAURS)
+            find_dinos(s);
     }
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
     int world = s->mode == CT_SCENE_WORLD;
@@ -290,19 +418,30 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         if (dx * f->hx + dz * f->hz > reach_ + 120 || dx * dx + dz * dz > 4 * (reach_ + 120) * (reach_ + 120))
             f->on = 0;
     }
+    for (int k = 0; k < n_dinos && world; k++)
+        dino_step(s, &dinos[k], dt);
     if (world && has & CT_LIFE_LEAPERS) {
         if (leap.on) {
             leap.t += dt;
             leap.on = leap.t < 2.1f;
         } else if ((wait_leap -= dt) < 0) {   /* only out at sea */
             float x = look[0] + (rnd() - 0.5f) * 1.7f * reach_, z = look[2] + (rnd() - 0.6f) * 0.9f * reach_;
-            int sea = 1, W = s->map_w, H = s->map_h, cx = (int)floorf(x / 8), cz = (int)floorf(z / 8);
-            for (int k = 0; k < 49 && sea; k++)
-                sea = s3d_world_class(((cx + 2 * (k % 7 - 3)) % W + W) % W, ((cz + 2 * (k / 7 - 3)) % H + H) % H) == S3D_W_WATER;
             wait_leap = 0.1f;
-            if (sea) {
+            if (open_sea(s, x, z, 3)) {
                 leap.x = x, leap.z = z, leap.t = 0, leap.on = 1, leap.hx = rnd() < 0.5f ? 1 : -1;
                 wait_leap = 5 + 9 * rnd();
+            }
+        }
+        if (whale.on) {
+            whale.t += dt;
+            whale.x += whale.hx * 5 * dt;
+            whale.on = whale.t < WHALE_T;
+        } else if ((wait_whale -= dt) < 0) {
+            float x = look[0] + (rnd() - 0.5f) * 1.5f * reach_, z = look[2] + (rnd() - 0.6f) * 0.8f * reach_, hx = rnd() < 0.5f ? 1.0f : -1.0f;
+            wait_whale = 0.15f;
+            if (open_sea(s, x, z, 3) && open_sea(s, x + hx * 5 * WHALE_T, z, 3)) {
+                whale.x = x, whale.z = z, whale.t = 0, whale.on = 1, whale.hx = hx;
+                wait_whale = 18 + 30 * rnd();
             }
         }
     }
@@ -357,7 +496,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
 #define MAX_Q 2600
 static s3d_drop quads[6 * MAX_Q];
 static int nq;
-enum { Q_DROP = 0, Q_RING = 2, Q_SPARK = 4, Q_HALO = 5, Q_BEAST = 10, Q_SHADE = 11 };
+enum { Q_DROP = 0, Q_SPRAY = 1, Q_RING = 2, Q_SPARK = 4, Q_HALO = 5, Q_BEAST = 10, Q_SHADE = 11, Q_SHADOW = 12 };
 static const float white[3] = {1, 1, 1};
 
 static void quad(int kind, const float p[3], const float a[3], const float c[3], float amt, float size, float seed, const float *col)
@@ -386,6 +525,22 @@ static void stand(const s3d_view *v, int cell, const float p[3], int flip, float
         q[i] = p[i] + c[i];
     }
     picture(cell, q, a, c, amt, col);
+}
+/* One that walks the world map: n cells side by side, and its shadow on the ground. */
+static void walker(const s3d_view *v, const float light[3], int cell, int n, const float foot[3], float size, int flip, float bob)
+{
+    static const float dark[3] = {0, 0, 0};
+    float h = 0.5f * size * (float)art_h[cell], w = 0.5f * size * (float)art_w[cell], ly = light[1] > 0.3f ? light[1] : 0.3f;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < n; k++) {
+            float side = (flip ? -1.0f : 1.0f) * w * (float)(2 * k - n + 1), a[3], c[3], p[3];
+            for (int i = 0; i < 3; i++) {
+                a[i] = (flip ? -w : w) * v->right[i];
+                c[i] = pass ? h * v->up[i] : i == 1 ? 0.0f : -1.1f * h * light[i] / ly;
+                p[i] = foot[i] + side * v->right[i] + c[i] + (i == 1 ? pass ? bob : 0.5f : 0.0f);
+            }
+            picture(cell + k, p, a, c, pass ? 1.0f : 0.42f, pass ? white : dark);
+        }
 }
 /* On the wing: a body, and two wings that beat (beat: how far up, radians). */
 static void fly(int wing, int body, const float p[3], const float go[3], float beat, float size, float amt, const float *col, float bank)
@@ -610,21 +765,96 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
             fly(wing, body, p, go, beat, size, 1, white, bank);
         }
     }
+    for (int k = 0; k < n_dinos && world; k++) {
+        const dino *d = &dinos[k];
+        float p[3] = {look[0] + round_to(d->x, look[0], s->map_w), s3d_world_height(d->x, d->z), look[2] + round_to(d->z, look[2], s->map_h)};
+        if (fabsf(p[0] - look[0]) > reach_ + 60 || fabsf(p[2] - look[2]) > reach_ + 60)
+            continue;
+        static const float stride[3] = {7, 4.5f, 6};
+        int two = d->going && fmodf(d->step, 2 * stride[d->kind]) > stride[d->kind];
+        float hop = d->kind == D_RUNNER && d->going ? 1.6f * fabsf(sinf(3.14159f * d->step / stride[2])) : 0;
+        if (d->kind == D_LONG)
+            walker(v, light, two ? C_LONG_TAIL2 : C_LONG_TAIL, 2, p, 1.15f, d->flip, 0);
+        else
+            walker(v, light, (d->kind == D_HORNED ? C_HORNED : C_RUNNER) + two, 1, p, d->kind == D_HORNED ? 1.1f : 0.85f, d->flip, hop);
+    }
+    if (world && whale.on && s->life & CT_LIFE_DINOSAURS) {   /* a long neck out of the water */
+        float t = whale.t, y = s3d_world_height(whale.x, whale.z), hx = whale.hx, size = 1.25f;
+        float up = -18 + 22 * ease((t - 2) / 2.5f) + 0.8f * sinf(1.9f * t) - 22 * ease((t - 11) / 2.5f), p[3], a[3], c[3];
+        for (int i = 0; i < 3; i++) {
+            a[i] = hx * 0.5f * size * (float)art_w[C_SWIMMER] * v->right[i];
+            c[i] = 0.5f * size * (float)art_h[C_SWIMMER] * v->up[i];
+            p[i] = (i == 0 ? whale.x : i == 1 ? y : whale.z) + up * v->up[i];
+        }
+        quad(Q_SHADOW, (const float[3]){whale.x - 3 * hx, y + 0.5f, whale.z}, (const float[3]){13, 0, 0}, (const float[3]){0, 0, -5}, 0.42f * ease(t / 2) * ease((WHALE_T - t) / 3), 1, 0, white);
+        if (t > 2 && t < 13.6f)
+            picture(C_SWIMMER, p, a, c, 1, white);
+        for (int k = 0; k < 5; k++) {   /* where the neck parts the water */
+            float w = fmodf(t / 2.2f + 0.2f * (float)k, 1), born = t - 2.2f * w, r = 2 + 8 * w;
+            if (born > 3 && born < 12)
+                quad(Q_RING, (const float[3]){whale.x + hx * (3 - 11 * w), y + 0.6f, whale.z}, (const float[3]){r, 0, 0}, (const float[3]){0, 0, -0.6f * r}, 0.5f * (1 - w), r, 0.2f * (float)k, white);
+        }
+    }
+    if (world && whale.on && !(s->life & CT_LIFE_DINOSAURS)) {   /* comes up, clears its blowhole twice, and dives with its tail up */
+        float t = whale.t, y = s3d_world_height(whale.x, whale.z), dive = ease((t - 9.2f) / 3.2f), hx = whale.hx;
+        float up = -11 + 12 * ease((t - 2) / 2) + 0.7f * sinf(1.7f * t) * (1 - dive) - 17 * ease((t - 10.6f) / 2.6f);
+        float a = 0.16f * (1 - ease((t - 2.4f) / 2)) - 0.62f * dive, big = 0.78f;
+        float go[3], over[3];
+        for (int i = 0; i < 3; i++) {
+            go[i] = hx * cosf(a) * v->right[i] + sinf(a) * v->up[i];
+            over[i] = -hx * sinf(a) * v->right[i] + cosf(a) * v->up[i];
+        }
+        float under[3] = {whale.x, y + 0.5f, whale.z};   /* its dark shape in the water */
+        quad(Q_SHADOW, under, (const float[3]){15, 0, 0}, (const float[3]){0, 0, -5}, 0.42f * ease(t / 2) * ease((WHALE_T - t) / 3), 1, 0, white);
+        for (int k = 0; k < 2; k++) {
+            float p[3], c[3], r[3];
+            for (int i = 0; i < 3; i++) {
+                r[i] = 8 * big * go[i];
+                c[i] = 0.5f * (float)art_h[C_WHALE] * big * over[i];
+                p[i] = (i == 1 ? y : under[i]) + up * v->up[i] + (k ? 1.0f : -1.0f) * r[i];
+            }
+            if (t > 2 && t < 13.4f)
+                picture(k ? C_WHALE : C_WHALE_TAIL, p, r, c, 1, white);
+        }
+        for (int k = 0; k < 3; k++) {   /* rings where it comes up and goes down */
+            static const float when[3] = {2.9f, 9.9f, 12.0f};
+            float w = (t - when[k]) / 1.8f, r = 5 + 13 * w, p[3] = {whale.x + hx * (k == 1 ? 7.0f : 0.0f), y + 0.6f, whale.z};
+            if (w > 0 && w < 1)
+                quad(Q_RING, p, (const float[3]){r, 0, 0}, (const float[3]){0, 0, -0.7f * r}, 0.6f * (1 - w), r, 0.2f + 0.3f * (float)k, white);
+        }
+        for (int k = 0; k < 2; k++)
+            for (int j = 0; j < 46; j++) {
+                float own = fmodf(0.618f * (float)j, 1), w = t - (k ? 7.9f : 4.5f) - 0.022f * (float)j, turn = 2.4f * (float)j;
+                if (w < 0 || w > 1.25f)
+                    continue;
+                float high = (26 + 8 * own) * w - 24 * w * w, wide = (1.0f + 3.6f * own) * w;
+                float p[3] = {whale.x + hx * 7 * big + wide * cosf(turn) - hx * 2 * w, y, whale.z + wide * sinf(turn)};
+                if (high < -3)
+                    continue;
+                for (int i = 0; i < 3; i++)   /* (as high as it looks from here) */
+                    p[i] += (up + 4 * big + high) * v->up[i];
+                if (j % 3 == 0) {   /* mist */
+                    float r = 1.1f + 2.4f * w;
+                    quad(Q_SPRAY, p, (const float[3]){r, 0, 0}, (const float[3]){0, r, 0}, 0.55f * (1 - w / 1.25f), r, own, white);
+                } else
+                    quad(Q_DROP, p, (const float[3]){0.4f, 0, 0}, (const float[3]){0, 0.55f, 0}, 0.85f * (1 - 0.6f * w), 0.5f, 0, white);
+            }
+    }
     if (world && leap.on) {   /* out of the water, over, and in again */
         float y = s3d_world_height(leap.x, leap.z), u = leap.t / 1.1f;
         for (int k = 0; k < 2; k++) {
-            float w = leap.t - (k ? 1.05f : 0.0f), r = 2 + 9 * w, p[3] = {leap.x + leap.hx * (k ? 13.0f : -13.0f), y + 0.6f, leap.z};
+            float w = leap.t - (k ? 1.05f : 0.0f), r = 1 + 5 * w, p[3] = {leap.x + leap.hx * (k ? 7.0f : -7.0f), y + 0.6f, leap.z};
             if (w < 0 || w > 1)
                 continue;
             quad(Q_RING, p, (const float[3]){r, 0, 0}, (const float[3]){0, 0, -r}, 0.75f * (1 - w), r, 0.3f + (float)k, white);
             for (int j = 0; j < 7 && w < 0.5f; j++) {
-                float a = 0.9f * (float)j, q[3] = {p[0] + 9 * w * cosf(a), p[1] + 34 * w * (0.5f - w), p[2] + 7 * w * sinf(a)};
-                quad(Q_DROP, q, (const float[3]){0.5f, 0, 0}, (const float[3]){0, 0.7f, 0}, 0.8f, 0.6f, 0, white);
+                float a = 0.9f * (float)j, q[3] = {p[0] + 5 * w * cosf(a), p[1] + 19 * w * (0.5f - w), p[2] + 4 * w * sinf(a)};
+                quad(Q_DROP, q, (const float[3]){0.3f, 0, 0}, (const float[3]){0, 0.42f, 0}, 0.8f, 0.4f, 0, white);
             }
         }
         if (u < 1) {
-            float a = 1.15f * cosf(3.14159f * u), p[3] = {leap.x + leap.hx * (26 * u - 13), y + 9 * sinf(3.14159f * u) - 1.5f, leap.z};
-            float w = 0.36f * (float)art_w[C_LEAPER], h = 0.36f * (float)art_h[C_LEAPER];
+            float a = 1.15f * cosf(3.14159f * u), p[3] = {leap.x + leap.hx * (14 * u - 7), y + 5 * sinf(3.14159f * u) - 0.8f, leap.z};
+            float w = 0.19f * (float)art_w[C_LEAPER], h = 0.19f * (float)art_h[C_LEAPER];
             picture(C_LEAPER, p, (const float[3]){leap.hx * w * cosf(a), w * sinf(a), 0}, (const float[3]){-leap.hx * h * sinf(a), h * cosf(a), 0},
                     ease(8 * u) * ease(8 * (1 - u)), white);
         }

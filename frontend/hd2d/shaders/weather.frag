@@ -19,6 +19,15 @@ in vec3 vWorld;
 flat in vec4 vWhat;
 layout(location = 0) out vec4 oLit;
 
+float noise2(vec2 p)
+{
+    vec2 i = floor(p), f = p - i;
+    vec4 h = fract(sin(vec4(dot(i, vec2(12.9898, 78.233)), dot(i + vec2(1.0, 0.0), vec2(12.9898, 78.233)),
+                            dot(i + vec2(0.0, 1.0), vec2(12.9898, 78.233)), dot(i + 1.0, vec2(12.9898, 78.233)))) * 43758.5453);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
+
 void main()
 {
     int kind = int(vWhat.x + 0.5);
@@ -40,6 +49,16 @@ void main()
         col *= (abs(vUV.x) < 0.10 ? 0.62 : 0.88 + 0.16 * vUV.x) * (0.78 + 0.35 * fract(vWhat.w * 7.0));
     } else {
         a = 1.0 - smoothstep(kind == 0 || kind == 7 ? 0.35 : 0.0, 1.0, r);
+    }
+    if (kind == 8) {             // mist: it thins and thickens, and meets the land softly
+        vec2 q = vUV * vec2(2.2, 1.6) + vWhat.w * vec2(31.0, 17.0);
+        float n = 0.6 * noise2(q + 0.05 * uAir.y) + 0.4 * noise2(q * 2.3 - 0.07 * uAir.y);
+        a = smoothstep(1.0, 0.15, r) * smoothstep(0.12, 0.70, n) * smoothstep(0.0, 12.0, gap);
+    }
+    if (kind == 9) {
+        float glow = (exp(-r * r * 9.0) + 0.35 * exp(-r * r * 2.5)) * (1.0 - smoothstep(0.8, 1.0, r)) * vWhat.y * smoothstep(-0.3, 1.5, gap);
+        oLit = vec4(min(mix(uColor, vec3(1.0), 0.4 * exp(-r * r * 16.0)) * glow, vec3(1.0)) * uAir.x, 0.0);
+        return;
     }
     a *= vWhat.y * (kind == 2 || kind == 3 ? 1.0 : smoothstep(-0.3, 1.5, gap));
     if (a < 0.006)

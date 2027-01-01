@@ -205,14 +205,40 @@ static void distances(int cls)
 
 /* How near each cell of water is to land, for the surf (0-255: 32 px away
    to there). */
-static uint8_t shore_map[WS * WS];
+static uint8_t shore_map[WS * WS][4];
+static float cold_[WS][WS], hot_[WS][WS];   /* snow and ice; lava: each spread over what is near */
+static uint8_t beach[WS][WS];    /* water by the game, mostly sand in the picture */
+static float sea_blue[WS][WS];   /* how blue each cell is: a dull sea hardly moves */
+
+static void spread(float f[WS][WS], int r)
+{
+    static float t[WS][WS];
+    for (int pass = 0; pass < 4; pass++) {
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++) {
+                float sum = 0;
+                for (int k = -r; k <= r; k++)
+                    sum += pass & 1 ? f[cell_y(y + k)][x] : f[y][cell_x(x + k)];
+                t[y][x] = sum / (float)(2 * r + 1);
+            }
+        memcpy(f, t, sizeof t);
+    }
+}
+static uint8_t part(float v, float lo, float hi)
+{
+    v = (v - lo) / (hi - lo);
+    v = v < 0 ? 0 : v > 1 ? 1 : v;
+    return (uint8_t)(255.0f * v * v * (3 - 2 * v));
+}
 
 static void find_shores(void)
 {
+    spread(cold_, 4);
+    spread(hot_, 3);
     static float d[WS][WS];
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
-            d[y][x] = wcls[y][x] == S3D_W_WATER ? 40.0f : 0.0f;
+            d[y][x] = wcls[y][x] != S3D_W_WATER ? 0.0f : beach[y][x] ? 3.0f : 40.0f;
     for (int pass = 0; pass < 5; pass++)
         for (int y = 0; y < gh; y++)
             for (int x = 0; x < gw; x++)
@@ -226,25 +252,63 @@ static void find_shores(void)
     memset(shore_map, 0, sizeof shore_map);
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
-            shore_map[y * WS + x] = d[y][x] >= 32 ? 0 : (uint8_t)(255.0f * (1 - d[y][x] / 32.0f));
+        {
+            float blue = 0;
+            int n = 0;
+            for (int k = 0; k < 49; k++) {
+                int nx = x + k % 7 - 3, ny = y + k / 7 - 3;
+                if (!gwrap && (nx < 0 || ny < 0 || nx >= gw || ny >= gh))
+                    continue;
+                nx = cell_x(nx), ny = cell_y(ny);
+                if (wcls[ny][nx] == S3D_W_WATER)
+                    blue += sea_blue[ny][nx], n++;
+            }
+            blue = n ? (blue / (float)n - 0.045f) / 0.06f : 0;
+            blue = blue < 0 ? 0 : blue > 1 ? 1 : blue;
+            shore_map[y * WS + x][0] = d[y][x] >= 32 ? 0 : (uint8_t)(255.0f * (1 - d[y][x] / 32.0f));
+            shore_map[y * WS + x][2] = part(cold_[y][x], 0.10f, 0.45f);
+            shore_map[y * WS + x][3] = part(hot_[y][x], 0.03f, 0.25f);
+            shore_map[y * WS + x][1] = (uint8_t)(255.0f * (0.15f + 0.85f * blue * blue * (3 - 2 * blue)));
+        }
 }
 
 const uint8_t *s3d_world_shores(void)
 {
-    return shore_map;
+    return shore_map[0];
 }
 
 static void classify(const ct_scene *s)
 {
     static uint8_t water[WS][WS];
     static feat fs[WS][WS];
+    int seas = 0, blues = 0;   /* a grey sea, or one with ice on it? */
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            if (s->cells[y * WS + x].cls == CT_CELL_WATER)
+                seas++, blues += features(s, x, y).blue >= 0.5f;
+    int dull = blues < 0.85f * (float)seas;
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++) {
             const ct_scene_cell *c = &s->cells[y * WS + x];
             feat f = features(s, x, y);
             fs[y][x] = f;
             lum_[y][x] = f.lum;
-            water[y][x] = (c->cls == CT_CELL_WATER && f.blue >= 0.5f) || f.blue >= 0.9f;
+            sea_blue[y][x] = f.b - f.r;
+            cold_[y][x] = f.lum > 0.60f && fabsf(f.r - f.b) < 0.16f && fabsf(f.r - f.g) < 0.10f;
+            hot_[y][x] = f.r > 0.6f && f.g < 0.4f * f.r && f.b < 0.05f;
+            beach[y][x] = f.blue < 0.5f && f.lum > 0.35f;
+            int green = f.g > f.r + 0.016f && f.g > f.b + 0.016f, red = f.r > f.b + 0.02f && f.lum < 0.6f;
+            water[y][x] = (c->cls == CT_CELL_WATER && (f.blue >= 0.5f || (dull && !green && !red))) || (f.blue >= 0.9f && f.lum < 0.5f);   /* (grey seas, and the ice on them) */
+        }
+    /* A dark blue patch by itself is a rock's shade; and a sky has no sea. */
+    static uint8_t was[WS][WS];
+    memcpy(was, water, sizeof was);
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            int n = 0;
+            for (int k = 0; k < 25 && was[y][x]; k++)
+                n += was[cell_y(y + k / 5 - 2)][cell_x(x + k % 5 - 2)];
+            water[y][x] = n > 6 && s->climate != CT_CLIMATE_ENCHANTED;
         }
     /* The same tile elsewhere is the same sea, whatever the game lets pass there. */
     if (s->layer[1].tiles && s->layer[0].tiles) {
@@ -837,8 +901,7 @@ static int emit_cell(const ct_scene *s, s3d_mesh *m, int x, int y)
            later of two equal depths win (a lift would show slivers of the
            back layer on the slopes). */
         if (!tile_empty(s, F, e))
-            bad |= s3d_emit_corners(m, c, pack(F, e, normal == S3D_N_WATER ? S3D_N_UP : normal,
-                                               raised),
+            bad |= s3d_emit_corners(m, c, pack(F, e, normal, raised),
                                     e & 0x4000, e & 0x8000);
     }
     return bad;

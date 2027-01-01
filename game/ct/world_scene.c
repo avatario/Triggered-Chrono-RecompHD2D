@@ -196,8 +196,11 @@ int ct_world_scene(ct_scene *out)
     memset(out->sprite_off, 0, sizeof out->sprite_off);
     out->n_flyers = 0;
     out->lift = 0;
-    static const uint32_t life[8] = {CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_ASH,
-                                     CT_LIFE_PTEROS | CT_LIFE_LEAPERS, CT_LIFE_SNOW, CT_LIFE_FLOCKS, CT_LIFE_SNOW, CT_LIFE_FLOCKS};
+    static const uint32_t life[8] = {CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, 0,
+                                     CT_LIFE_PTEROS | CT_LIFE_LEAPERS | CT_LIFE_DINOSAURS, 0, CT_LIFE_FLOCKS, 0, CT_LIFE_FLOCKS};
+    static const uint8_t climate[8] = {CT_CLIMATE_FAIR, CT_CLIMATE_MISTY, CT_CLIMATE_RUINED, CT_CLIMATE_PRIMEVAL,
+                                       CT_CLIMATE_FROZEN, CT_CLIMATE_ENCHANTED, CT_CLIMATE_FROZEN, CT_CLIMATE_DOOMED};
+    out->climate = climate[map & 7];
     out->life = life[map & 7];
     out->mood = map == 0x1F2 || map == 0x1F4 || map == 0x1F6 ? CT_MOOD_GLOOM : CT_MOOD_DAY;   /* (under a dark sky) */
 

@@ -251,7 +251,8 @@ int s3d_height_at(int x, int z);
    first (m->ni_floor), then the raised ones. Rebuild when the scene's
    map_generation changes. Returns the number of quads, or -1. */
 int s3d_build_world(const ct_scene *s, s3d_mesh *m);
-const uint8_t *s3d_world_shores(void);   /* its cells' nearness to the shore, 256 x 256 */
+const uint8_t *s3d_world_shores(void);   /* its cells, 256 x 256, RGBA: how near the shore,
+                                           how lively the water is, how frozen it is there, how near fire */
 
 /* What s3d_build_world made of each cell, for tests and the docs. */
 enum { S3D_W_FLOOR, S3D_W_WATER, S3D_W_SHORE, S3D_W_FOREST, S3D_W_MOUNTAIN, S3D_W_FLAT };

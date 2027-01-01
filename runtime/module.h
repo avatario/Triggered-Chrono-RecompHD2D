@@ -232,7 +232,13 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_FISH = 1 << 10, CT_LIFE_LEAPERS = 1 << 11,   /* in pools; out at sea */
        CT_LIFE_LEAVES = 1 << 12, CT_LIFE_RED_LEAVES = 1 << 13, CT_LIFE_DUST = 1 << 14,
        CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
-       CT_LIFE_STORM = 1 << 17 };      /* lightning, far off */
+       CT_LIFE_STORM = 1 << 17,        /* lightning, far off */
+       CT_LIFE_DINOSAURS = 1 << 18 };  /* large and small, over open land; one at sea */
+
+/* The air over a world map: how each age feels. Where it is frozen or hot the
+   view sees for itself. */
+enum { CT_CLIMATE_NONE, CT_CLIMATE_FAIR, CT_CLIMATE_MISTY, CT_CLIMATE_RUINED, CT_CLIMATE_PRIMEVAL,
+       CT_CLIMATE_FROZEN, CT_CLIMATE_ENCHANTED, CT_CLIMATE_DOOMED };
 
 #define CT_SCENE_MAX_FLYERS 4
 typedef struct {
@@ -286,6 +292,7 @@ typedef struct {
     uint8_t n_flyers;
     uint8_t flyer[CT_SCENE_MAX_FLYERS];   /* index in object[] */
     float lift;              /* how far up they are: 0 on the ground, 1 up */
+    uint8_t climate;         /* CT_CLIMATE_*, over a world map */
 } ct_scene;
 
 /* Module export (optional): describe this frame's scene. Returns 0 with

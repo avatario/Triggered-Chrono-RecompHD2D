@@ -1801,7 +1801,7 @@ static int s3d_init(void)
                               GL_UNSIGNED_SHORT, GL_NEAREST);
     g.s3.t_back = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_R16UI, GL_RED_INTEGER,
                            GL_UNSIGNED_SHORT, GL_NEAREST);
-    g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+    g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     int rows;
     s3d_plain_map(&rows);
     /* (and the map's flames under them, scene3d_flames.h: 16 a row) */
@@ -2542,7 +2542,7 @@ static void weather_wind(const ct_scene *sc)
     }
 }
 
-typedef struct { int kind, n; float size, amt, col[3], v[3], high; } weather_what;
+typedef struct { int kind, n; float size, amt, col[3], v[3], high; int where; } weather_what;
 static void weather_draw(const weather_what *w, int slot, const float *at, const float reach[2])
 {
     int P = P3_WEATHER;
@@ -2554,6 +2554,7 @@ static void weather_draw(const weather_what *w, int slot, const float *at, const
     p_glUniform3f(U(P, "uBoxSize"), box[0], box[1], box[2]);
     p_glUniform3f(U(P, "uGone"), carried[slot][0], carried[slot][1], carried[slot][2]);
     p_glUniform3f(U(P, "uBlow"), w->v[0], w->v[1], w->v[2]);
+    p_glUniform1i(U(P, "uWhere"), w->where);
     p_glUniform3f(U(P, "uColor"), w->col[0], w->col[1], w->col[2]);
     p_glDrawArrays(GL_TRIANGLES, 0, 6 * w->n);
 }
@@ -2609,6 +2610,40 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
         w[n++] = (weather_what){1, (int)(5200 * rain), 0.40f, 0.62f * amt, {0.70f, 0.80f, 0.90f}, {vx, -430, 24}, 230};
         w[n++] = (weather_what){2, (int)(600 * rain), 1.2f, 0.55f * amt, {0.78f, 0.86f, 0.94f}, {vx, -430, 24}, 230};
         w[n++] = (weather_what){3, (int)(5 * 520 * rain), 0.55f, 0.85f * amt, {0.82f, 0.89f, 0.96f}, {vx, -430, 24}, 230};
+    }
+    if (!field && weather_on()) {   /* each age's own air (where: 1 over frozen land, 2 near fire) */
+        float t = (float)(g.frame % 360000u) / 60.0f, gust = clampf(0.75f * sinf(0.23f * t) + 0.45f * sinf(0.61f * t + 2) + 0.2f * sinf(1.9f * t) - 0.25f, 0, 1);
+        int c_ = sc->climate;
+        if (c_ == CT_CLIMATE_RUINED) {
+            w[n++] = (weather_what){0, 2200, 0.72f, (0.42f + 0.33f * gust) * amt, {0.74f, 0.62f, 0.54f}, {34 + 190 * gust, -9, 10 + 26 * gust}, 150, 0};
+            w[n++] = (weather_what){6, 1100, 1.05f, 0.75f * amt, {0.68f, 0.64f, 0.63f}, {20 + 60 * gust, -8, 6}, 150, 0};
+            w[n++] = (weather_what){8, 30, 66, (0.24f + 0.26f * gust) * amt, {0.52f, 0.40f, 0.35f}, {26 + 60 * gust, 0, 5}, 40, 0};
+        } else if (c_ != CT_CLIMATE_NONE && c_ != CT_CLIMATE_ENCHANTED) {
+            int deep = c_ == CT_CLIMATE_FROZEN;   /* (snow wherever the land is white, in any age) */
+            float wx = deep ? 12 + 165 * gust : 8 + 20 * gust;
+            w[n++] = (weather_what){0, deep ? 2600 : 1700, 0.85f, 0.85f * amt, {0.95f, 0.97f, 1}, {wx, -19 - 16 * gust, 4 + 0.15f * wx}, 170, 1};
+            w[n++] = (weather_what){7, deep ? 1300 : 800, 0.8f, 0.8f * amt, {0.93f, 0.96f, 1}, {0.8f * wx, -7, 3}, 150, 1};
+            if (deep)
+                w[n++] = (weather_what){8, 24, 58, (0.10f + 0.28f * gust) * amt, {0.80f, 0.86f, 0.93f}, {16 + 90 * gust, 0, 6}, 40, 1};
+        }
+        if (c_ == CT_CLIMATE_FAIR) {
+            w[n++] = (weather_what){5, 420, 0.95f, 0.75f * amt, {1, 0.98f, 0.90f}, {9 + 12 * gust, 1.2f, 2}, 90, 3};
+            w[n++] = (weather_what){4, 34, 1.7f, amt, {0.58f, 0.74f, 0.28f}, {16 + 14 * gust, -12, 5}, 120, 3};
+        } else if (c_ == CT_CLIMATE_MISTY) {
+            w[n++] = (weather_what){8, 36, 72, 0.42f * amt, {0.74f, 0.80f, 0.84f}, {7, 0, 1.5f}, 34, 3};
+            w[n++] = (weather_what){4, 46, 1.8f, amt, {0.86f, 0.52f, 0.18f}, {14 + 12 * gust, -13, 4}, 120, 3};
+        } else if (c_ == CT_CLIMATE_PRIMEVAL) {
+            w[n++] = (weather_what){5, 520, 1.0f, 0.80f * amt, {0.96f, 0.97f, 0.60f}, {4, 1.0f, 1.5f}, 80, 3};
+            w[n++] = (weather_what){8, 24, 62, 0.26f * amt, {0.86f, 0.90f, 0.78f}, {4, 0, 1}, 40, 3};
+            w[n++] = (weather_what){9, 900, 1.2f, amt, {1, 0.46f, 0.12f}, {5, 15, 2}, 110, 2};
+            w[n++] = (weather_what){6, 300, 0.9f, 0.6f * amt, {0.24f, 0.20f, 0.20f}, {7, 9, 2}, 130, 2};
+        } else if (c_ == CT_CLIMATE_ENCHANTED) {
+            w[n++] = (weather_what){9, 260, 1.5f, 0.85f * amt, {1, 0.80f, 0.35f}, {2, 5, 1}, 110, 0};
+            w[n++] = (weather_what){9, 120, 1.3f, 0.7f * amt, {0.50f, 0.82f, 1}, {-2, 7, 1}, 110, 0};
+        } else if (c_ == CT_CLIMATE_DOOMED) {
+            w[n++] = (weather_what){9, 420, 1.3f, amt, {1, 0.36f, 0.10f}, {12 + 20 * gust, 12, 4}, 120, 0};
+            w[n++] = (weather_what){6, 900, 1.1f, 0.75f * amt, {0.30f, 0.24f, 0.24f}, {16 + 24 * gust, -6, 5}, 150, 0};
+        }
     }
     uint32_t life = user_life && g.s3.life > 0 ? sc->life : 0;
     if (life & (CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES)) {
@@ -2793,7 +2828,7 @@ static void s3d_update(const ct_scene *sc)
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 16, rows, GL_RED_INTEGER, GL_UNSIGNED_INT, bare);
         } else {
             bind_tex(0, g.s3.t_shore);
-            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_RED,
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_RGBA,
                               GL_UNSIGNED_BYTE, s3d_world_shores());
         }
         g.s3.map_ni_floor = g.s3.map.ni_floor;
@@ -3594,6 +3629,54 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         prof_mark("s3d_rays");
     }
 
+    /* The water and the light in the air, over it all (its depth read, not written). */
+    int alive = user_life && g.s3.life > 0 && sc->life, n_air = 0;
+    weather_what air[8];
+    if (!world)
+        weather_wind(sc);
+    if (a > 0.02f)
+        n_air = weather_list(sc, a, air);
+    if (alive) {
+        float side = dist * tanf(fovy * 0.5f) * aspect * 1.25f;
+        for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
+            s3d_life_step(sc, at, side, rain_amt, world ? NULL : room_at);
+    }
+    for (int set = 0; set < 2; set++) {
+        if (set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
+            continue;
+        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        int n;
+        const s3d_drop *q = set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
+        if (n) {
+            int P = P3_DROPS;
+            p_glUseProgram(g.prog[P]);
+            p_glUniform1i(U(P, "uDepth"), 0);
+            p_glUniform1i(U(P, "uShadowMap"), 2);
+            bind_tex(0, g.s3.t_depth);
+            bind_tex(2, g.s3.t_shadow);
+            p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
+            p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
+            p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
+            p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
+            p_glUniform4f(U(P, "uProj"), dist * 0.15f, dist * 5.0f, 1.0f / (float)rw, 1.0f / (float)rh);
+            s3d_light_uniforms(P, sc, world, a);
+            p_glUniform4f(U(P, "uAir"), bright, (float)(g.frame % 36000u) / 60.0f, 0.45f * s->shadow * a, 0.0f);
+            p_glUniform3f(U(P, "uLightDir"), L[0], L[1], L[2]);
+            p_glUniform1i(U(P, "uLife"), 1);
+            bind_tex(1, g.s3.t_life);
+            p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo_lit);
+            p_glViewport(0, 0, rw, rh);
+            p_glEnable(GL_BLEND);
+            p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            p_glBindVertexArray(g.s3.drops_vao);
+            p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
+            p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof *q * (size_t)n), q, GL_STREAM_DRAW);
+            p_glDrawArrays(GL_TRIANGLES, 0, n);
+            p_glBindVertexArray(g.vao);
+            p_glDisable(GL_BLEND);
+            prof_mark("s3d_drops");
+        }
+    }
     /* The world map's sky: clouds, what flies, its shadows, the sun's beams. */
     if (world && a > 0.02f) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
@@ -3644,55 +3727,6 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glDisable(GL_BLEND);
         prof_mark("s3d_sky");
     }
-
-    /* The water and the light in the air, over it all (its depth read, not written). */
-    int alive = user_life && g.s3.life > 0 && sc->life, n_air = 0;
-    weather_what air[8];
-    if (!world)
-        weather_wind(sc);
-    if (a > 0.02f)
-        n_air = weather_list(sc, a, air);
-    if (alive) {
-        float side = dist * tanf(fovy * 0.5f) * aspect * 1.25f;
-        for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
-            s3d_life_step(sc, at, side, rain_amt, world ? NULL : room_at);
-    }
-    for (int set = 0; set < 2; set++) {
-        if (set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
-            continue;
-        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
-        int n;
-        const s3d_drop *q = set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
-        if (n) {
-            int P = P3_DROPS;
-            p_glUseProgram(g.prog[P]);
-            p_glUniform1i(U(P, "uDepth"), 0);
-            p_glUniform1i(U(P, "uShadowMap"), 2);
-            bind_tex(0, g.s3.t_depth);
-            bind_tex(2, g.s3.t_shadow);
-            p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
-            p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
-            p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
-            p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
-            p_glUniform4f(U(P, "uProj"), dist * 0.15f, dist * 5.0f, 1.0f / (float)rw, 1.0f / (float)rh);
-            s3d_light_uniforms(P, sc, world, a);
-            p_glUniform4f(U(P, "uAir"), bright, (float)(g.frame % 36000u) / 60.0f, 0.45f * s->shadow * a, 0.0f);
-            p_glUniform3f(U(P, "uLightDir"), L[0], L[1], L[2]);
-            p_glUniform1i(U(P, "uLife"), 1);
-            bind_tex(1, g.s3.t_life);
-            p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo_lit);
-            p_glViewport(0, 0, rw, rh);
-            p_glEnable(GL_BLEND);
-            p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-            p_glBindVertexArray(g.s3.drops_vao);
-            p_glBindBuffer(GL_ARRAY_BUFFER, g.s3.drops_vbo);
-            p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof *q * (size_t)n), q, GL_STREAM_DRAW);
-            p_glDrawArrays(GL_TRIANGLES, 0, n);
-            p_glBindVertexArray(g.vao);
-            p_glDisable(GL_BLEND);
-            prof_mark("s3d_drops");
-        }
-    }
     if (n_air) {   /* (no buffers: weather.vert makes them) */
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         int P = P3_WEATHER;
@@ -3706,7 +3740,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P, "uMat"), 3);
         bind_tex(3, g.s3.t_mat);
         p_glUniform1f(U(P, "uLand"), falling(sc) ? 1.0f : 0.0f);
-        bind_tex(1, g.s3.t_flow);
+        bind_tex(1, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
         p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
         p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
@@ -3726,12 +3760,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glDisable(GL_BLEND);
         prof_mark("s3d_weather");
     }
-    float S[3], struck = world || !weather_on() ? 0.0f : lightning(sc->life & CT_LIFE_STORM ? 1.0f : rain_amt, S) * a;
+    float S[3], struck = !weather_on() ? 0.0f : world ? sc->climate == CT_CLIMATE_RUINED ? lightning(0.8f, S) * a : 0.0f
+                                                          : lightning(sc->life & CT_LIFE_STORM ? 1.0f : rain_amt, S) * a;
     if (struck > 0.0f) {   /* the shadow map again, from where it strikes: nothing after this needs the sun's */
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         float smvp[16];
         v3_norm(S);
-        shadow_matrix(smvp, S, at, R, far_);
+        shadow_matrix(smvp, S, world ? mid : at, R, far_);
         p_glEnable(GL_DEPTH_TEST);
         p_glDepthFunc(GL_LESS);
         p_glDepthMask(1);
@@ -3895,8 +3930,8 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     g.focus_y += (focus_target - g.focus_y) * 0.08f;
     /* Menus and full-screen text: ease the scene effects off. */
     float scene_amt = ui_frac > 0.3f ? 0.0f : ui_frac > 0.15f ? (0.3f - ui_frac) / 0.15f : 1.0f;
-    /* (a room's fog or clouds on the third layer are no menu) */
-    if (want3 && fog_mode && ui_mode != 2)
+    /* (a room's fog or clouds on the third layer are no menu, nor the haze over a world map) */
+    if (want3 && (fog_mode || sc->mode == CT_SCENE_WORLD) && ui_mode != 2)
         scene_amt = 1.0f;
     if (st && st->mode == 7)
         ui_z = -1;

@@ -5,6 +5,7 @@
 // leaf is worked out here from its number. They fill a box about the place
 // looked at, and what leaves it on one side comes in on the other.
 uniform mat4 uMVP;
+uniform int uWhere;              // over a world map: 1: where it is frozen, 2: near fire, 3: where it is not frozen
 uniform float uLand;            // 0: there is no map from above to land on
 uniform vec3 uBox, uBoxSize;     // the middle of its floor; how large it is, px
 uniform vec3 uGone, uBlow;       // how far the air has carried them, and how fast it does, px a second
@@ -110,6 +111,17 @@ void main()
                 p.y += deep;
                 amt *= 1.0 - smoothstep(0.2, 1.1, since);
             }
+        }
+        if (kind == 8) {         // a bank of mist, low over the land
+            p.y = low.y + 24.0 + 10.0 + 12.0 * r.y;
+            size = uKind.z * (0.7 + 0.6 * s.x);
+            amt = uKind.w * e.x * e.z * (0.6 + 0.4 * sin(t * (0.1 + 0.1 * s.y) + 6.28 * s.z));
+            c *= 0.42;
+        } else if (kind == 9)    // it glows, and flickers
+            amt *= 0.65 + 0.35 * sin(t * (3.0 + 5.0 * s.z) + 6.28 * s.y);
+        if (uWhere > 0) {
+            vec2 there = texture(uWet, p.xz / 2048.0).ba;
+            amt *= uWhere == 1 ? there.x : uWhere == 2 ? there.y : 1.0 - there.x;
         }
         if ((kind == 0 || kind == 7) && length(v) > 110.0) {   // a gust: drawn out along its way
             vec3 way = normalize(v);

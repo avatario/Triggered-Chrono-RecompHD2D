@@ -921,15 +921,18 @@ void main()
         vec2 q = vWorld.xz - 9.0 * cell - 2.5 - 4.0 * vec2(h2, fract(h * 37.3));
         float tw = pow(max(sin(uTime * 1.7 + h * 40.0), 0.0), 24.0) * step(0.55, fract(h * 7.31));
         tw *= 1.4 * exp(-dot(q * vec2(0.8, 1.3), q * vec2(0.8, 1.3)));
-        lit += vec3(0.22, 0.26, 0.3) * tw * shade * 0.4;
+        lit += vec3(0.22, 0.26, 0.3) * tw * shade * 0.4 * (obj ? 1.0 : texture(uFlow, mod(vWorld.xz, vec2(1536.0, 1024.0)) / 2048.0).g);
     }
 #endif
 #ifndef MODEL
 #ifdef WORLD_MAP
     if (ni == 7) {
-        lit = waterLit(col, lit, shade, L, 5.0);
+        vec2 sea = obj ? vec2(0.0, 1.0) : texture(uFlow, mod(vWorld.xz, vec2(1536.0, 1024.0)) / 2048.0).rg;   // the shore, how lively
+        sea.y *= obj ? 1.0 : (1.0 - smoothstep(0.50, 0.62, dot(col, vec3(0.3, 0.6, 0.1)))) * (1.0 - smoothstep(0.04, 0.12, col.r - col.b));   // (not ice, a bridge)
+        vec3 wet = waterLit(col, lit, shade, L, 5.0);
         if (!obj)   // surf along the coast
-            lit = foamLit(lit, shade, 0.0, texture(uFlow, vWorld.xz / 2048.0).r);
+            wet = foamLit(wet, shade, 0.0, sea.x);
+        lit = mix(lit, wet, sea.y);
     }
 #else
     vec4 w = vec4(0.5, 0.5, 0.0, 1.0);
