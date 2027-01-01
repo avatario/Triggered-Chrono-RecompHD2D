@@ -410,6 +410,96 @@ int s3d_rooms(const ct_scene *s, uint8_t *label)
     return rooms > 1 || spare ? rooms : 0;
 }
 
+const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
+{
+    enum { S = 8 * CT_SCENE_STRIDE, T_ = S / 8 };
+    static uint8_t out[S * S * 4], is[S][S];   /* 0 something, 1 dark, 2 the void */
+    static int todo[S * S];
+    static float near_[2][T_][T_];
+    uint16_t vc;
+    if (!s->cells || !s3d_void_color(s, &vc) || s->map_w * 16 > S || s->map_h * 16 > S)
+        return NULL;
+    int W = 16 * s->map_w, H = 16 * s->map_h, n = 0;
+    memset(is, 2, sizeof is);
+    for (int y = 0; y < H / 16; y++)
+        for (int x = 0; x < W / 16; x++)
+            for (int q = 0; q < 4; q++) {
+                int X = 16 * x + 8 * (q & 1), Y = 16 * y + 8 * (q >> 1), dark = 0;
+                for (int k = 0; k < 64; k++) {
+                    int v_ = 1;
+                    for (int l = 0; l < 2; l++) {
+                        const ct_scene_layer *L = layer_of(s, l);
+                        if (!L || L->bpp != 4)
+                            continue;
+                        uint16_t e = entry_at(L, x, y, q);
+                        int u = e & 0x4000 ? k & 7 : 7 - (k & 7), v = e & 0x8000 ? 7 - (k >> 3) : k >> 3;
+                        uint32_t a = tile_addr(L, e) + (uint32_t)v;
+                        unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> u, w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> u;
+                        unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+                        if (!c)
+                            continue;
+                        v_ = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] == vc;
+                        break;
+                    }
+                    is[Y + (k >> 3)][X + (k & 7)] = (uint8_t)v_;
+                    dark += v_;
+                }
+                if (dark == 64)
+                    for (int k = 0; k < 64; k++) {
+                        is[Y + (k >> 3)][X + (k & 7)] = 2;
+                        if ((k & 7) % 7 == 0 || (k >> 3) % 7 == 0)
+                            todo[n++] = (Y + (k >> 3)) * S + X + (k & 7);
+                    }
+            }
+    int open = n;
+    while (n) {   /* on into the tiles beside it */
+        int at = todo[--n], x = at % S, y = at / S;
+        for (int k = 0; k < 4; k++) {
+            int u = x + (k == 0) - (k == 1), v = y + (k == 2) - (k == 3);
+            if (u >= 0 && v >= 0 && u < W && v < H && is[v][u] == 1)
+                is[v][u] = 2, todo[n++] = v * S + u;
+        }
+    }
+    if (!open)
+        return NULL;
+    for (int y = 0; y < T_; y++)
+        for (int x = 0; x < T_; x++)
+            near_[0][y][x] = is[8 * y + 4][8 * x + 4] != 2;
+    for (int pass = 0; pass < 6; pass++)
+        for (int y = 0; y < T_; y++)
+            for (int x = 0; x < T_; x++) {
+                float m = 0;
+                for (int k = -2; k <= 2; k++) {
+                    int u = pass & 1 ? x : x + k, v = pass & 1 ? y + k : y;
+                    m += u < 0 || v < 0 || u >= T_ || v >= T_ ? 0 : near_[pass & 1][v][u];
+                }
+                near_[!(pass & 1)][y][x] = m / 5;
+            }
+    float sum[3] = {0}, count = 0.01f;
+    for (int y = 0; y < S; y++)
+        for (int x = 0; x < S; x++) {
+            uint8_t *o = &out[4 * (y * S + x)];
+            int tx = x >> 3, ty = y >> 3, tu = tx + 1 < T_ ? tx + 1 : tx, tv = ty + 1 < T_ ? ty + 1 : ty;
+            float fx = (float)(x & 7) / 8, fy = (float)(y & 7) / 8;
+            float a = near_[0][ty][tx] * (1 - fx) + near_[0][ty][tu] * fx, b = near_[0][tv][tx] * (1 - fx) + near_[0][tv][tu] * fx;
+            o[0] = is[y][x] == 2 ? 0 : 255;
+            o[1] = is[y][x] == 2 ? 255 : 0;
+            o[2] = (uint8_t)(255 * fminf(1.6f * (a * (1 - fy) + b * fy), 1));
+            o[3] = 255;
+            if (x % 7 == 3 && y % 7 == 3 && !is[y][x]) {
+                int c = s3d_color_at(s, x, y);
+                if (c >= 0) {
+                    for (int k = 0; k < 3; k++)
+                        sum[k] += (float)(c >> (5 * k) & 31) / 31.0f;
+                    count++;
+                }
+            }
+        }
+    for (int k = 0; k < 3; k++)
+        stone[k] = sum[k] / count;
+    return out;
+}
+
 int s3d_off_floor(const ct_scene *s, int x, int y)
 {
     uint16_t vc;
@@ -2004,6 +2094,112 @@ int s3d_wall_corner(const ct_scene *s, int k, float at[3])
     return 0;
 }
 #include "scene3d_flames.h"
+
+int s3d_wear(const ct_scene *s, int bloody, float out[][5], int max)
+{
+    int n = 0;
+    for (int k = 0; k < s->n_wear && n < max; k++, n++) {
+        const ct_scene_wear *w = &s->wear[k];
+        float a[5] = {w->x, w->y, w->reach, w->kind, 0.37f * (float)k};
+        memcpy(out[n], a, sizeof a);
+    }
+    uint32_t r = s->map_id * 2654435761u + 77u;
+    for (int go = 0; go < 400 && n < max && s->cells && s->map_w > 4 && s->map_h > 4; go++) {
+        r = r * 1664525u + 1013904223u;
+        int x = 2 + (int)((r >> 9) % (uint32_t)(s->map_w - 4)), y = 2 + (int)((r >> 20) % (uint32_t)(s->map_h - 4)), room = 1;
+        for (int i = -1; i <= 1 && room; i++) {
+            int sum = 0;
+            for (int q = 0; q < 8; q++) {
+                int c = s3d_color_at(s, 16 * (x + i) + (q * 5 + 1) % 16, 16 * y + 2 * q);
+                sum += c < 0 ? 0 : (c & 31) + (c >> 5 & 31) + (c >> 10 & 31);
+            }
+            room = s->cells[y * CT_SCENE_MAX_CELLS + x + i].cls == CT_CELL_FLOOR && sum > 8 * 9;
+        }
+        float X = 16.0f * (float)x + 8, Y = 16.0f * (float)y + 8;
+        for (int k = 0; k < n && room; k++)
+            room = hypotf(out[k][0] - X, out[k][1] - Y) > 88 + (out[k][3] == CT_WEAR_FLOOD ? out[k][2] : 0);
+        if (!room)
+            continue;
+        int blood = bloody && n % 4 == 1;
+        float a[5] = {X, Y, blood ? 11.0f + (float)(r >> 28) * 0.6f : 15.0f + (float)(r >> 28), blood ? CT_WEAR_BLOOD : CT_WEAR_BROKEN, (float)(r >> 24) / 256.0f};
+        memcpy(out[n++], a, sizeof a);
+    }
+    return n;
+}
+
+static float torches[24][3];
+static int n_torches;
+void s3d_no_torches(void) { n_torches = 0; }
+int s3d_torch(int k, float at[3])
+{
+    if (k < 0 || k >= n_torches)
+        return 0;
+    memcpy(at, torches[k], sizeof torches[k]);
+    return 1;
+}
+static int torch_wall(const ct_scene *s, int l, int x, int y)   /* tile (x, y), the flame's: bare wall about it */
+{
+    const spot *p = &spots[l][y][x];
+    for (int j = -2; j <= 2; j++)
+        for (int i = -1; i <= 1; i++) {
+            const spot *q = &spots[l][y + j][x + i];
+            if (q->kind != 'f' || q->z != p->z || q->loose)
+                return 0;
+        }
+    int dark = 0, n = 0, bright = 0;
+    float sum = 0, sq = 0, by_row = 0;
+    for (int v = -14; v < 20; v += 3) {
+        float row = 0;
+        for (int u = -9; u <= 9; u += 3) {
+            float c[3], m = 0;
+            for (int q = 0; q < 2; q++) {
+                const ct_scene_layer *L = layer_of(s, q);
+                if (L && L->bpp == 4 && map_pixel(s, L, 8 * x + 4 + u, 8 * y + v, c)) {
+                    m = 0.3f * c[0] + 0.55f * c[1] + 0.15f * c[2];
+                    break;
+                }
+            }
+            dark += m < 0.035f;
+            sum += m, sq += m * m, row += m;
+            n++;
+            bright += m > 0.80f;   /* (a window, a lamp, a picture) */
+        }
+        by_row += row * row / 7;
+    }
+    sum /= (float)n;
+    if (by_row / (float)n - sum * sum > 0.42f * (sq / (float)n - sum * sum))   /* (bands right across: steps) */
+        return 0;
+    return bright < 2 && dark * 2 < n && sq / (float)n - sum * sum < 0.05f;
+}
+int s3d_find_torches(const ct_scene *s)
+{
+    n_torches = 0;
+    if (!shaped || have_terrain || s->mode != CT_SCENE_FIELD)
+        return 0;
+    for (int y = 3; y < 2 * s->map_h - 4; y++)
+        for (int x = 2; x < 2 * s->map_w - 2 && n_torches < 24; x++)
+            for (int l = 0; l < 2; l++) {
+                const spot *p = &spots[l][y][x];
+                if (p->kind != 'f' || p->loose || p->h < 22 || p->h > 34)
+                    continue;
+                int cy = (p->z + 6) >> 4;
+                if (cy < 1 || cy >= s->map_h || s->cells[cy * CT_SCENE_MAX_CELLS + (x >> 1)].cls != CT_CELL_FLOOR || !torch_wall(s, l, x, y))
+                    continue;
+                float X = 8.0f * (float)x + 4, near_ = 1e9f;
+                for (int k = 0; k < n_torches; k++)
+                    near_ = fminf(near_, hypotf(torches[k][0] - X, torches[k][2] - (float)p->z));
+                for (int k = 0; k < s->n_lamps; k++)
+                    near_ = fminf(near_, hypotf((float)s->lamp[k].x - X, (float)(s->lamp[k].y + p->h - p->z)));
+                for (int k = 0; k < s->n_lights; k++)
+                    near_ = fminf(near_, hypotf((float)s->light[k].x - X, (float)(s->light[k].y - p->z)));
+                if (near_ < 92)
+                    continue;
+                float *t = torches[n_torches++];
+                t[0] = X, t[1] = (float)p->h + 4, t[2] = (float)p->z + 3.5f;
+                break;
+            }
+    return n_torches;
+}
 
 /* The molten sea and the sky over it go on past the map's sides, and under
    its lower edge: as they are there, mirrored to and fro. */

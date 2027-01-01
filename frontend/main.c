@@ -180,6 +180,7 @@
 #endif
 
 #include <SDL.h>
+#include "acoustics.h"
 #include "prefpath.h"
 
 #include "actions.h"  /* port: back buttons, quick save / load, fast-forward */
@@ -2333,6 +2334,9 @@ static int get_hd_size(void *u) { (void)u; return hd_text_size; }
 static void set_hd_size(void *u, int v) { (void)u; hdtext_set_size(hd_text_size = v); }
 
 /* Audio */
+static int place_echo = 1;   /* port: acoustics.h, in the 3D view */
+static int get_echo(void *u) { (void)u; return place_echo; }
+static void set_echo(void *u, int v) { (void)u; place_echo = v; }
 static int get_volume(void *u) { (void)u; return volume; }
 static void set_volume(void *u, int v) { (void)u; volume = v; }
 static int get_mute_unfocused(void *u) { (void)u; return mute_unfocused; }
@@ -2632,6 +2636,10 @@ static void register_settings(void)
                                  .type = SETTING_INT, .min = 0, .max = 100, .step = 5,
                                  .format = "%d%%", .get = get_volume, .set = set_volume,
                                  .help = "The game's sound."});
+    settings_register(&(setting){.key = "place_echo", .label = "Sound of the place", .category = "Audio",
+                                 .type = SETTING_BOOL, .get = get_echo, .set = set_echo, .enabled = on_3d,
+                                 .help = "In the 3D view: halls and caves echo, showers and thunder are "
+                                         "heard, duller from indoors."});
     settings_register(&(setting){.key = "mute_unfocused", .label = "Mute in the background",
                                  .category = "Audio", .type = SETTING_BOOL,
                                  .get = get_mute_unfocused, .set = set_mute_unfocused,
@@ -3055,6 +3063,13 @@ static void music_frame(long f)
     sched_set_voice_mute(music_replacing() ? 0xFF : 0, h ? h->sfx_voices_aram : -1);
 }
 
+static void place_sound(void)
+{
+    acoustics_place p = {0};
+    p.on = place_echo && hd2d_sound(&p.kind, &p.rain, &p.walls, &p.flash);
+    acoustics_set(&p);
+}
+
 /* This frame's DSP output through the resampler into the SDL queue, with
    rate control toward AUDIO_TARGET. */
 static void queue_audio(long f)
@@ -3072,7 +3087,7 @@ static void queue_audio(long f)
     rs_set_adjust(&rs, adjust);
     int n_out = rs_process(&rs, in, n_in, out, 8192);
     if (n_out > 0)
-        music_mix(out, n_out);   /* port: audio packs */
+        music_mix(out, n_out), place_sound(), acoustics_mix(out, n_out);   /* port: audio packs; the place's echo */
     if (log_audio)
         fprintf(stderr, "ct_sdl: frame %ld audio queued %u avg %.0f rate x%.4f in %d out %d%s\n",
                 f, level, level_avg, adjust, n_in, n_out, playing && !level ? " UNDERRUN" : "");

@@ -419,6 +419,11 @@ float shaftAt(vec3 p, float time)
 uniform vec4 uWin[8];
 uniform float uWinZ[8];
 uniform vec3 uBeam, uBeamCol;
+uniform vec4 uStone;             // floors of hewn stone, masonry below the edges (uFlow), a dungeon: 0-1
+uniform vec3 uMasonry, uHaze;
+uniform vec2 uMapSize;
+uniform int uWorn;               // places the years have been hard on: x, y, reach; 1 water, 2 broken, 3 blood, a seed
+uniform vec3 uWear[8], uWearHow[8];
 uniform vec4 uPuddle;            // how wet the ground is, rain now, 0, how much it is night
 float beamAt(vec3 p)
 {
@@ -701,6 +706,222 @@ uniform vec4 uWindow;            // a stage: the window that lights it and the f
 uniform float uSun;              // how bright it is
 uniform vec4 uYard;              // the ground before something tall at night: its middle, its far edge, how much; time
 uniform float uWarm;             // cold stone takes a fire's color, this much
+#if !defined(WORLD_MAP) && !defined(MODEL)
+// The storeys below, far down: roofs of their own height each, the gaps between.
+float storey(vec2 m)
+{
+    vec2 c = floor(m / vec2(46.0, 38.0)), f = m - c * vec2(46.0, 38.0);
+    float h = hash2(c + 5.0), yard = step(0.34, h);
+    float low = mix(190.0, 74.0 + 70.0 * fract(h * 7.3), yard);
+    // (battlements along its south edge)
+    return low - 5.0 * yard * step(33.0, f.y) * step(4.0, mod(f.x, 8.0));
+}
+// What is seen past a room's edge: the sight line goes on down from p, to the
+// masonry the room stands on or into the mist between. a: how much there is.
+vec4 belowAt(vec3 p)
+{
+    vec3 d = normalize(p - uEye);
+    vec2 by = texture(uFlow, vec2(p.x, p.z - p.y) / 1024.0).gb;
+    if (by.x < 0.5)
+        return vec4(0.0);
+    vec3 dark = uMasonry * 0.10 + uHaze * 0.10, c = dark;
+    float far_ = 96.0, step_ = 1.5, t = 0.0, hit = -1.0;
+    for (int k = 0; k < 40; k++) {
+        t += step_;
+        step_ *= 1.055;
+        vec3 q = p + d * t;
+        if (p.y - q.y > far_)
+            break;
+        if (texture(uFlow, vec2(q.x, q.z - p.y) / 1024.0).r > 0.5) {
+            hit = t;
+            break;
+        }
+    }
+    float mist = 0.55 * noise2((p.xz + d.xz * 150.0) / 46.0 + vec2(0.10, 0.03) * uSky.y) + 0.45 * noise2((p.xz + d.xz * 110.0) / 19.0 - vec2(0.07, 0.05) * uSky.y);
+    vec3 stone = mix(uMasonry, vec3(dot(uMasonry, vec3(0.3, 0.55, 0.15))), 0.25);
+    if (hit < 0.0 && uStone.z < 0.5) {   // no wall near: on down to the roofs below
+        float u = 62.0 / max(-d.y, 0.2), was = u;
+        vec3 q = p;
+        for (int k = 0; k < 44; k++) {
+            q = p + d * u;
+            if (p.y - q.y > storey(vec2(q.x, q.z - p.y)))
+                break;
+            was = u;
+            u += 4.0;
+        }
+        for (int k = 0; k < 4; k++) {
+            float mid = 0.5 * (was + u);
+            q = p + d * mid;
+            if (p.y - q.y > storey(vec2(q.x, q.z - p.y)))
+                u = mid;
+            else
+                was = mid;
+        }
+        q = p + d * u;
+        float deep = p.y - q.y;
+        vec2 m = vec2(q.x, q.z - p.y);
+        bool top = deep - storey(m) < 1.6 + 1.2 * step(0.0, 1.0);
+        vec2 w = floor(top ? m : vec2(m.x, deep));
+        float v = top ? 0.95 + 0.35 * (hash2(floor(m / vec2(7.0, 5.0))) - 0.5) : 0.46 * mix(0.6, 1.0, min(min(mod(w.x + 8.0 * mod(floor(w.y / 7.0), 2.0), 16.0), 1.0), min(mod(w.y, 7.0), 1.0)));
+        vec3 s = stone * 1.5 * v * (0.55 + 0.6 * uKey) * uTint;
+        c = mix(s * 0.75, dark + uHaze * 0.25, smoothstep(58.0, 178.0, deep));
+    }
+    c = mix(c, uHaze * 0.62 + 0.02, 0.62 * smoothstep(0.36, 0.82, mist));
+    if (hit > 0.0) {
+        for (int k = 0; k < 4; k++) {   // (closer)
+            step_ *= 0.5;
+            vec3 q = p + d * (hit - step_);
+            if (texture(uFlow, vec2(q.x, q.z - p.y) / 1024.0).r > 0.5)
+                hit -= step_;
+        }
+        vec3 q = p + d * hit;
+        vec2 m = vec2(q.x, q.z - p.y), e = vec2(1.5, 0.0);
+        float ex = texture(uFlow, (m - e) / 1024.0).r - texture(uFlow, (m + e) / 1024.0).r;
+        float ez = texture(uFlow, (m - e.yx) / 1024.0).r - texture(uFlow, (m + e.yx) / 1024.0).r;
+        bool side = abs(ex) > abs(ez) * 1.3;
+        float deep = p.y - q.y, along = side ? q.z : q.x;
+        vec3 n = side ? vec3(sign(ex), 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        vec2 w = floor(vec2(along, deep));
+        // Hewn blocks; a course that stands out at the top; piers, and arches between them.
+        float row = floor(w.y / 9.0), wide = 17.0 + 4.0 * hash2(vec2(row, 3.0));
+        float x = w.x + 9.0 * mod(row, 2.0) + 5.0 * hash2(vec2(row, 8.0)), own = hash2(vec2(floor(x / wide), row) + 0.5);
+        float joint = min(min(mod(x, wide), 1.0), min(mod(w.y, 9.0), 1.0));
+        float edge = max(1.0 - step(1.0, mod(x - 1.0, wide)), 1.0 - step(1.0, mod(w.y - 1.0, 9.0)));
+        float v = (0.72 + 0.42 * own) * (0.86 + 0.28 * hash2(w + 3.7)) * mix(0.42, 1.0, joint) * (1.0 + 0.22 * edge);
+        float bay = mod(along + 31.0, 84.0) - 42.0, arch = 25.0 - bay * bay / 30.0;
+        float in_ = step(abs(bay), 27.0) * step(0.0, deep - 52.0 + arch), rim = step(abs(bay), 31.0) * step(0.0, deep - 47.0 + arch) * (1.0 - in_);
+        if (deep < 6.0)
+            v = (deep < 1.0 ? 1.35 : deep > 5.0 ? 0.40 : 1.12) * (0.92 + 0.16 * hash2(floor(w / vec2(23.0, 99.0))));
+        v *= mix(1.0, 0.24, in_) * (1.0 + 0.30 * rim);
+        v *= 0.84 + 0.32 * noise2(vec2(along / 13.0, deep / 31.0));   // (damp runs down it)
+        vec3 s = stone * 2.1 * v * (0.62 + 0.38 * max(dot(n, normalize(vec3(0.45, 0.2, 0.9))), 0.0));
+        s = mix(s, s * vec3(0.72, 1.08, 0.66), 0.7 * smoothstep(0.52, 0.72, noise2(vec2(along, deep) / 11.0)) * smoothstep(4.0, 16.0, deep) * (0.35 + 0.65 * uStone.z));
+        vec3 lamps = vec3(0.0);
+        for (int k = 0; k < 12; k++) {
+            if (k >= uLamps)
+                break;
+            vec3 to = uLampPos[k] - q;
+            float r = length(to), f = max(1.0 - r / (1.25 * uLampEtc[k].x), 0.0);
+            lamps += uLampCol[k] * f * f * (0.25 + 0.75 * max(dot(n, to / r), 0.0));
+        }
+        float gone = exp(-deep / 46.0);
+        c = mix(c, s * (0.62 * (1.0 - uRoom.x) * uTint + 1.1 * lamps * uRoom.z), gone);
+    }
+    vec2 in2 = min(vec2(p.x, p.z - p.y), uMapSize - vec2(p.x, p.z - p.y));
+    return vec4(c, max(smoothstep(0.02, 0.5, by.y), 0.72) * smoothstep(0.0, 46.0, min(in2.x, in2.y)));
+}
+// Of a room's floor, and not of the dark rock about it?
+bool indoors()
+{
+    vec3 m = max(max(tileTexel(vTile, vec2(1.5, 1.5)).rgb, tileTexel(vTile, vec2(5.5, 2.5)).rgb), max(tileTexel(vTile, vec2(2.5, 5.5)).rgb, tileTexel(vTile, vec2(6.5, 6.5)).rgb));
+    return dot(max(m, tileTexel(vTile, floor(vUV) + 0.5).rgb), vec3(0.3, 0.55, 0.15)) > 0.085;
+}
+// Whether the stone is gone at map pixel f: whole shards where a floor is
+// broken, and the odd corner of a flag elsewhere.
+bool gone(vec2 f)
+{
+    vec2 flag = floor(f / 16.0), in_ = f - 16.0 * flag;
+    float own = hash2(flag + 51.0);
+    if (own > 0.935) {   // a piece out of its edge, none like the other
+        vec2 c = in_ - 16.0 * vec2(fract(own * 53.0), step(0.5, fract(own * 91.0)));
+        float way = atan(c.y, c.x);
+        if (length(c) < 2.2 + 2.6 * fract(own * 197.0) + 1.3 * sin(way * 2.0 + own * 900.0) + 0.9 * sin(way * 5.0 + own * 300.0))
+            return true;
+    }
+    for (int k = 0; k < uWorn; k++) {
+        if (uWearHow[k].x != 2.0)
+            continue;
+        vec2 to = f - uWear[k].xy;
+        float d = length(to * vec2(1.0, 1.35)) / uWear[k].z;
+        if (d > 1.5)
+            continue;
+        vec2 w = f + 7.0 * vec2(noise2(f / 7.0 + 3.0), noise2(f / 7.0 + 31.0)) - 3.5;
+        if (hash2(floor(w / vec2(9.0, 7.0)) + 13.0 * uWearHow[k].y) > 0.25 + 0.62 * d)
+            return true;
+    }
+    return false;
+}
+// Water that has got in: how deep it stands at map point m, 0-1 (the shore 0).
+float flood(vec2 m)
+{
+    float deep = 0.0;
+    for (int k = 0; k < uWorn; k++)
+        if (uWearHow[k].x == 1.0)
+            deep = max(deep, 1.0 - length((m - uWear[k].xy) * vec2(1.0, 1.5)) / uWear[k].z - 0.55 * (noise2(m / 29.0 + 8.0) - 0.5) - 0.22 * (noise2(m / 9.0) - 0.5));
+    return clamp(deep * 2.2, 0.0, 1.0);
+}
+// Plaster and stone off a wall: 0 whole, 1 off it, 2 its lit lower lip, 3 the shade under its upper.
+int spalled(vec2 f)
+{
+    #define OFF(q) (0.62 * noise2((q) / 13.0 + 70.0) + 0.38 * noise2((q) / 4.5 + 9.0) + 0.30 * noise2((q) / 61.0 + 4.0) > 0.955)
+    if (OFF(f))
+        return !OFF(f - vec2(0.0, 1.0)) ? 3 : 1;
+    return OFF(f - vec2(0.0, 1.0)) ? 2 : 0;
+    #undef OFF
+}
+// A floor of hewn stone at p: its relief off its own picture, flags that don't
+// quite lie level, wear. n: turned; the result: how polished it is there.
+float hewn(vec3 p, inout vec3 n, inout vec3 col)
+{
+    vec2 px = floor(vUV) + 0.5;
+    float fx = dFdx(vUV.x) * dFdx(vWorld.x) + dFdy(vUV.x) * dFdy(vWorld.x) < 0.0 ? -1.0 : 1.0;
+    float fz = dFdx(vUV.y) * dFdx(vWorld.z) + dFdy(vUV.y) * dFdy(vWorld.z) < 0.0 ? -1.0 : 1.0;
+    vec4 l_ = tileTexel(vTile, clamp(px - vec2(fx, 0.0), 0.5, 7.5)), r_ = tileTexel(vTile, clamp(px + vec2(fx, 0.0), 0.5, 7.5));
+    vec4 u_ = tileTexel(vTile, clamp(px - vec2(0.0, fz), 0.5, 7.5)), d_ = tileTexel(vTile, clamp(px + vec2(0.0, fz), 0.5, 7.5));
+    vec2 bump = vec2(0.0);
+    if (min(l_.a, r_.a) > 0.5)
+        bump.x = clamp(dot(r_.rgb - l_.rgb, vec3(0.6, 1.0, 0.4)), -0.5, 0.5);
+    if (min(u_.a, d_.a) > 0.5)
+        bump.y = clamp(dot(d_.rgb - u_.rgb, vec3(0.6, 1.0, 0.4)), -0.5, 0.5);
+    vec2 at = vec2(p.x, p.z - p.y), flag = floor(at / 16.0);
+    vec2 lean = vec2(hash2(flag + 0.3), hash2(flag + 7.9)) - 0.5;
+    n = normalize(vec3((-0.85 * bump + 0.20 * lean * (uStone.y > 0.5 ? smoothstep(0.90, 0.96, dot(normalize(col + 0.004), normalize(uMasonry + 0.004))) : 1.0)) * uStone.x, 1.0).xzy);
+    float bare = uStone.y > 0.5 ? smoothstep(0.90, 0.96, dot(normalize(col + 0.004), normalize(uMasonry + 0.004))) : 1.0;
+    float own = hash2(flag + 21.0), soil = 0.6 * noise2(at / 41.0 + 2.0) + 0.4 * noise2(at / 13.0 + 5.0);
+    col *= 1.0 + uStone.x * (0.06 + 0.24 * (own - 0.5) * bare + 0.42 * (soil - 0.5));
+    col = mix(col, col * vec3(1.10, 1.0, 0.84), bare * uStone.x * smoothstep(0.55, 0.8, noise2(at / 57.0 + 17.0)) * 0.8);
+    // Cracks, in a few places, on the picture's own pixels.
+    vec2 f = floor(at) + 0.5;
+    float crack = abs(0.65 * noise2(f / 15.0 + 40.0) + 0.35 * noise2(f / 5.0 + 3.0) - 0.5);
+    float where_ = smoothstep(0.60, 0.72, noise2(f / 70.0 + 60.0)) * step(0.85, uStone.x) * bare;   // (stone, not a carpet)
+    bool there = indoors();   // (not the rock about a room)
+    where_ *= there ? 1.0 : 0.0;
+    col *= 1.0 - 0.55 * where_ * step(crack, 0.014);
+    float shine = 1.0;
+    if (uStone.x > 0.85 && bare > 0.5 && there) {
+        if (gone(f)) {   // what lies under it: earth and grit, in the shade of the edge it has sunk below
+            float grit = hash2(floor(f / 2.0) + 5.0), up = gone(f - vec2(0.0, 1.0)) ? gone(f - vec2(0.0, 2.0)) ? 1.0 : 0.62 : 0.34;
+            float side = gone(f - vec2(1.0, 0.0)) ? 1.0 : 0.6;
+            vec3 under = mix(uMasonry, vec3(0.30, 0.25, 0.19), 0.45) * (0.42 + 0.34 * grit);
+            col = (grit > 0.86 ? uMasonry * 0.95 : under) * up * side;   // (and bits of it)
+            n = normalize(vec3(0.5 * (grit - 0.5), 1.0, 0.0));
+            shine = 0.0;
+        } else if (gone(f - vec2(0.0, 1.0)) || gone(f - vec2(1.0, 0.0)))
+            col = min(col * 1.35 + 0.02, vec3(1.0));   // its lip catches the light
+    }
+    for (int k = 0; k < uWorn; k++) {   // dried blood: where it lay, drops about it, and the way it went
+        if (uWearHow[k].x != 3.0 || !there)
+            continue;
+        float seed = uWearHow[k].y, way = 6.2832 * seed;
+        vec2 to = f - uWear[k].xy, dir = vec2(cos(way), sin(way));
+        float R = uWear[k].z, d = length(to * vec2(1.0, 1.25));
+        if (d > 5.0 * R)
+            continue;
+        float wob = 0.75 * (noise2(f / 6.0 + 90.0 * seed) - 0.5) + 0.35 * (noise2(f / 2.5 + 7.0) - 0.5);
+        float pool_ = 1.0 - smoothstep(0.78, 0.86, d / R + wob);
+        float l = dot(to, dir), q = abs(dot(to, vec2(-dir.y, dir.x)) + 5.0 * (noise2(vec2(l / 17.0, 3.0)) - 0.5));
+        float drag = step(0.0, l) * (1.0 - smoothstep(2.0 * R, 3.6 * R, l)) * (1.0 - smoothstep(2.5, 6.5, q)) * step(0.36, noise2(vec2(q * 0.9, l / 15.0) + 40.0)) * 0.65;
+        vec2 c = floor(f / 6.0), o_ = 6.0 * (c + 0.25 + 0.5 * vec2(hash2(c + 90.0 * seed), hash2(c + 3.0)));
+        float drop = step(length(f - o_), 0.7 + 1.5 * hash2(c + 11.0)) * step(0.45 + 0.20 * d / R, hash2(c + 29.0 * seed)) * 0.85;
+        float is = max(pool_, max(drag, drop));
+        float rim = pool_ * smoothstep(0.50, 0.80, d / R + wob);
+        col = mix(col, (col * 0.50 + 0.07) * mix(vec3(0.42, 0.060, 0.045), vec3(0.24, 0.035, 0.030), rim), 0.86 * is);
+    }
+    if (shine < 0.5)
+        return 0.0;
+    return smoothstep(0.30, 0.62, 0.5 * own + 0.5 * (1.0 - soil)) * smoothstep(0.02, 0.10, dot(col, vec3(0.3, 0.55, 0.15)));
+}
+#endif
 vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
     vec3 sum = vec3(0.0);
@@ -1072,6 +1293,47 @@ void main()
 #endif
     vec3 L = normalize(uLightDir);
     float vis = (vTile & (1u << 31)) != 0u ? 1.0 : shadowAt(n, L);
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    float polish = -1.0;
+    if (uStone.x > 0.0 && !obj && ni == 0 && (vTile & (1u << 24)) == 0u && (uStone.y < 0.5 || indoors()))
+        polish = hewn(vWorld, n, col);
+    else if (uStone.x > 0.85 && uStone.y > 0.5 && !obj && ni >= 1 && ni <= 4 && vWorld.y > 1.0) {
+        float m_ = dot(col, vec3(0.3, 0.55, 0.15));
+        if (m_ > 0.03 && m_ < 0.55 && dot(normalize(col), normalize(uMasonry + 0.004)) > 0.93) {
+            vec2 f = floor(vec2(ni == 1 || ni == 4 ? vWorld.x : vWorld.z + 300.0, 512.0 - vWorld.y)) + 0.5;
+            int off = spalled(f);
+            if (off == 1 || off == 3)
+                col = uMasonry * (0.34 + 0.30 * hash2(floor(f / 2.0))) * (off == 3 ? 0.45 : 1.0);
+            else if (off == 2)
+                col = min(col * 1.4 + 0.02, vec3(1.0));
+        }
+    }
+    float deep_ = 0.0;
+    if (polish >= 0.0) {
+        deep_ = flood(vec2(vWorld.x, vWorld.z - vWorld.y));
+        col *= 1.0 - 0.35 * smoothstep(0.0, 0.02, deep_ + 0.0);   // (wet)
+        if (deep_ > 0.0) {   // murky, and it moves
+            float is = smoothstep(0.0, 0.16, deep_), t_ = uSky.y;
+            vec2 q = vWorld.xz, g = 0.16 * vec2(noise2(q / 8.0 + vec2(0.45, 0.2) * t_) - noise2(q / 8.0 + 5.0 - vec2(0.3, 0.4) * t_), noise2(q / 7.0 + 9.0 + vec2(-0.35, 0.3) * t_) - noise2(q / 7.0 + 19.0 + vec2(0.25, -0.4) * t_));
+            for (int k = 0; k < 2; k++) {   // drips from the vault
+                vec2 c = q / 46.0 + float(k) * 0.5, cell = floor(c), f = fract(c) - 0.5;
+                float own = hash2(cell + 31.0 * float(k)), age = fract(0.31 * t_ + own) * 3.2, d = length(f - 0.4 * (vec2(own, fract(7.0 * own)) - 0.5));
+                if (age < 1.0 && own > 0.5)
+                    g += f / max(d, 0.03) * 0.42 * (1.0 - age) * exp(-pow((d - 0.34 * age) * 30.0, 2.0));
+            }
+            for (int k = 0; k < uStands && k < 16; k++) {   // and about whoever stands in it
+                vec2 d2 = q - uStand[k].xz;
+                float d = length(d2 * vec2(1.0, 1.3));
+                if (d < 34.0)
+                    g += d2 / max(d, 1.0) * 0.14 * sin(d * 0.75 - 5.0 * t_) * (1.0 - d / 34.0);
+            }
+            n = normalize(mix(n, vec3(g.x, 1.0, g.y), is));
+            col = mix(col, mix(col * vec3(0.66, 0.88, 0.86) + 0.012, vec3(0.045, 0.095, 0.095), 0.50 * deep_), is);
+            col += 0.05 * uMasonry * smoothstep(0.10, 0.03, deep_) * smoothstep(0.0, 0.03, deep_);   // the line it leaves at its edge
+            polish = mix(polish, 2.4, is);
+        }
+    }
+#endif
     float shade = 1.0 - uDepth.w * (1.0 - vis);
     if (uSky.x > 0.0)
         shade *= 1.0 - uSky.x * cloudAt(at_, L, uSky.y);
@@ -1246,6 +1508,19 @@ void main()
     }
 
 #if !defined(WORLD_MAP) && !defined(MODEL)
+    if (polish >= 0.0) {   // flames and the far light in the floor
+        vec3 V = normalize(uEye - vWorld), m = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.42, 1.0, step(0.001, deep_)))), R = reflect(-V, m), sum = vec3(0.0);
+        for (int k = 0; k < 12; k++) {
+            if (k >= uLamps)
+                break;
+            vec3 to = uLampPos[k] - vWorld;
+            float d_ = max(length(to), 1.0), f_ = max(1.0 - d_ / (1.5 * uLampEtc[k].x), 0.0), s_ = max(dot(R, to / d_), 0.0);
+            sum += uLampCol[k] * f_ * (0.60 * pow(s_, 90.0) + 0.16 * pow(s_, 14.0));
+        }
+        float fres = pow(1.0 - max(dot(m, V), 0.0), 2.0);
+        lit += (0.35 + 0.65 * polish) * uStone.x * (sum * (0.35 + 1.4 * col) * uRoom.z + uKey * uTint * shade * (0.10 * pow(max(dot(R, L), 0.0), 10.0) + 0.07 * fres));
+        lit += step(0.001, deep_) * smoothstep(0.0, 0.16, deep_) * (0.20 + 0.9 * fres) * (0.55 * uMasonry + 0.55 * uHaze + 0.03) * uTint * (0.35 + 0.8 * smoothstep(-0.10, 0.16, m.x + m.z));
+    }
     for (int k = 0; k < 8 && uPuddle.w > 0.0 && !obj; k++) {   // it is night behind the windows too
         if (k >= uWins)
             break;
@@ -1353,6 +1628,12 @@ void main()
     vec3 none = uAround.rgb;
     if (nothing && uMathAmt > 0.0 && uFight < 0.5)   // (but a beam of light is seen before it)
         none += 0.55 * max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    if (nothing && uStone.y > 0.0) {
+        vec4 under = belowAt(vWorld);
+        none = mix(none, under.rgb, under.a * open);
+    }
+#endif
     lit = nothing ? none : mix(uAround.rgb, lit, open);
 #ifndef MODEL
     if (!obj && vRound.x > 8.0)   // a vista's sky: the moon has its own light

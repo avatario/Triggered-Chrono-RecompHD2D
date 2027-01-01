@@ -17,7 +17,8 @@ enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING,
        C_LONG_TAIL, C_LONG, C_LONG_TAIL2, C_LONG2, C_HORNED, C_HORNED2, C_RUNNER, C_RUNNER2, C_SWIMMER,
        C_TUFT, C_TUFT2, C_TALL, C_FERN, C_BLOOM, C_BLOOM2, C_PEBBLE, C_PEBBLE2, C_SHROOM, C_SHROOM2, C_CAP, C_LEAF, C_BONES,
        C_RUBBLE, C_RUBBLE2, C_SCORPION, C_SCORPION2, C_RAT, C_RAT2, C_SLIME, C_SLIME2, C_BOT, C_BOT2, C_LIZARD, C_LIZARD2,
-       C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_DRONE, C_COUNT };
+       C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_DRONE,
+       C_ANT, C_ANT2, C_GRUB, C_HILL, C_SPLAT, C_SPLAT2, C_DOT, C_TORCH, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -90,6 +91,14 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_FLIT_WING] = {{"cccccc.", "ccccccc", ".......", "ccccccc", ".ccccc."}},
     [C_FLIT] = {{"3", "1", "1", "2", "2", "1", "2", "1", "2"}},
     [C_DRONE] = {{"l.........l", "kll.....llk", "..kkaaakk..", ".kalaaaaAk.", "kaaakkkaaAk", "kAaakrkaAAk", ".kAAkkkAAk.", "..kkAAAkk..", "....kkk...."}},
+    [C_ANT] = {{".k.k..", "kkkkkk", "k.k.k."}},
+    [C_ANT2] = {{"k.k.k.", "kkkkkk", ".k.k.."}},
+    [C_GRUB] = {{".cwcwcw.o", "cwtcwtcwo", ".tctctcto"}},
+    [C_HILL] = {{"...b.B...", ".bBBBBb..", "bBBtkBBBb", ".BBBBBBb.", "..b.Bb..."}},
+    [C_SPLAT] = {{"..1....1..", ".1111..2..", "..112111..", "11211121..", ".11221111.", "..1111211.", ".1.1221..1", "...11...1."}},
+    [C_SPLAT2] = {{".1...11...", "...11121.1", ".1112211..", "111221121.", ".1121111..", "..12111.1.", "1..111....", "....1..1.."}},
+    [C_DOT] = {{"1"}},
+    [C_TORCH] = {{"k.....k", "kB.t.Bk", "kbBtBbk", ".kbBbk.", "..kbk..", "...b...", "..kbk..", "...k...", "...k..."}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
@@ -154,6 +163,10 @@ static void step_wild(const ct_scene *s, float dt);
 static int bits_age;
 static float rnd(void);
 static void air_reset(void);
+static void find_bugs(const ct_scene *s);
+static void step_bugs(const ct_scene *s, float dt);
+static int trodden(const ct_scene *s, float x, float y, float r);
+static void squash(float x, float y, int kind);
 static float night_;
 void s3d_life_hour(float night) { night_ = night; }
 /* The last three places stay as they were left: who lives there and what is
@@ -472,6 +485,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         find_homes(s);
         find_wild(s);
         air_reset();
+        find_bugs(s);
         bits_age = 0;
         n_dinos = 0;
         if (s->mode == CT_SCENE_WORLD && s->life & CT_LIFE_DINOSAURS)
@@ -479,6 +493,8 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
     }
     if (bits_age < 91 && bits_age++ % 30 == 0)   /* (a place may fade in: its colors come late) */
         find_clutter(s);
+    if (s->mode == CT_SCENE_FIELD)
+        step_bugs(s, dt);
     step_wild(s, dt);
     step_air(s, dt);
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
@@ -573,6 +589,10 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
                     h->t = 0;
                     h->away[1] = h->away[0] > 0.5f ? -1.0f : 1.0f;
                 }
+            } else if (h->kind == H_CRAWLER && trodden(s, mx, (float)h->y, 2)) {
+                squash(mx, (float)h->y, 2);
+                h->state = 0;
+                h->t = -20 - 20 * rnd();
             } else {
                 int stop = d > 46 && sinf(2.1f * clock_ + 20 * h->seed) + 0.6f * sinf(3.7f * clock_) > 0.45f;
                 float v = (h->kind == H_MOUSE ? 46.0f : 30.0f) * (d < 46 ? 1.9f : 1.0f);
@@ -691,6 +711,7 @@ static float near_of(const home *h)
 
 #include "scene3d_clutter.h"
 #include "scene3d_wild.h"
+#include "scene3d_bugs.h"
 #include "scene3d_air.h"
 
 static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
@@ -832,6 +853,14 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
     int world = s->mode == CT_SCENE_WORLD;
     if (!world) {
         draw_clutter(s, v);
+        draw_bugs(s, v);
+        float t_[3];
+        for (int k = 0; s3d_torch(k, t_); k++) {   /* what a torch hangs in */
+            float show = seen_ ? seen_(t_[0], t_[2] - t_[1]) : 1, a[3], c[3], q[3];
+            for (int i = 0; i < 3; i++)
+                a[i] = 3.5f * v->right[i], c[i] = i == 1 ? 5.5f : 0, q[i] = t_[i] - (i == 1 ? 4.0f : i == 2 ? 1.6f : 0);
+            picture(C_TORCH, q, a, c, show, white);
+        }
         draw_wild(s, v, light);
         draw_drones(v);
     }

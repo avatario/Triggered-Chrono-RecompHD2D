@@ -168,6 +168,23 @@ int s3d_around_color(const ct_scene *s, uint16_t *color);   /* the same, or as t
 #define S3D_ROOM_NEVER 255   /* pieces kept in the void to change the map with */
 int s3d_rooms(const ct_scene *s, uint8_t *label);
 
+/* What is ground and what lies open beside it, for the masonry under a
+   room's edges: 1024 x 1024 map px, r 255 something is there, g 255 the
+   void (only what hangs together with a whole tile of it: a black line in a
+   floor is none), b how near to something, a 255. stone: the mean color of
+   what is there. NULL: no void in it. */
+/* Torches for halls that have no light of their own: where their walls have
+   room for one, not near a lamp. Found again whenever asked; s3d_torch: the
+   k-th one's flame, 0: no more. */
+int s3d_find_torches(const ct_scene *s);
+int s3d_torch(int k, float at[3]);
+void s3d_no_torches(void);
+/* The worn places of its floors: the scene's own, and broken ones (and old
+   blood, where bloody) where there is room for them, always the same in the
+   same place. out: x, y, reach, kind, seed; how many. */
+int s3d_wear(const ct_scene *s, int bloody, float out[][5], int max);
+const uint8_t *s3d_below_map(const ct_scene *s, float stone[3]);
+
 /* Whether map px (x, y) is in the void just south of a room's floor, where
    the game lets people walk (its walls hide their feet there; the 3D view
    has them stand on nothing). Not the way to an exit. */

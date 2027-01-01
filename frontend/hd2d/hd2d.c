@@ -29,6 +29,7 @@
  * frame is uploaded in); only drawing to the window flips. GL entry points
  * come from SDL_GL_GetProcAddress, so nothing links libGL directly. */
 #include "hd2d.h"
+#include "acoustics.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -410,6 +411,7 @@ static const char *const preset_names[HD2D_PRESETS] = {"off",  "subtle", "hd2d",
 
 static int cur_preset = HD2D_FULL, debug_view, aspect_mode, timing;
 /* Eased across frames by hd2d_render (scene brightness, ground share). */
+static float low_light;   /* how dark a place is as a whole, 0-1: its middle tone lies lower */
 static float dark_amt = 0.5f, field_amt = 1.0f;
 
 static double last_ms;
@@ -1645,6 +1647,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     p_glUniform1i(U(pf, "uFlip"), offscreen ? 0 : 1);
     p_glUniform4f(U(pf, "uGrade"), s->bloom, s->exposure, s->saturation, s->vignette);
     p_glUniform4f(U(pf, "uGrade2"), s->grain, s->split, s->contrast, (float)s->effects);
+    p_glUniform2f(U(pf, "uCurve"), threeD ? 1.50f - 0.20f * low_light : 0.0f, 0.34f - 0.17f * low_light);
     p_glUniform3f(U(pf, "uShadowTint"), 0.92f, 0.98f, 1.08f);
     p_glUniform3f(U(pf, "uHighTint"), 1.06f, 1.0f, 0.9f);
     p_glUniform1i(U(pf, "uFill"), fills && !threeD && px > 0 && aspect_mode == HD2D_ASPECT_WIDE);
@@ -2177,6 +2180,8 @@ static const mood moods[CT_MOOD_COUNT] = {
     [CT_MOOD_HOT] = {{0.64f, 0.50f, 0.38f}, {0.50f, 0.42f, 0.45f}, {1.07f, 0.98f, 0.92f}, {0.32f, 0.19f, 0.14f}},
 };
 static mood mood_now;
+static float stony(const ct_scene *sc);
+static float masonry[4];        /* the stone under this place's edges; 0: none */
 static int dim_sky;             /* outdoors at night, by the art */
 
 /* What the console's color math does to a fight's picture (spotlights,
@@ -2435,8 +2440,24 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
     lamp_etc[j][1] = flame;
     lamp_etc[j][2] = 0;
 }
+static int torch_age;
+static float wear_at[24][5];
+static int n_wear;
+static void find_torches(const ct_scene *sc)   /* (a place may fade in: its colors come late) */
+{
+    if (stony(sc) < 1 || sc->front || sc->vista || sc->battle) {
+        if (!sc->battle)
+            s3d_no_torches();
+        return;
+    }
+    if (torch_age < 121 && torch_age++ % 30 == 0) {
+        s3d_find_torches(sc);
+        n_wear = s3d_wear(sc, sc->mood == CT_MOOD_HOT, wear_at, 24);
+    }
+}
 static void light_lamps(const ct_scene *sc, const float *at)
 {
+    find_torches(sc);
     float d[MAX_LAMPS];
     int fixed = 0;   /* (a burst's flash must not dim the room) */
     n_lit = 0;
@@ -2482,6 +2503,14 @@ static void light_lamps(const ct_scene *sc, const float *at)
             float g_ = s3d_ground(sc, try_whom), way = try_torch * 0.0174533f;
             const float by[3] = {(float)o->x + 34 * sinf(way), g_ + 26, (float)o->y + g_ + 34 * cosf(way)}, warm[3] = {1.0f, 0.62f, 0.24f};
             add_lamp(d, 0, by, warm, 1.0f, 130, 0);
+        }
+        float fire_[3];
+        for (int k = 0; s3d_torch(k, fire_); k++) {
+            float dx = fire_[0] - at[0], dz = fire_[2] - at[2], t = (float)(g.frame % 360000u) / 60.0f, h = 1.9f * (float)k;
+            const float warm[3] = {1.0f, 0.60f, 0.24f};
+            float by[3] = {fire_[0] + 1.1f * sinf(t * 2.9f + h) + 0.6f * sinf(t * 7.3f + 1.9f * h), fire_[1] + 6, fire_[2] + 7};
+            if (dx * dx + dz * dz < 420.0f * 420.0f)
+                add_lamp(d, dx * dx + dz * dz, by, warm, 0.95f * g.s3.lamps * (0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h)) * room_at(fire_[0], fire_[2] - fire_[1]), 125, 1.0f);
         }
         for (int k = 0; k < sc->n_lights; k++) {     /* those put there by hand */
             const ct_scene_light *q = &sc->light[k];
@@ -2801,6 +2830,29 @@ static float lightning(float storm, float L[3])
     return f < 0.01f ? 0 : storm * (f > 1 ? 1 : f);
 }
 
+static struct { int kind; float rain, walls, flash; long frame; } sound_ = {.frame = -1000};
+static void sound_step(const ct_scene *sc, float flash)
+{
+    static int out_wet;   /* it was a place with showers that one came in from */
+    int field = sc->mode == CT_SCENE_FIELD, home = field && sc->mood == CT_MOOD_HOME;
+    if (field && sc->sky)
+        out_wet = showers_here(sc) || (out_wet && sc->battle);
+    sound_.kind = !field || sc->sky ? ACOUSTICS_OPEN : home ? ACOUSTICS_ROOM : sc->mood == CT_MOOD_CAVE || sc->mood == CT_MOOD_HOT ? ACOUSTICS_CAVE
+                : sc->mood == CT_MOOD_MACHINE ? ACOUSTICS_METAL : sc->mood == CT_MOOD_STONE || sc->mood == CT_MOOD_GLOOM ? ACOUSTICS_HALL : ACOUSTICS_OPEN;
+    sound_.rain = out_wet && (home || (field && sc->sky)) ? shower : 0;
+    sound_.walls = home ? 1.0f : 0.0f;
+    sound_.flash = flash;
+    sound_.frame = (long)g.frame;
+}
+int hd2d_sound(int *kind, float *rain, float *walls, float *flash)
+{
+    if ((long)g.frame - sound_.frame > 20)
+        return 0;
+    *kind = sound_.kind, *rain = sound_.rain, *walls = sound_.walls, *flash = sound_.flash;
+    return 1;
+}
+
+static float stony(const ct_scene *sc);
 /* What falls and drifts here now. */
 static int weather_list(const ct_scene *sc, float amt, weather_what *w)
 {
@@ -3066,10 +3118,17 @@ static void s3d_update(const ct_scene *sc)
         n_beams = sc->mode == CT_SCENE_FIELD ? s3d_windows(beams) : 0;
         if (sc->mode == CT_SCENE_FIELD) {
             place_lamps(sc);
+            torch_age = 0;
             bind_tex(0, g.s3.t_flow);
             const uint8_t *wet = s3d_water_map();
             if (sc->lava)
                 wet = lava_map(sc);
+            masonry[3] = 0;
+            if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && stony(sc) >= 1) {
+                const uint8_t *under = s3d_below_map(sc, masonry);
+                if (under)
+                    wet = under, masonry[3] = 1;
+            }
             if (wet)
                 p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
                                   GL_UNSIGNED_BYTE, wet);
@@ -3117,6 +3176,11 @@ static void s3d_update(const ct_scene *sc)
         for (int k = 0; p.fx && (f = s3d_flame_at(k)); k++)
             if (g.s3.fx < 1.5f)   /* (2: only the art's out, to see that) */
                 s3d_fx_flame(f, f->on * room_at(f->px, f->py), p.stretch);
+        s3d_flame own = {.w = 7, .h = 11, .col = {1.0f, 0.62f, 0.26f}, .on = 1, .kind = CT_LAMP_FIRE, .there = 1, .seen = 1};
+        for (int k = 0; p.fx && g.s3.fx < 1.5f && s3d_torch(k, own.at); k++) {
+            own.seed = 0.37f * (float)k, own.px = own.at[0], own.py = own.at[2] - own.at[1], own.ground = 0;
+            s3d_fx_flame(&own, room_at(own.px, own.py), p.stretch);
+        }
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
@@ -3199,6 +3263,14 @@ static void void_color(uint16_t c, float out[3])
 
 #include "hd2d_sunlight.h"
 
+/* How much its floors are of hewn stone: 1 halls and dungeons, less where
+   they are of metal or boards. */
+static float stony(const ct_scene *sc)
+{
+    if (sc->mode != CT_SCENE_FIELD || sc->sky || sc->lava)
+        return 0;
+    return sc->mood == CT_MOOD_STONE || sc->mood == CT_MOOD_GLOOM || sc->mood == CT_MOOD_HOT ? 1.0f : sc->mood == CT_MOOD_MACHINE ? 0.6f : sc->mood == CT_MOOD_HOME ? 0.3f : 0.0f;
+}
 static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
 {
     accent_uniforms(P, sc, world, a);
@@ -3275,6 +3347,26 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform4f(U(P, "uWindow"), !world && g.s3.lamps > 0 ? (float)sc->window[0] : 0.0f, sc->window[1], sc->window[2], sc->window[3]);
     p_glUniform1f(U(P, "uSun"), s3d_stage_sun(time));
     p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
+    p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world ? 0.0f : masonry[3], sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, 0.0f);
+    p_glUniform2f(U(P, "uMapSize"), 16.0f * (float)sc->map_w, 16.0f * (float)sc->map_h);
+    float we[8][3] = {{0}}, wh[8][3] = {{0}};   /* the nearest of the worn places */
+    int nw = 0;
+    for (int k = 0; !world && stony(sc) >= 1 && k < n_wear && nw < 8; k++) {
+        const float *q = wear_at[k];
+        int set = g.s3.look[0] != 0 || g.s3.look[1] != 0;
+        float mx = set ? g.s3.look[0] : (float)sc->camera_x + 128, my = set ? g.s3.look[1] : (float)sc->camera_y + 112;
+        if (fabsf(q[0] - mx) > 250 + q[2] || fabsf(q[1] - my) > 190 + q[2])
+            continue;
+        memcpy(we[nw], q, sizeof we[nw]);
+        wh[nw][0] = q[3], wh[nw++][1] = q[4];
+    }
+    p_glUniform1i(U(P, "uWorn"), nw);
+    if (nw) {
+        p_glUniform3fv(U(P, "uWear"), nw, we[0]);
+        p_glUniform3fv(U(P, "uWearHow"), nw, wh[0]);
+    }
+    p_glUniform3f(U(P, "uMasonry"), masonry[0], masonry[1], masonry[2]);
+    p_glUniform3f(U(P, "uHaze"), mood_now.haze[0], mood_now.haze[1], mood_now.haze[2]);
     p_glUniform1f(U(P, "uWarm"), world ? 0.0f : 0.5f * mood_now.fire);
     if (lit) {
         p_glUniform3fv(U(P, "uLampPos"), lit, lamp_pos[0]);
@@ -4017,13 +4109,15 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glBindTexture(GL_TEXTURE_2D_ARRAY, g.t_pack_atlas);
     p_glUniform3f(U(P, "uLightDir"), L[0], L[1], L[2]);
     p_glUniform3f(U(P, "uKey"), mood_now.key[0], mood_now.key[1], mood_now.key[2]);
-    p_glUniform3f(U(P, "uAmbient"), mood_now.shade[0], mood_now.shade[1], mood_now.shade[2]);
+    low_light = clampf(fmaxf(dark_amt, mood_now.dim > 0 || dim_sky ? 1.0f : open_air(sc) ? 0.8f * night_now : 0), 0, 1);
+    float less = 0.66f + 0.10f * low_light;   /* (the lit floor keeps its colors: only the shade is deeper) */
+    p_glUniform3f(U(P, "uAmbient"), less * mood_now.shade[0], less * mood_now.shade[1], less * mood_now.shade[2]);
     p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
     p_glUniform4f(U(P, "uNearEye"), eye[0], eye[1], eye[2], 1.0f);
     p_glUniform3f(U(P, "uCam"), (float)sc->camera_x, (float)sc->camera_y, at[1]);
     s3d_light_uniforms(P, sc, world, a);
     p_glUniform4f(U(P, "uFog"), fog[0], fog[1], fog[2], 0.6f * s->haze / 0.5f);
-    p_glUniform4f(U(P, "uDepth"), dist, dist * 1.6f, bright, 0.55f * s->shadow * a);
+    p_glUniform4f(U(P, "uDepth"), dist, dist * 1.6f, bright, 0.80f * s->shadow * a);
     /* (the console's bright spots: less where the lamps are known) */
     p_glUniform4f(U(P, "uMisc"), s->point_light * a * (0.25f + 0.75f * dark_amt) * (1.0f - 0.65f * lamp_amt), dist * 1.25f,
                   dist * 3.5f, 1.0f / S3D_SHADOW_SIZE);
@@ -4384,6 +4478,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float S[3], struck = !weather_on() ? 0.0f : world ? sc->climate == CT_CLIMATE_RUINED ? lightning(0.8f, S) * a : 0.0f
                                                           : lightning(sc->life & CT_LIFE_STORM ? 1.0f : rain_amt, S) * a;
+    sound_step(sc, struck);
     float B[3], F[3] = {0.62f, 0.74f, 1.02f}, H[3], bolt = !world && g.s3.fx > 0 ? s3d_bolt_flash(B, H) * a : 0.0f;   /* one close by */
     int near_ = bolt > struck;
     if (near_)

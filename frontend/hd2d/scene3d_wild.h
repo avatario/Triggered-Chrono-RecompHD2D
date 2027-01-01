@@ -4,7 +4,7 @@
  * Part of scene3d_life.c: small animals that go about on the floor of a place
  * (CT_WILD_*), and who eats whom. They wander, get out of people's way, hunt
  * when hungry; what is caught is gone, and another comes later, unseen.
- * None lets a person or a monster of the game's come near enough to touch
+ * None but the bugs (scene3d_bugs.h) lets a person or a monster of the game's come near enough to touch
  * it: it runs in time, faster than they do, and hides where it can't. */
 #define SHY 46.0f    /* px: the least that is near enough to run */
 #define RUN 150.0f   /* px a second: no one else is as fast */
@@ -38,6 +38,7 @@ static int open_at(const ct_scene *s, int kind, float x, float y)
         return wet || s3d_is_water((int)x - 20, (int)y) || s3d_is_water((int)x + 20, (int)y) || s3d_is_water((int)x, (int)y + 20) || s3d_is_water((int)x, (int)y - 20);
     return !wet && floor_cell(s, (int)x >> 4, (int)y >> 4);
 }
+static int bug_kind(int k) { return k == V_ROACH || k == V_SPIDER; }
 static int green_kind(int k) { return k == V_HARE || k == V_FOX || k == V_FROG; }
 
 static void find_wild(const ct_scene *s)
@@ -132,7 +133,14 @@ static void step_wild(const ct_scene *s, float dt)
         if (!in_view(a->x, a->y) && a->state != GO_HUNT && a->state != GO_FLEE)
             continue;
         float shy = kinds[a->kind].fear > SHY ? kinds[a->kind].fear : SHY;
-        if (d < 26) {   /* cornered: into a crack, under a leaf */
+        if (bug_kind(a->kind)) {   /* these see one late, and are not that fast */
+            shy = 30;
+            if (trodden(s, a->x, a->y, 2)) {
+                squash(a->x, a->y, a->kind == V_ROACH ? 2 : 3);
+                caught(a);
+                continue;
+            }
+        } else if (d < 26) {   /* cornered: into a crack, under a leaf */
             caught(a);
             a->wait = 8 + 10 * rnd();
             continue;
@@ -145,7 +153,7 @@ static void step_wild(const ct_scene *s, float dt)
             away_from(s, a, dx, dy);
         }
         if (a->state == GO_FLEE) {
-            fast = a->person ? RUN / kinds[a->kind].speed : 2.3f;
+            fast = a->person ? (bug_kind(a->kind) ? 72 : RUN) / kinds[a->kind].speed : 2.3f;
             if (a->t > 1.5f)
                 a->state = GO_ABOUT, a->person = 0, a->wait = 0.4f + 2 * rnd();
         } else if (a->state == GO_EAT) {

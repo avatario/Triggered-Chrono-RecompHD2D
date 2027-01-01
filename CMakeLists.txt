@@ -219,6 +219,7 @@ if(SDL2_FOUND)
     add_library(ct_input STATIC frontend/prefpath.c frontend/steamkeys.c frontend/input.c frontend/touch.c frontend/touch_gl.c
         frontend/device.c   # port: device.c: Steam Game Mode, Steam Deck (HANDHELD.md)
         frontend/hid_deck.c # port: Deck-format hidraw pads SDL misses (InputPlumber)
+        frontend/acoustics.c # port: the echo of a place, rain and thunder
         frontend/rumble_out.c # port: simulated rumble on the controllers
         # port: frontend actions, their bindings, button glyphs in messages
         frontend/actions.c frontend/bindings.c frontend/glyphs.c frontend/osd_text.c

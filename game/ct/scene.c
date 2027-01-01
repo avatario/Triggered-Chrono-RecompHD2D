@@ -210,20 +210,21 @@ static void grounds_of(int tileset, ct_scene *out)
            LEAF = CT_FLORA_LITTER, STONE = CT_FLORA_PEBBLES, RUBBLE = CT_FLORA_RUBBLE, BONE = CT_FLORA_BONES,
            SCORP = CT_WILD_SCORPIONS, RAT = CT_WILD_RATS, SLIME = CT_WILD_SLIMES, BOT = CT_WILD_BOTS, LIZ = CT_WILD_LIZARDS,
            FROG = CT_WILD_FROGS, FLIT = CT_WILD_DRAGONFLIES, ROACH = CT_WILD_ROACHES, SPID = CT_WILD_SPIDERS,
-           HARE = CT_WILD_HARES, FOX = CT_WILD_FOXES, OWL = CT_WILD_OWLS };
+           HARE = CT_WILD_HARES, FOX = CT_WILD_FOXES, OWL = CT_WILD_OWLS,
+           ANT = CT_WILD_ANTS, GRUB = CT_WILD_GRUBS, GNAT = CT_WILD_GNATS };
     static const struct { uint32_t flora, wild; } of[64] = {
-        [0x00] = {TUFT, 0}, [0x01] = {TUFT | BLOOM | STONE, LIZ},
-        [0x03] = {TUFT | FERN | SHROOM | LEAF, HARE | FOX | OWL | FROG},
+        [0x00] = {TUFT, ANT}, [0x01] = {TUFT | BLOOM | STONE, LIZ | ANT},
+        [0x03] = {TUFT | FERN | SHROOM | LEAF, HARE | FOX | OWL | FROG | ANT | GRUB | GNAT},
         [0x06] = {0, BOT}, [0x07] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x08] = {STONE, HARE | FOX},
         [0x09] = {RUBBLE, BOT | ROACH}, [0x0B] = {RUBBLE | BONE, RAT | ROACH | OWL | SPID},
-        [0x0C] = {STONE | CAPS | BONE, SPID | SLIME | ROACH | RAT}, [0x0D] = {TUFT | BLOOM | STONE, FROG | FLIT},
-        [0x0E] = {TUFT | FERN | BLOOM | LEAF | STONE, FROG | FLIT | LIZ | ROACH | SCORP},
-        [0x0F] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x13] = {STONE | SHROOM | BONE, SPID | ROACH | RAT},
-        [0x14] = {TUFT | BLOOM | LEAF | STONE, HARE | FOX | FROG | FLIT | LIZ}, [0x15] = {TUFT | BLOOM | LEAF, HARE},
+        [0x0C] = {STONE | CAPS | BONE, SPID | SLIME | ROACH | RAT | GRUB}, [0x0D] = {TUFT | BLOOM | STONE, FROG | FLIT | ANT},
+        [0x0E] = {TUFT | FERN | BLOOM | LEAF | STONE, FROG | FLIT | LIZ | ROACH | SCORP | ANT | GRUB | GNAT},
+        [0x0F] = {STONE | BONE, SCORP | LIZ | ROACH}, [0x13] = {STONE | SHROOM | BONE, SPID | ROACH | RAT | ANT | GRUB},
+        [0x14] = {TUFT | BLOOM | LEAF | STONE, HARE | FOX | FROG | FLIT | LIZ | ANT | GRUB}, [0x15] = {TUFT | BLOOM | LEAF, HARE | ANT},
         [0x16] = {TUFT | BLOOM | STONE, LIZ}, [0x18] = {0, BOT}, [0x19] = {0, BOT},
-        [0x1B] = {TUFT | FERN | BLOOM | LEAF | STONE, HARE | OWL | LIZ | FROG}, [0x1F] = {RUBBLE, BOT | ROACH},
-        [0x21] = {RUBBLE | BONE, RAT | ROACH | SLIME | SPID}, [0x23] = {RUBBLE | BONE, RAT | SPID | OWL},
-        [0x25] = {0, RAT}, [0x2A] = {0, BOT}, [0x2B] = {0, BOT}, [0x2C] = {RUBBLE | SHROOM, RAT | SLIME | ROACH | SPID},
+        [0x1B] = {TUFT | FERN | BLOOM | LEAF | STONE, HARE | OWL | LIZ | FROG | ANT | GNAT}, [0x1F] = {RUBBLE, BOT | ROACH},
+        [0x21] = {RUBBLE | BONE, RAT | ROACH | SLIME | SPID | GRUB}, [0x23] = {RUBBLE | BONE, RAT | SPID | OWL},
+        [0x25] = {0, RAT}, [0x2A] = {0, BOT}, [0x2B] = {0, BOT}, [0x2C] = {RUBBLE | SHROOM, RAT | SLIME | ROACH | SPID | GRUB | GNAT},
     };
     out->flora = tileset < 64 ? of[tileset].flora : 0;
     out->wild = tileset < 64 ? of[tileset].wild : 0;
@@ -934,6 +935,19 @@ static const ct_scene_vista night_castle = {
 static const ct_scene_light lights[] = {
 #include "lights.inc"
 };
+static const ct_scene_wear wears[] = {
+#include "wear.inc"
+};
+static void wear_of(ct_scene *out)
+{
+    out->n_wear = 0;
+    out->wear = NULL;
+    for (unsigned k = 0; k < sizeof wears / sizeof *wears; k++)
+        if (wears[k].map == out->map_id) {
+            out->wear = out->wear ? out->wear : &wears[k];
+            out->n_wear++;
+        }
+}
 static void lights_of(ct_scene *out)
 {
     out->n_lights = 0;
@@ -1009,6 +1023,7 @@ int ct_game_scene(ct_scene *out)
     out->vista = ts == 0x1E ? &night_castle : NULL;
     out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 ? 2 : 0;
     lights_of(out);
+    wear_of(out);
     out->sky_art = ts == 0x16 ? 3 : 0;   /* (the clouds round the islands in the sky) */
     memset(out->sky_ink, 0, sizeof out->sky_ink);
     if (out->sky_art)

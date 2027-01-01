@@ -67,6 +67,8 @@ vec3 classColor(float c)
     return vec3(1.0, 1.0, 1.0);               // UI
 }
 
+uniform vec2 uCurve;         // the 3D view: how steep its tones are, and about which (0: as they are)
+
 vec3 grade(vec3 c, vec2 uv)
 {
     // Exposure, then a soft shoulder: identity below 0.7 (blacks stay
@@ -77,6 +79,14 @@ vec3 grade(vec3 c, vec2 uv)
     c = min(c, vec3(k)) + (1.0 - k) * (1.0 - exp(-over / (1.0 - k)));
     // Contrast around mid grey.
     c = mix(vec3(0.5), c, uGrade2.z);
+    if (uCurve.x > 0.0) {   // light and dark further apart; hues stay, black and white too
+        float l = clamp(luma(c), 0.0001, 0.9999), p = uCurve.y;
+        float to = l < p ? p * pow(l / p, uCurve.x) : 1.0 - (1.0 - p) * pow((1.0 - l) / (1.0 - p), 1.0 + 0.45 * (uCurve.x - 1.0));
+        to = max(to, l * 0.50);
+        vec3 by = c * to / l;
+        float top = max(by.r, max(by.g, by.b));
+        c = top > 1.0 ? mix(vec3(to), by, clamp((1.0 - to) / max(top - to, 0.001), 0.0, 1.0)) : by;
+    }
     // Saturation.
     float l = luma(c);
     c = mix(vec3(l), c, uGrade.z);

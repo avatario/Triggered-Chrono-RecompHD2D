@@ -163,6 +163,14 @@ typedef struct {
 } ct_scene_light;
 enum { CT_LIGHT_STEADY, CT_LIGHT_FLAME, CT_LIGHT_PULSE, CT_LIGHT_ALARM /* turns */, CT_LIGHT_FAULTY /* goes out now and then */ };
 
+/* What the years (and worse) have done to a place's floor. */
+typedef struct {
+    uint16_t map;
+    int16_t x, y, reach;     /* map px */
+    uint8_t kind;            /* CT_WEAR_* */
+} ct_scene_wear;
+enum { CT_WEAR_FLOOD = 1, CT_WEAR_BROKEN, CT_WEAR_BLOOD };
+
 /* A chest: the map has it as one 16 x 16 picture, its lid over its front. */
 #define CT_SCENE_MAX_CHESTS 24
 typedef struct {
@@ -275,6 +283,7 @@ enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 <<
 enum { CT_WILD_SCORPIONS = 1 << 0, CT_WILD_RATS = 1 << 1, CT_WILD_SLIMES = 1 << 2, CT_WILD_BOTS = 1 << 3,
        CT_WILD_LIZARDS = 1 << 4, CT_WILD_FROGS = 1 << 5, CT_WILD_DRAGONFLIES = 1 << 6, CT_WILD_ROACHES = 1 << 7,
        CT_WILD_SPIDERS = 1 << 8, CT_WILD_HARES = 1 << 9, CT_WILD_FOXES = 1 << 10,
+       CT_WILD_ANTS = 1 << 11, CT_WILD_GRUBS = 1 << 12, CT_WILD_GNATS = 1 << 13,   /* gnats: over wet ground */
        CT_WILD_OWLS = 1 << 16 };       /* they come for rats and hares */
 
 /* The air over a world map: how each age feels. Where it is frozen or hot the
@@ -382,6 +391,8 @@ typedef struct {
     int16_t window[4];   /* front: a painted window and the floor its light falls on, both as map px x, y; 0, ..: none */
     uint8_t n_effects;
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
+    uint8_t n_wear;          /* CT_SCENE_FIELD */
+    const ct_scene_wear *wear;
 } ct_scene;
 /* ct_scene.effect kinds */
 enum {
