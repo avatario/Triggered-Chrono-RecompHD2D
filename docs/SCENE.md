@@ -1116,6 +1116,16 @@ No replay or poke reached an Epoch on a world map. What was established:
   run (`$7F01F0+n` XOR a bit before frame 7252, the map entry's cache at `$C226D6`); 128
   candidate bits were not swept. **Open.**
 
+### W12a. The vehicles on the world map: found
+
+Read in bank `$C2` and run (`--set-wram` before the map's entry at frame 7252):
+
+- `$0294`: the time machine: bit 7 there is one, bit 6 the party flies it, bit 5 it has wings,
+  bit 4 taking off. `$0290`/`$0292`: where it stands, px; `$029F` (16 bit): on which map.
+- `$029E`: the winged mounts ($1F3 only): bits 7 and 6 the same. `$029A`/`$029C`: where.
+- In the air each has a flat shadow, a 16x16 OBJ of its own: tiles `$1EC` (and `$1EE`), palette 0;
+  the craft's pieces are about 24 px over it. The party's place ($0283/$0285) is the shadow's middle.
+
 ### W13. Other eras: the eight maps load (verified), with their classes
 
 **How (verified).** The replay writes `$0100 = $1F0` at frame 7252 line 239 and Overworld_SetMapDescPtr

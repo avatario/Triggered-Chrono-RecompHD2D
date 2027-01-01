@@ -35,6 +35,8 @@ enum {
     CHR_BG12 = 0x2000, CHR_BG3 = 0x7000,
     PARTY_OAM_DX = 8, PARTY_OAM_DY = 17,    /* OAM position = foot - camera - this */
     LEADER_NODE = 0x0D70,          /* +$28: facing (W5) */
+    TIME_MACHINE = 0x0294, BEASTS = 0x029E, /* bit 7: there is one, bit 6: the party is in the air on it */
+    FLAT_SHADOW = 0x1EC,           /* its OBJ tiles: $1EC, and smaller $1EE */
     CAPTION_Y = 184,               /* OAM entries from here down: the era caption */
 };
 static const uint8_t world_nmi[4] = {0x5C, 0x5E, 0x01, 0xC2};   /* JML $C2015E */
@@ -191,9 +193,13 @@ int ct_world_scene(ct_scene *out)
     }
     out->cells = cells;
     out->wrap = 1;
+    memset(out->sprite_off, 0, sizeof out->sprite_off);
+    out->n_flyers = 0;
+    out->lift = 0;
     static const uint32_t life[8] = {CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_ASH,
                                      CT_LIFE_PTEROS | CT_LIFE_LEAPERS, CT_LIFE_SNOW, CT_LIFE_FLOCKS, CT_LIFE_SNOW, CT_LIFE_FLOCKS};
     out->life = life[map & 7];
+    out->mood = map == 0x1F2 || map == 0x1F4 || map == 0x1F6 ? CT_MOOD_GLOOM : CT_MOOD_DAY;   /* (under a dark sky) */
 
     /* The clouds: BG3's 64 x 32 tilemap (two 32 x 32 screens side by
        side), from VRAM as the console has it, half-added (W1: $2131 =
@@ -241,6 +247,17 @@ int ct_world_scene(ct_scene *out)
         cap[e] = ey[e] >= CAPTION_Y && (out->oam[2 * e + 1] & 0x1FF) >= 0x180;
         vis[e] = ey[e] < 224 && ex[e] > -16;   /* all pieces 16 x 16 here (OBSEL $60) */
     }
+    /* In the air: the flat shadows are out, and mark the places below. */
+    static float lift;
+    int shade[CT_SCENE_MAX_FLYERS], n_shade = 0;
+    if ((w[TIME_MACHINE] & 0xC0) == 0xC0 || (w[BEASTS] & 0xC0) == 0xC0)
+        for (int e = 0; e < 128; e++)
+            if (vis[e] && !cap[e] && (out->oam[2 * e + 1] & 0x1FD) == FLAT_SHADOW) {
+                out->sprite_off[e / 32] |= 1u << (e % 32);
+                vis[e] = 0;
+                if (n_shade < CT_SCENE_MAX_FLYERS)
+                    shade[n_shade++] = e;
+            }
     int taken[128] = {0};
     int sx = 128 - PARTY_OAM_DX, sy = 112 - PARTY_OAM_DY;
     for (int e = 0; e < 128 && ob->n_pieces < CT_SCENE_MAX_PIECES; e++)
@@ -290,5 +307,37 @@ int ct_world_scene(ct_scene *out)
         o->x = ((out->camera_x + (x0 + x1) / 2) % (16 * MW) + 16 * MW) % (16 * MW);
         o->y = ((out->camera_y + y1) % (16 * MH) + 16 * MH) % (16 * MH);
     }
+    float want = 0;
+    for (int k = 0; k < n_shade; k++) {
+        /* Whose it is: the group over it. */
+        int cx = ex[shade[k]] + 8, cy = ey[shade[k]] + 8, best = -1, near_ = 15, up = 0;
+        for (int j = 1; j < out->n_objects; j++) {
+            const ct_scene_object *o = &out->object[j];
+            int x0 = 999, x1 = -999, y0 = 999, y1 = -999, used = 0;
+            for (int i = 0; i < o->n_pieces; i++) {
+                int p = o->piece[i];
+                x0 = ex[p] < x0 ? ex[p] : x0;
+                x1 = ex[p] + 16 > x1 ? ex[p] + 16 : x1;
+                y0 = ey[p] < y0 ? ey[p] : y0;
+                y1 = ey[p] + 16 > y1 ? ey[p] + 16 : y1;
+            }
+            for (int i = 0; i < out->n_flyers; i++)
+                used |= out->flyer[i] == j;
+            int off = abs((x0 + x1) / 2 - cx), gap = cy - (y0 + y1) / 2;
+            if (!used && off < near_ && gap > -4 && gap < 48)
+                best = j, near_ = off, up = gap;
+        }
+        if (best < 0)
+            continue;
+        ct_scene_object *o = &out->object[best];
+        o->x = ((out->camera_x + cx) % (16 * MW) + 16 * MW) % (16 * MW);
+        o->y = ((out->camera_y + cy) % (16 * MH) + 16 * MH) % (16 * MH);
+        out->flyer[out->n_flyers++] = (uint8_t)best;
+        float h = (float)(up - 4) / 14.0f;
+        h = h < 0 ? 0 : h > 1 ? 1 : h;
+        want = h > want ? h : want;
+    }
+    lift = out->n_flyers ? lift + (want - lift) * 0.07f : 0;
+    out->lift = lift;
     return 0;
 }

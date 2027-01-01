@@ -451,7 +451,7 @@ enum { P_EMIT, P_LIGHT, P_COC, P_DOFBLUR, P_BRIGHT, P_GAUSS, P_FINAL, P_COUNT,
        /* its ambient occlusion and blur, and FSR 1's EASU */
        P3_AOPREP, P3_AO, P3_AOBLUR, P3_EASU,
        /* the light in the air, and its adding on */
-       P3_RAYS, P3_DROPS, P3_WEATHER, P3_FLASH, P3_ADD,
+       P3_RAYS, P3_DROPS, P3_WEATHER, P3_FLASH, P3_SKY, P3_ADD,
        /* the lens (depth of field) */
        P3_LENSPREP, P3_LENS,
        /* the world map's surfaces and shadow map (WORLD_MAP) */
@@ -526,6 +526,7 @@ static struct {
         float look[2];   /* not 0: look here, not at the player */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
+        GLuint t_cover, t_forms;         /* the world map's clouds, seen from above; its flyers' outlines */
         GLuint t_world_nrm, t_overlay, t_back, t_flow, t_shore, t_plain;
         /* Console pixels the scene doesn't hold (s3d_box_mask): R8UI, the
            console's size; laid flat over the 3D picture with the UI. */
@@ -1657,6 +1658,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
    and crossfaded. */
 
 #define S3D_SHADOW_SIZE 4096
+enum { COVER_W = 384, COVER_H = 256 };   /* the world map's clouds seen from above (cover_update) */
 #define S3D_FADE_STEP   0.125f   /* 8 frames */
 #define S3D_AO_RADIUS   12.0f    /* ambient occlusion's reach, map px (a cell is 16) */
 
@@ -1753,6 +1755,7 @@ static int s3d_init(void)
         {P3_DROPS, hd2d_src_drops_vert, NULL, hd2d_src_drops_frag, "drops.frag"},
         {P3_WEATHER, hd2d_src_weather_vert, NULL, hd2d_src_weather_frag, "weather.frag"},
         {P3_FLASH, NULL, NULL, hd2d_src_flash_frag, "flash.frag"},
+        {P3_SKY, NULL, NULL, hd2d_src_sky_frag, "sky.frag"},
         {P3_ADD, NULL, NULL, hd2d_src_add_frag, "add.frag"},
         {P3_LENSPREP, NULL, prep, hd2d_src_lens_frag, "lens.frag (first)"},
         {P3_LENS, NULL, NULL, hd2d_src_lens_frag, "lens.frag"},
@@ -1788,6 +1791,10 @@ static int s3d_init(void)
     g.s3.t_cgram = make_tex(256, 1 + CT_SCENE_MAX_OBJECTS / 16, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     /* The world map's (units 6 and 7, bound for every 3D draw). */
     g.s3.t_world_nrm = make_tex(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    g.s3.t_forms = make_tex(256, 64, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+    g.s3.t_cover = make_tex(COVER_W, COVER_H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     g.s3.t_overlay = make_tex(CT_SCENE_WORLD_STRIDE, 128, GL_R16UI, GL_RED_INTEGER,
@@ -2623,6 +2630,78 @@ static float vista_row(const ct_scene *sc)
     return g.s3.look[1] != 0 ? g.s3.look[1] : (float)sc->camera_y + 112.0f;
 }
 
+/* The world map's clouds seen from above, 4 px a texel: how near the middle of
+   one (r) and how tall it is there (g). The console repeats the same few in
+   rows; here each map has a sky of its own, strewn by chance: puffs, heaps and
+   long banks, each of many round parts. sky.frag builds them up from that. */
+static int cover_on;
+static float cover_col[3];
+static float cover_rnd(uint32_t *s)
+{
+    *s = *s * 1664525u + 1013904223u;
+    return (float)(*s >> 8) / 16777216.0f;
+}
+static void cover_update(const ct_scene *sc)
+{
+    static uint32_t last = ~0u;
+    cover_on = sc->overlay_blend && sc->layer[2].present && sc->map_w * 8 == 4 * COVER_W && sc->map_h * 8 == 4 * COVER_H;
+    if (!cover_on)
+        return;
+    int dark = sc->mood == CT_MOOD_GLOOM;
+    for (int k = 0; k < 3; k++)
+        cover_col[k] = dark ? 0.50f + 0.05f * (float)k : 1.0f;
+    if (sc->map_id == last)
+        return;
+    last = sc->map_id;
+    static float c[COVER_H][COVER_W], tall[COVER_H][COVER_W];
+    static float firm[COVER_H][COVER_W];
+    static uint8_t px[COVER_H][COVER_W][4];
+    memset(c, 0, sizeof c);
+    memset(tall, 0, sizeof tall);
+    memset(firm, 0, sizeof firm);
+    uint32_t seed = sc->map_id * 7919u + 17u;
+    for (int k = 0; k < 8; k++)
+        cover_rnd(&seed);
+    int n = dark ? 30 : 25;
+    for (int k = 0; k < n; k++) {
+        float x = cover_rnd(&seed) * COVER_W, y = cover_rnd(&seed) * COVER_H, z = cover_rnd(&seed);
+        float size = 2.4f + 9.5f * z * z * z;   /* (most of them small) */
+        float way = (cover_rnd(&seed) - 0.5f) * 1.5f, drawn = 1.1f + 2.2f * cover_rnd(&seed) * cover_rnd(&seed);
+        float thick = (float)((k * 7 + 3) % 10) / 9.0f;   /* (as many thin ones as solid ones) */
+        int parts = 3 + (int)(size * 1.3f);
+        for (int q = 0; q < parts; q++) {
+            float u = (cover_rnd(&seed) + cover_rnd(&seed) - 1) * size * drawn, v = (cover_rnd(&seed) + cover_rnd(&seed) - 1) * size * 0.75f;
+            float mid = 1 - fabsf(u) / (size * drawn + 0.01f), r = (0.30f + 0.45f * cover_rnd(&seed)) * size * (0.45f + 0.55f * mid) + 1.3f;
+            float px_ = x + u * cosf(way) - v * sinf(way), py_ = y + u * sinf(way) + v * cosf(way);
+            float high = clampf((0.30f + r / 9.5f) * (0.7f + 0.5f * cover_rnd(&seed)), 0.28f, 1.0f);
+            int R = (int)ceilf(r * 1.6f);
+            for (int j = -R; j <= R; j++)
+                for (int i_ = -R; i_ <= R; i_++) {
+                    int X = (int)floorf(px_) + i_, Y = (int)floorf(py_) + j;
+                    float dx = (float)X + 0.5f - px_, dy = (float)Y + 0.5f - py_, d = (dx * dx + dy * dy) / (r * r);
+                    if (d >= 2.5f)
+                        continue;
+                    float e = 1 - d / 2.5f;
+                    X = ((X % COVER_W) + COVER_W) % COVER_W;
+                    Y = ((Y % COVER_H) + COVER_H) % COVER_H;
+                    e *= e;
+                    tall[Y][X] += e * high;
+                    firm[Y][X] += e * thick;
+                    c[Y][X] += e;
+                }
+        }
+    }
+    for (int y = 0; y < COVER_H; y++)
+        for (int x = 0; x < COVER_W; x++) {
+            float e = c[y][x];
+            px[y][x][0] = (uint8_t)(255 * (1 - expf(-1.5f * e)));
+            px[y][x][1] = (uint8_t)(255 * (e > 0 ? clampf(tall[y][x] / e, 0, 1) : 0));
+            px[y][x][2] = (uint8_t)(255 * (e > 0 ? clampf(firm[y][x] / e, 0, 1) : 0));
+        }
+    bind_tex(0, g.s3.t_cover);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, COVER_W, COVER_H, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}
+
 static void s3d_update(const ct_scene *sc)
 {
     math_update(sc);
@@ -2726,6 +2805,7 @@ static void s3d_update(const ct_scene *sc)
     }
     rooms_update(sc, fresh);
     if (sc->mode == CT_SCENE_WORLD) {   /* the overlay's tilemap; sprites wait for the camera */
+        cover_update(sc);
         fog_id = ~0u;
         bind_tex(0, g.s3.t_overlay);
         if (sc->layer[2].present && sc->layer[2].tiles && sc->overlay_h <= 128)
@@ -2798,6 +2878,21 @@ static void s3d_draw(int raised_only, int prog)
     p_glBindVertexArray(g.vao);
 }
 
+/* The void about a room, from the map's own color for it: a nearly black one
+   loses its tinge (a large red or green dark looks like a fault). */
+static void void_color(uint16_t c, float out[3])
+{
+    float top = 0, mean = 0;
+    for (int k = 0; k < 3; k++) {
+        out[k] = powf((float)(c >> (5 * k) & 31) / 31.0f, 1.1f) * 0.9f;
+        top = out[k] > top ? out[k] : top;
+        mean += out[k] / 3;
+    }
+    float keep = 0.12f + 0.88f * clampf((top - 0.10f) / 0.15f, 0, 1);
+    for (int k = 0; k < 3; k++)
+        out[k] = mean + (out[k] - mean) * keep;
+}
+
 static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
 {
     /* the eight windows nearest to the middle of the view */
@@ -2847,8 +2942,9 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     int around = !world && s3d_around_color(sc, &vc);
     p_glUniform3f(U(P, "uVoid"), (float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f,
                   (float)(vc >> 10 & 31) / 31.0f);
-    p_glUniform4f(U(P, "uAround"), powf((float)(vc & 31) / 31.0f, 1.1f) * 0.9f,
-                  powf((float)(vc >> 5 & 31) / 31.0f, 1.1f) * 0.9f, powf((float)(vc >> 10 & 31) / 31.0f, 1.1f) * 0.9f,
+    float vf[3];
+    void_color(vc, vf);
+    p_glUniform4f(U(P, "uAround"), vf[0], vf[1], vf[2],
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
                   1.0f + (mood_now.tint[2] - 1.0f) * a);
@@ -2945,7 +3041,7 @@ static void s3d_world_view(const ct_scene *sc, const float *eye, const float *at
     if (sc->overlay_blend && sc->layer[2].present && sc->overlay_w && sc->overlay_h) {
         float c[4][3] = {{x0, S3D_CLOUD_Y, z0}, {x1, S3D_CLOUD_Y, z0}, {x0, S3D_CLOUD_Y, z1},
                          {x1, S3D_CLOUD_Y, z1}};
-        if (!s3d_emit_corners(&g.s3.spr, c, 0, 0, 0))
+        if (user_weather <= 0 && !s3d_emit_corners(&g.s3.spr, c, 0, 0, 0))   /* (as a flat one: sky.frag has them else) */
             cloud_ni = 6;
     }
     p_glBindVertexArray(g.s3.vao[1]);
@@ -3213,6 +3309,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     floor_map = sc->map_generation;
     at[1] += floor_y;
     at[2] += floor_y;
+    if (world)   /* up with what the party flies on */
+        at[1] += 0.82f * S3D_FLIGHT * sc->lift;
     float eye[3] = {at[0], at[1] + dist * cosf(tilt), at[2] + dist * sinf(tilt)};
     float up[3] = {0.0f, sinf(tilt), -cosf(tilt)};
     if (g.s3.dyaw != 0.0f) {   /* port: the gyro's turn, about the vertical through at */
@@ -3246,7 +3344,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     v3_norm(L);
     float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
     float lmvp[16];
-    shadow_matrix(lmvp, L, at, R, far_);
+    float mid[3] = {at[0], at[1], at[2]};
+    if (world) {   /* (from high up the middle of the picture is further on, and more is in it) */
+        mid[1] = 0;
+        mid[2] -= at[1] * tanf(tilt);
+        R *= 1 + at[1] / (dist * cosf(tilt));
+    }
+    shadow_matrix(lmvp, L, mid, R, far_);
 
     p_glEnable(GL_DEPTH_TEST);
     p_glDepthFunc(world ? GL_LEQUAL : GL_LESS);   /* the world map's front layer: on the same corners */
@@ -3273,8 +3377,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float void_[3] = {0.07f, 0.075f, 0.09f};   /* around the map */
     uint16_t vc;
     if (!world && s3d_around_color(sc, &vc)) {   /* the map's own, where it has one */
-        for (int k = 0; k < 3; k++)
-            void_[k] = powf((float)(vc >> (5 * k) & 31) / 31.0f, 1.1f) * 0.9f;
+        void_color(vc, void_);
     }
     p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo);
     p_glViewport(0, 0, rw, rh);
@@ -3380,7 +3483,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uOverlay"), (float)sc->overlay_x, (float)sc->overlay_y,
                       8.0f * sc->overlay_w, 8.0f * sc->overlay_h);
         p_glUniform4f(U(P, "uCloud"), S3D_CLOUD_Y, sc->overlay_blend / 16.0f * 0.8f,
-                      cloud_ni ? 0.45f * a * g.s3.clouds : 0.0f, 0.0f);
+                      cloud_ni ? 0.45f * a * g.s3.clouds : 0.0f, 0.0f);   /* (else sky.frag's) */
         /* where the line of sight to the point looked at crosses the
            overlay: it thins out there, so it never hides the player */
         float t = eye[1] > S3D_CLOUD_Y ? (eye[1] - S3D_CLOUD_Y) / (eye[1] - at[1]) : 0.0f;
@@ -3491,6 +3594,57 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         prof_mark("s3d_rays");
     }
 
+    /* The world map's sky: clouds, what flies, its shadows, the sun's beams. */
+    if (world && a > 0.02f) {
+        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        static uint8_t forms[64][256];
+        float fl[CT_SCENE_MAX_FLYERS][4];
+        int n = 0;
+        while (n < CT_SCENE_MAX_FLYERS && s3d_flyer_form(n, &forms[0][64 * n], 256, fl[n])) {
+            fl[n][3] = sc->lift;
+            n++;
+        }
+        if (n) {
+            bind_tex(0, g.s3.t_forms);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 64, GL_RED, GL_UNSIGNED_BYTE, forms);
+        }
+        float amt = cover_on && user_weather > 0 ? 1.0f : 0.0f, t = eye[1] > 160 ? (eye[1] - 160) / (eye[1] - at[1]) : 0.0f;
+        int P = P3_SKY;
+        p_glUseProgram(g.prog[P]);
+        p_glUniform1i(U(P, "uDepth"), 0);
+        p_glUniform1i(U(P, "uCover"), 1);
+        p_glUniform1i(U(P, "uForms"), 2);
+        p_glUniform1i(U(P, "uMat"), 3);
+        bind_tex(0, g.s3.t_depth);
+        bind_tex(1, g.s3.t_cover);
+        bind_tex(2, g.s3.t_forms);
+        bind_tex(3, g.s3.t_mat);
+        p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
+        p_glUniform3f(U(P, "uRight"), v.right[0], v.right[1], v.right[2]);
+        p_glUniform3f(U(P, "uUp"), v.up[0], v.up[1], v.up[2]);
+        p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
+        p_glUniform4f(U(P, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
+        p_glUniform3f(U(P, "uLightDir"), L[0], L[1], L[2]);
+        p_glUniform4f(U(P, "uSheet"), fmodf((float)(g.frame % 3600000u) * -0.045f, 4 * COVER_W), fmodf((float)(g.frame % 3600000u) * -0.012f, 4 * COVER_H),
+                      1.0f / (4 * COVER_W), 1.0f / (4 * COVER_H));
+        p_glUniform4f(U(P, "uSlab"), 152, 214,   /* (well over twice as high as anything flies) */
+                      amt, 0);
+        p_glUniform3f(U(P, "uClear"), eye[0] + (at[0] - eye[0]) * t, eye[2] + (at[2] - eye[2]) * t, 0.92f);
+        p_glUniform3f(U(P, "uCloudCol"), cover_col[0], cover_col[1], cover_col[2]);
+        p_glUniform4f(U(P, "uAir"), bright, (float)(g.frame % 360000u) / 60.0f,
+                      sc->mood == CT_MOOD_DAY ? g.s3.rays * a * (0.08f + 0.20f * sc->lift) : 0.0f, a * s->shadow);
+        p_glUniform1i(U(P, "uFlyers"), n);
+        static const char *const slot[CT_SCENE_MAX_FLYERS] = {"uFlyer[0]", "uFlyer[1]", "uFlyer[2]", "uFlyer[3]"};
+        for (int k = 0; k < n; k++)
+            p_glUniform4f(U(P, slot[k]), fl[k][0], fl[k][1], fl[k][2], fl[k][3]);
+        p_glUniform1f(U(P, "uAspect"), aspect);
+        p_glEnable(GL_BLEND);
+        p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        draw_to(g.s3.fbo_lit, rw, rh);
+        p_glDisable(GL_BLEND);
+        prof_mark("s3d_sky");
+    }
+
     /* The water and the light in the air, over it all (its depth read, not written). */
     int alive = user_life && g.s3.life > 0 && sc->life, n_air = 0;
     weather_what air[8];
@@ -3549,6 +3703,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         bind_tex(0, g.s3.t_depth);
         bind_tex(2, g.s3.t_shadow);
         p_glUniform1i(U(P, "uWet"), 1);
+        p_glUniform1i(U(P, "uMat"), 3);
+        bind_tex(3, g.s3.t_mat);
         p_glUniform1f(U(P, "uLand"), falling(sc) ? 1.0f : 0.0f);
         bind_tex(1, g.s3.t_flow);
         p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);

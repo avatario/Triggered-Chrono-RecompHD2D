@@ -701,6 +701,16 @@ bits the module gives (`CT_LIFE_*`): butterflies, birds that fly up, mice,
 spiders under webs, bats, fish, flocks with their shadows over the world map.
 They are only drawn: the game knows nothing of them.
 
+**The world map's sky.** `shaders/sky.frag`, one pass over the lit picture:
+clouds with a body, marched through a slab more than twice as high as anything
+flies (`cover_update` strews a sky per map: sizes, shapes, heights and
+densities by chance; thin round the player); their shadows; beams from a sun
+beside the picture where the sky is bright (`ct_scene.mood`). The module says
+what is in the air (`ct_scene.flyer`, `lift`) and which OAM entries are the
+flat shadows under it (`sprite_off`): those aren't drawn, each flyer's own
+outline (`s3d_flyer_form`) throws its shadow instead, and the camera goes up
+with it. With "3D weather" off the console's flat cloud layer comes back.
+
 Settings: "3D weather" and "Wildlife" (Look tab). `CT_HD2D_3D=weather=2`
 always rains or snows, `storm=2` holds a strike, `life=8` hurries the flocks.
 

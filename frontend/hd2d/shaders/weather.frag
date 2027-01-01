@@ -4,6 +4,7 @@
 // Snow, rain, leaves and dust in the air (weather.vert), lit by the place's
 // light, behind what stands before them and soft where they come near it.
 uniform highp sampler2D uDepth;
+uniform sampler2D uMat;          // the picture's material: b = 1 / 8: the void about a room
 uniform highp sampler2DShadow uShadowMap;
 uniform mat4 uLightMVP;
 uniform vec3 uEye, uFwd;
@@ -43,7 +44,8 @@ void main()
     a *= vWhat.y * (kind == 2 || kind == 3 ? 1.0 : smoothstep(-0.3, 1.5, gap));
     if (a < 0.006)
         discard;
-    if ((kind == 5 || kind == 6) && behind > 0.9998)   // (no dust in the void about a room)
+    vec2 on = texture(uMat, gl_FragCoord.xy * uProj.zw).gb;
+    if (behind > 0.9998 || (on.x < 0.5 && on.y < 0.19))   // (none in the void about a room)
         discard;
     vec4 s = uLightMVP * vec4(vWorld, 1.0);
     s.xyz = s.xyz / s.w * 0.5 + 0.5;

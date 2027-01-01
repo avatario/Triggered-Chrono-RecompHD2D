@@ -279,6 +279,12 @@ typedef struct {
    the picture where the console drew them, at that same scale. With
    marks, a quad in the middle of each entrance (S3D_N_WATER | S3D_OBJ). Returns
    the number of quads. */
+/* The height flyers go at over the world map, px (ct_scene.lift 1). */
+#define S3D_FLIGHT 62.0f
+/* The outline of the k-th flyer (ct_scene.flyer) as last built: 64 x 64 of
+   0 / 255 into out (rows stride apart), its middle at (32, 32), and where it
+   is; returns 0 where there is none. */
+int s3d_flyer_form(int k, uint8_t *out, int stride, float at[3]);
 int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d_mesh *m);
 
 /* The same steadiness for a room's: moves the corners of the objects the

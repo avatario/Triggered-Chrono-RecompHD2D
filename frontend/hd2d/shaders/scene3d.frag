@@ -915,12 +915,13 @@ void main()
             }
     }
 #ifdef WORLD_MAP
-    if (ni == 7) {   // water: glints that twinkle, on the console's pixels
-        vec2 p = floor(vWorld.xz);
-        vec2 cell = floor(p / 3.0);
-        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-        float tw = pow(max(sin(uTime * 1.7 + h * 40.0), 0.0), 24.0) * step(0.93, fract(h * 7.31));
-        lit += vec3(0.22, 0.26, 0.3) * tw * shade * 0.8;
+    if (ni == 7) {   // water: glints that twinkle, each a soft point somewhere in its cell
+        vec2 cell = floor(vWorld.xz / 9.0);
+        float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453), h2 = fract(h * 91.7);
+        vec2 q = vWorld.xz - 9.0 * cell - 2.5 - 4.0 * vec2(h2, fract(h * 37.3));
+        float tw = pow(max(sin(uTime * 1.7 + h * 40.0), 0.0), 24.0) * step(0.55, fract(h * 7.31));
+        tw *= 1.4 * exp(-dot(q * vec2(0.8, 1.3), q * vec2(0.8, 1.3)));
+        lit += vec3(0.22, 0.26, 0.3) * tw * shade * 0.4;
     }
 #endif
 #ifndef MODEL
@@ -1048,7 +1049,7 @@ void main()
         ao = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
     oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ao, 5) + 1) / 8.0);
 #else
-    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, cls / 8.0, obj || ni == 7 || nothing ? 0.0 : float(min(ni, 5) + 1) / 8.0);
+    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, (nothing ? 1.0 : cls) / 8.0, obj || ni == 7 || nothing ? 0.0 : float(min(ni, 5) + 1) / 8.0);
 #endif
 }
 #endif

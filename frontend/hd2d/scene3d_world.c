@@ -246,6 +246,21 @@ static void classify(const ct_scene *s)
             lum_[y][x] = f.lum;
             water[y][x] = (c->cls == CT_CELL_WATER && f.blue >= 0.5f) || f.blue >= 0.9f;
         }
+    /* The same tile elsewhere is the same sea, whatever the game lets pass there. */
+    if (s->layer[1].tiles && s->layer[0].tiles) {
+        static uint8_t sea[0x2000];
+        memset(sea, 0, sizeof sea);
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                if (water[y][x] && fs[y][x].blue >= 0.5f && !(s->layer[0].tiles[y * WS + x] & 0x3FF)) {
+                    uint8_t *n = &sea[s->layer[1].tiles[y * WS + x] & 0x1FFF];
+                    *n = *n < 8 ? *n + 1 : 8;
+                }
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                if (!(s->layer[0].tiles[y * WS + x] & 0x3FF) && sea[s->layer[1].tiles[y * WS + x] & 0x1FFF] >= 8)
+                    water[y][x] = 1;
+    }
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++) {
             const ct_scene_cell *c = &s->cells[y * WS + x];
@@ -1038,8 +1053,42 @@ static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e,
         }
 }
 
+/* What is in the air (ct_scene.flyer): each one's pixels about its middle. */
+static uint8_t flyer_px[CT_SCENE_MAX_FLYERS][64][64];
+static float flyer_at[CT_SCENE_MAX_FLYERS][3];
+static int flyer_n;
+
+static void flyer_entry(const ct_scene *s, int e, uint8_t px[64][64], int cx, int cy)
+{
+    int x, y, size;
+    if (!oam_entry(s, e, &x, &y, &size))
+        return;
+    uint16_t w1 = s->oam[2 * e + 1];
+    int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1;
+    for (int v = 0; v < size; v++)
+        for (int u = 0; u < size; u++) {
+            int sx = hf ? size - 1 - u : u, sy = vf ? size - 1 - v : v, X = x + u - cx + 32, Y = y + v - cy + 32;
+            int used = ((((w1 & 0xFF) >> 4) + (sy >> 3)) << 4) | (((w1 & 0xF) + (sx >> 3)) & 0xF);
+            uint32_t a = s->obj_chr[(w1 >> 8) & 1] + (uint32_t)used * 16 + (uint32_t)(sy & 7);
+            unsigned p = s->vram[a & S3D_ADDR_MASK], q = s->vram[(a + 8) & S3D_ADDR_MASK], b = 7 - (sx & 7);
+            if (X >= 0 && Y >= 0 && X < 64 && Y < 64 && (((p | q) >> b | (p | q) >> (8 + b)) & 1))
+                px[Y][X] = 255;
+        }
+}
+
+int s3d_flyer_form(int k, uint8_t *out, int stride, float at[3])
+{
+    if (k >= flyer_n)
+        return 0;
+    for (int y = 0; y < 64; y++)
+        memcpy(out + y * stride, flyer_px[k][y], 64);
+    memcpy(at, flyer_at[k], sizeof flyer_at[k]);
+    return 1;
+}
+
 int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d_mesh *m)
 {
+    flyer_n = 0;
     m->nv = m->ni = m->ni_floor = 0;
     if (s->mode != CT_SCENE_WORLD || !s->oam || !s->vram || v->focal <= 0)
         return 0;
@@ -1063,6 +1112,8 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
     float to[3] = {v->at[0] - v->eye[0], v->at[1] - v->eye[1], v->at[2] - v->eye[2]};
     float focus = to[0] * v->fwd[0] + to[1] * v->fwd[1] + to[2] * v->fwd[2];
     uint8_t owned[128] = {0};
+    for (int e = 0; e < 128; e++)
+        owned[e] = s->sprite_off[e / 32] >> (e % 32) & 1;
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
         if (!o->n_pieces)
@@ -1075,6 +1126,11 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
             fz += mh * roundf((v->at[2] - fz) / mh);
         }
         float F[3] = {fx, s3d_world_height(fx, fz) - (float)o->z, fz};
+        int in_air = 0;
+        for (int j = 0; j < s->n_flyers; j++)
+            in_air |= s->flyer[j] == k;
+        if (in_air)   /* (level, whatever goes by below) */
+            F[1] += (S3D_FLIGHT - F[1]) * s->lift;
         float rel[3] = {F[0] - v->eye[0], F[1] - v->eye[1], F[2] - v->eye[2]};
         float d = rel[0] * v->fwd[0] + rel[1] * v->fwd[1] + rel[2] * v->fwd[2];
         if (d <= 1.0f)
@@ -1095,7 +1151,16 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
             fcx -= mw * roundf(fcx / mw);
             fcy -= mh * roundf(fcy / mh);
         }
+        if (in_air)   /* (the console draws it above its place: it is that far up here) */
+            fcy -= 16.0f * s->lift;
         float ox = floorf(sx + 0.5f) - fcx * kk, oy = floorf(sy + 0.5f) - fcy * kk;
+        int first = m->nv;
+        if (in_air && flyer_n < CT_SCENE_MAX_FLYERS) {
+            memset(flyer_px[flyer_n], 0, sizeof flyer_px[0]);
+            for (int j = 0; j < o->n_pieces; j++)
+                flyer_entry(s, o->piece[j] & 127, flyer_px[flyer_n], (int)lroundf(fcx), (int)lroundf(fcy) - 8);
+            memcpy(flyer_at[flyer_n++], F, sizeof F);
+        }
         s3d_figure_begin();
         for (int j = 0; j < o->n_pieces; j++)
             figure_entry(s, o->piece[j] & 127);
@@ -1104,6 +1169,8 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
             /* Lower OAM entries draw in front: a hair toward the camera. */
             emit_entry(s, m, v, e, d - (float)(127 - e) * 0.01f, ox, oy, kk, kk, S3D_RAISED);
         }
+        for (int i = first; in_air && i < m->nv; i++)   /* (sky.frag has its shadow) */
+            m->v[i].tile &= ~S3D_RAISED;
     }
     /* The rest (captions, cursors): flat over the picture where the console
        drew them, close to the camera. */

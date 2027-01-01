@@ -234,6 +234,7 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
        CT_LIFE_STORM = 1 << 17 };      /* lightning, far off */
 
+#define CT_SCENE_MAX_FLYERS 4
 typedef struct {
     /* Filled by the module. With mode OTHER nothing else need be. */
     uint8_t mode;            /* CT_SCENE_FIELD, CT_SCENE_WORLD or CT_SCENE_OTHER */
@@ -278,6 +279,13 @@ typedef struct {
     const ct_scene_lamp *lamp;
     const ct_scene_vista *vista;   /* CT_SCENE_FIELD: what the map is a picture of; NULL: a place like any other */
     uint32_t life;           /* CT_LIFE_*, and CT_SCENE_WORLD too */
+    /* CT_SCENE_WORLD: what is in the air. Its object's x, y is the place on
+       the ground below it; the flat shadow the console draws there is among
+       sprite_off (a bit per OAM entry), for a view that casts its own. */
+    uint32_t sprite_off[4];
+    uint8_t n_flyers;
+    uint8_t flyer[CT_SCENE_MAX_FLYERS];   /* index in object[] */
+    float lift;              /* how far up they are: 0 on the ground, 1 up */
 } ct_scene;
 
 /* Module export (optional): describe this frame's scene. Returns 0 with
