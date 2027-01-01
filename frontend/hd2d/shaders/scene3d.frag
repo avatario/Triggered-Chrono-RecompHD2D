@@ -931,14 +931,16 @@ void main()
             lit = foamLit(lit, shade, 0.0, texture(uFlow, vWorld.xz / 2048.0).r);
     }
 #else
-    if (ni == 7) {
+    vec4 w = vec4(0.5, 0.5, 0.0, 1.0);
+    if (!obj && (vTile & (1u << 24)) == 0u && uSky.z > 0.0)
+        w = waterAt();
+    float d = (1.0 - w.w) * 32.0 - 4.0;   // px to the bank, the art's own; less than 0: on land
+    if (d > -0.5) {   // (whatever the tile is)
         // One water: standing, running, bending over an edge, falling, by how
         // steep it lies there; towards the bank it goes over into the plain art.
-        vec4 w = waterAt();
         float speed = length(w.xy), fall = vRound.x > 1.5 ? smoothstep(0.15, 0.85, vRound.x - 2.0) : 0.0;
         float run = max(smoothstep(0.1, 0.55, speed), smoothstep(0.0, 0.25, fall));
-        float d = (1.0 - w.w) * 32.0 - 4.0 + 5.0 * (noise2(floor(vWorld.xz * 2.0) / 7.0) - 0.5);   // px to the bank
-        float inside = smoothstep(-1.0, 7.0, d);
+        float inside = smoothstep(-0.5, 0.6, d);
         float all_ = 0.0;
         vec3 plain = lit, wet = lit;
         float deep = 2.0 + 10.0 * smoothstep(0.0, 26.0, d);
@@ -961,8 +963,9 @@ void main()
             }
             wet = mix(wet, flow, run);
         }
-        lit = mix(plain, wet, mix(vRound.x > 1.5 ? 0.6 + 0.4 * inside : inside, 1.0, all_));
-        lit = mix(foamLit(lit, shade, w.z, w.w), lit, fall);
+        // (shallow at the edge: it shows the less there)
+        lit = mix(plain, wet, max(inside * (0.45 + 0.55 * smoothstep(0.0, 6.0, d)), all_));
+        lit = mix(lit, foamLit(lit, shade, w.z, w.w), (1.0 - fall) * inside);
     }
 #endif
 #endif

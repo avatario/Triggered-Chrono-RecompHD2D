@@ -214,7 +214,8 @@ enum { S3D_FLAME_PATCHES = 1024, S3D_FLAME_WORDS = CT_SCENE_STRIDE * CT_SCENE_ST
 const uint32_t *s3d_flame_map(void);
 /* Burn it, this frame. */
 void s3d_fx_flame(const s3d_flame *f, float on, float stretch);
-/* What the last built map's water does (scene3d_water.h): 128 x 128 x 4. */
+/* What the last built map's water does (scene3d_water.h), for each px of its
+   picture: 1024 x 1024 x 4. NULL: it has none, nor had the one before. */
 const uint8_t *s3d_water_map(void);
 /* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16
    tiles each, one under the other: as s3d_vertex.tile, flips in bits 30, 31.

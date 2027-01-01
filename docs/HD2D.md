@@ -718,6 +718,11 @@ are drawn under the map seen from above, `draw_top`), sharp at its feet and
 softer further off, and it sways as the flame does. `torch=90,whom=3` puts a
 light beside one of the people, to try it.
 
+**The water's edge.** Water is water by the pixel, not by the tile: its colors
+are learnt from the middle of it and followed to the art's own shore
+(`wet_pixels`, `scene3d_water.h`), and how far each pixel is from that shore
+decides where the shader's water begins, how deep it looks and where foam laps.
+
 **Vistas.** A map that is one picture of something tall from its front
 (`ct_scene.vista`: the castle under the moon) stands up instead of lying on its
 back: `scene3d_vista.h` builds the solids the module lists (drums, fronts,

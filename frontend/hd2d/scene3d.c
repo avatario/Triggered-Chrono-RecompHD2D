@@ -1975,8 +1975,9 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 emit_cell(c, x, y);
     if (shaped)
         build_shaped(c);
-    if (!s->vista)
-        find_water(s);
+    if (s->vista || !shaped)
+        memset(water_kind, 0, sizeof water_kind);
+    find_water(s);
     /* tmp holds every quad in cell order: copy the floor ones, then the
        raised ones (a hook's quads sort by their S3D_RAISED flag too). */
     for (int pass = 0; pass < 2; pass++) {

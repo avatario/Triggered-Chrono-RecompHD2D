@@ -1783,7 +1783,7 @@ static int s3d_init(void)
     s3d_plain_map(&rows);
     /* (and the map's flames under them, scene3d_flames.h: 16 a row) */
     g.s3.t_plain = make_tex(16, rows + FLAME_ROWS, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
-    g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+    g.s3.t_flow = make_tex(8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
     g.s3.t_box = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
@@ -2568,8 +2568,10 @@ static void s3d_update(const ct_scene *sc)
         if (sc->mode == CT_SCENE_FIELD) {
             place_lamps(sc);
             bind_tex(0, g.s3.t_flow);
-            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA, GL_UNSIGNED_BYTE,
-                              s3d_water_map());
+            const uint8_t *wet = s3d_water_map();
+            if (wet)
+                p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
+                                  GL_UNSIGNED_BYTE, wet);
             int rows;
             const uint32_t *bare = s3d_plain_map(&rows);
             bind_tex(0, g.s3.t_plain);
