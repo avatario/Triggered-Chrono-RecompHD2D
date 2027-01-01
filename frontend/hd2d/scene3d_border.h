@@ -207,6 +207,30 @@ static void emit_border(build_ctx *c)
                     break;
                 }
         }
+    /* On a landscape the wood at a side stands as high as its ground: its
+       leaves bend over that edge, down behind the first trees beyond it. */
+    for (int side = 0; side < 2 && have_terrain; side++)
+        for (int y = y0; y < y1 + 9 && ends[2 * side]; y++) {
+            float in = side ? 8.0f * (float)x1 - 9 : 8.0f * (float)x0 + 9, top[2], z[2];   /* (from a little inside) */
+            int ok = 1;
+            for (int j = 0; j < 2; j++) {
+                float q = 8.0f * (float)(y + j), up = ground_at(s, in, fminf(q, 8.0f * (float)H - 1));
+                int leafy_ = tree_at(tree_c, in, q) >= 0.25f;
+                ok &= leafy_;
+                top[j] = (leafy_ ? tree_at(tree_h, in, q) : 0) + up - 1.5f, z[j] = q + up;
+            }
+            for (int i = ok ? 0 : 1; (ok || wood_side[side]) && i < 8; i++) {
+                float p[4][3], up[4][3];
+                for (int k = 0; k < 4; k++) {
+                    int j = k >> 1, o = side ? i + (k & 1) : i + 1 - (k & 1);
+                    float d = o < 2 ? 0 : (float)(o - 1) / 7;
+                    p[k][0] = in + (side ? 8.0f : -8.0f) * (float)o, p[k][1] = top[j] - 46 * d * d, p[k][2] = z[j];
+                    up[k][0] = (side ? 0.8f : -0.8f) * d, up[k][1] = 1 - 0.4f * d, up[k][2] = 0.3f;
+                }
+                const art_at *a = &leafy[y / LEAF_H % n_leafy];
+                wood_quad(c, a->l, a->x + i % LEAF_W, a->y + y % LEAF_H, p, up);
+            }
+        }
     for (int row = 0; row < 3; row++) {
         for (float x = 8.0f * (float)x0 - 30; x < 8.0f * (float)x1 + 30 && n < MAX_BORDER; x += 21 + 17 * tree_rnd(&r)) {
             int tx = (int)x / 8 < x0 ? x0 : (int)x / 8 >= x1 ? x1 - 1 : (int)x / 8;
