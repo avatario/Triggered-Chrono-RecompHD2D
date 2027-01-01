@@ -1447,6 +1447,10 @@ void main()
     {
         vec3 texel = tex.rgb;
         float m = dot(col, vec3(0.3, 0.55, 0.15));   // (what is meant to be black stays so)
+        if (uFight > 0.0) {   // a spell's red sky: one pure color looks no darker than it is strong
+            float most = max(col.r, max(col.g, col.b)), low = min(col.r, min(col.g, col.b));
+            m = mix(m, most, 0.62 - 0.62 * smoothstep(0.06, 0.30, (col.r + col.g + col.b - most - low) / max(most, 0.001)));
+        }
         float by = mix(1.0, pow(max(m, 0.085), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
         // (a trace of blue or red in the dark is no bright blue or red in the light)
         float pale = obj ? 0.0 : mix(0.62, 0.06, smoothstep(0.3, 0.65, (col.r - max(col.g, col.b)) / max(m, 0.004))) * smoothstep(1.0, 2.4, by) * (1.0 - smoothstep(0.05, 0.26, m));
@@ -1778,6 +1782,15 @@ void main()
     if (uMathAmt > 0.0) {
         vec4 f = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));   // a: the light a spot keeps (0.5: none; under it, turned to its opposite)
         f.a = clamp((f.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+        if (uFight > 0.0 && !obj) {   // what hides the place hangs before it: its shape doesn't climb over things
+            vec3 q = uEye + (vWorld - uEye) * clamp((uEye.y - uCam.z) / max(uEye.y - vWorld.y, 1.0), 0.5, 2.0);
+            vec2 s = vec2(q.x - uCam.x, q.z - q.y - uCam.y) / vec2(256.0, 224.0);
+            vec4 f2 = texture(uMath, clamp(s, vec2(0.004), vec2(0.996)));
+            f2.a = clamp((f2.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+            float over = 1.0 - smoothstep(0.15, 0.45, min(abs(f.a), abs(f2.a)));
+            f = mix(f, f2, over);
+            sp = mix(sp, s, over);
+        }
         vec2 out_ = max(-sp, sp - 1.0);   // (a shape ends with the picture; what tints all of it goes on)
         float off = smoothstep(0.0, 0.05, max(out_.x, out_.y)) * (1.0 - smoothstep(0.3, 0.6, f.a));
         f = mix(f, vec4(vec3(0.502), 1.0), off);

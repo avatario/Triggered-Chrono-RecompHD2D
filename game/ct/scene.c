@@ -994,6 +994,23 @@ static void lights_of(ct_scene *out)
     }
 }
 
+/* A fight writes over the map's grids, and when it is lost they stay so, with
+   the field's code running again and the place still on the screen. 1: what
+   is in memory is the map last seen there (but for what events changed). */
+static uint8_t map_kept[4][64 * 256];
+static const struct { int at, n; } map_part[4] = {{GRID, 64 * 256}, {META12, 512 * 8}, {META3, 256 * 8}, {PROPS, 64 * 256}};
+static int map_there(const uint8_t *w)
+{
+    for (int p = 0; p < 4; p++) {
+        int same = 0;
+        for (int k = 0; k < map_part[p].n; k++)
+            same += w[map_part[p].at + k] == map_kept[p][k];
+        if (same * 2 < map_part[p].n)
+            return 0;
+    }
+    return 1;
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
@@ -1004,9 +1021,14 @@ int ct_game_scene(ct_scene *out)
     n_slots = 0;
     if (!memcmp(w + NMI_VECTOR, battle_nmi, sizeof battle_nmi))
         return battle_scene(w, out);
+    static int after;   /* a fight was on, and its map isn't back */
+    after |= in_battle;
+    if (after && have_field && u16at(w, LOCATION) == field_scene.map_id && !memcmp(w + NMI_VECTOR, field_nmi, sizeof field_nmi) && !map_there(w))
+        return battle_scene(w, out);
     in_battle = 0;
     if (memcmp(w + NMI_VECTOR, field_nmi, sizeof field_nmi))
         return ct_world_scene(out);   /* the world map, or nothing */
+    after = 0;
     unsigned mw = w[L1_W] > w[L2_W] ? w[L1_W] : w[L2_W];
     unsigned mh = w[L1_H] > w[L2_H] ? w[L1_H] : w[L2_H];
     if (!mw || !mh || mw > CT_SCENE_MAX_CELLS || mh > CT_SCENE_MAX_CELLS)
@@ -1026,6 +1048,8 @@ int ct_game_scene(ct_scene *out)
         last_hash = h;
         generation++;
         build(w, mw, mh);
+        for (int p = 0; p < 4; p++)
+            memcpy(map_kept[p], w + map_part[p].at, (size_t)map_part[p].n);
     }
 
     out->mode = CT_SCENE_FIELD;

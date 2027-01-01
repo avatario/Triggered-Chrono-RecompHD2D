@@ -2696,6 +2696,12 @@ static void light_lamps(const ct_scene *sc, const float *at)
         lift = lift < 0.5f ? 0.5f : lift;
         if (sc->vista)   /* (most of it is the night sky: its lights are bright enough) */
             lift = 1 - 0.3f * (1 - lift);
+        static float before = -1;   /* (a fight's spells darken the place: that is no darker art) */
+        static int whose = -1;
+        if (sc->battle && before > 0 && whose == (int)sc->map_id)
+            lift = before;
+        else
+            before = lift, whose = (int)sc->map_id;
     }
     art_lift += (lift - art_lift) * 0.08f;
 }

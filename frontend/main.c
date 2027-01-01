@@ -1325,6 +1325,7 @@ static const uint8_t *boxes_now(void)
     /* Ice around a fighter is a thing of its own in the scene (scene3d_ice.h),
        not its picture; around whom is as it was when it came. */
     static int iced = -1;
+    int lit_sheet = 0;   /* all of it mixed into the place, and large */
     if (fight && sc->ice) {
         int on[16] = {0}, most = 4;
         for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
@@ -1359,6 +1360,7 @@ static const uint8_t *boxes_now(void)
             hd2d_set_picture(whole_picture(sc, mark, vista ? 40 : 999), part);
             /* (a picture that is no light, and not a black hole either, stays one) */
             mixed = pst && pst->add_subscreen && pst->sub_enabled ? mixed : 0;
+            lit_sheet = mixed * 10 > all * 9 && all > 1500;
             sheet_cut = mixed * 10 > all * 9 ? sheet_cut || (part == 15 && all > 1500) : sheet_cut && black * 10 > all * 6;   /* (rings of light over them all) */
         }
     }
@@ -1368,6 +1370,8 @@ static const uint8_t *boxes_now(void)
     long now = sched_frame_count();
     if (fight && sheet_cut)
         sheet_at = now;
+    else if (fight && lit_sheet && now >= sheet_at && now - sheet_at < 40)
+        sheet_at = now;   /* (and stays so as it grows over the screen, till it is gone) */
     sheet_cut = 0;
     int sheet = fight && now >= sheet_at && now - sheet_at < 40;
     for (int k = 0; sheet && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
