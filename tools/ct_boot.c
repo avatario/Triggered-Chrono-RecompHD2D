@@ -465,6 +465,41 @@ static void dump_state(void)
             fclose(f);
     }
 }
+
+/* An object's whole picture as its sprites show it: the color index of each
+   pixel ('.' none), a line a row, after its place on the screen and its set. */
+static void dump_figure(FILE *f, const ct_scene *s, int k)
+{
+    static char px[256][257];
+    const ct_scene_object *o = &s->object[k];
+    int x0 = 256, y0 = 256, x1 = 0, y1 = 0, set = 0;
+    if (!o->n_pieces || !s->oam || !s->vram)
+        return;
+    memset(px, '.', sizeof px);
+    for (int j = o->n_pieces - 1; j >= 0; j--) {
+        unsigned e = o->piece[j] & 127u, w0 = s->oam[2 * e], w1 = s->oam[2 * e + 1], hi = s->oam[256 + e / 8] >> (2 * (e & 7)) & 3;
+        int size = s->obj_size[hi >> 1], X = (int)(w0 & 0xFF) - (hi & 1 ? 256 : 0), Y = (int)(w0 >> 8);
+        set = (int)(w1 >> 9 & 7);
+        for (int i = 0; i < size * size; i++) {
+            int u = i % size, v = i / size, x = X + u, y = (Y + v) & 255;
+            int a = w1 & 0x4000 ? size - 1 - u : u, b = w1 & 0x8000 ? size - 1 - v : v;
+            unsigned n = ((w1 & 0xFF) + (unsigned)(a >> 3) + 16u * (unsigned)(b >> 3)) & 0xFF;
+            unsigned at = s->obj_chr[w1 >> 8 & 1] + n * 16u + (unsigned)(b & 7), bit = 7u - (unsigned)(a & 7);
+            unsigned p = s->vram[at & 0x7FFF], q = s->vram[(at + 8) & 0x7FFF];
+            unsigned c = (p >> bit & 1) | (p >> (bit + 8) & 1) << 1 | (q >> bit & 1) << 2 | (q >> (bit + 8) & 1) << 3;
+            if (!c || x < 0 || x > 255)
+                continue;
+            px[y][x] = "0123456789ABCDEF"[c];
+            x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1, y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+        }
+    }
+    fprintf(f, "figure %d %d %d %d", k, x0, y0, set);
+    for (int c = 0; c < 16 && s->cgram; c++)
+        fprintf(f, " %04X", s->cgram[128 + 16 * set + c]);
+    fputc('\n', f);
+    for (int y = y0; y <= y1; y++)
+        fprintf(f, "  %.*s\n", x1 - x0 + 1, &px[y][x0]);
+}
 /* --scene: the scene (module.h) as text, one record per line. */
 static void dump_scene(void)
 {
@@ -501,6 +536,8 @@ static void dump_scene(void)
             }
             fputc('\n', f);
         }
+        for (int k = 0; k < s.n_effects; k++)
+            fprintf(f, "effect %d who %d %d %d %d %d\n", s.effect[k].kind, s.effect[k].who, s.effect[k].x, s.effect[k].y, s.effect[k].x2, s.effect[k].y2);
         for (int k = 0; k < s.n_objects; k++) {
             const ct_scene_object *o = &s.object[k];
             fprintf(f, "object %d %d %d %d %d", k, (int)o->x, (int)o->y, o->z,
@@ -508,6 +545,7 @@ static void dump_scene(void)
             for (int p = 0; p < o->n_pieces; p++)
                 fprintf(f, " %d", o->piece[p]);
             fputc('\n', f);
+            dump_figure(f, &s, k);
         }
     } else if (ok && s.mode == CT_SCENE_WORLD) {
         /* The same records, at the world map's strides (cell = tile), and
@@ -652,6 +690,10 @@ static void on_frame(long f)
         write_thumb(thumbs, sched_frame());
     if (hash_log)
         write_state_hashes(hash_log, f);
+    if (scene_path) {   /* (a fight's scene is the map's, kept from just before) */
+        static ct_scene kept;
+        ct_scene_capture(&kept);
+    }
     if (f == last_frame && (wram_path || vram_path || aram_path || scene_path))
         dump_state();
     if (ref_log)

@@ -13,6 +13,7 @@ static uint8_t water_map[T][T][4];
 enum { WPX = 8 * T };
 static uint8_t water_px[WPX][WPX][4];
 static int water_any = 2;   /* 1: the last map had some */
+static int wet_due[4], water_due;   /* the part of the picture that has some, to be looked at closely (s3d_water_map) */
 
 /* How far each tile is from the ones that are 0, over water alone (px). */
 static void water_far(float d[T][T], int W, int H, int any)
@@ -127,6 +128,27 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
                 is[y][x] = blue && k == W_WATER;
             }
         }
+    /* Planks: what is no water's color and warm, and the slots between them:
+       a bridge lies over the water, with all that is drawn on that. */
+    static uint8_t deck[WPX][WPX], wide[WPX][WPX];
+    enum { SLOT = 3 };
+    memset(wide, 0, sizeof wide);
+    for (int y = Y0; y <= Y1; y++)
+        for (int x = X0; x <= X1; x++) {
+            int c = col[y][x];
+            deck[y][x] = !is[y][x] && c != 0xFFFF && water_kind[y >> 3][x >> 3] != W_FALL && (c & 31) >= (c >> 10 & 31) + 3 && (c & 31) >= 6;
+        }
+    for (int axis = 0; axis < 2; axis++)   /* closed along either way */
+        for (int y = Y0; y <= Y1; y++)
+            for (int x = X0; x <= X1; x++) {
+                int near_[2] = {deck[y][x], deck[y][x]};
+                for (int s_ = 0; s_ < 2; s_++)
+                    for (int i = 1; i <= SLOT && !near_[s_]; i++) {
+                        int u = axis ? x : x + (s_ ? i : -i), v = axis ? y + (s_ ? i : -i) : y;
+                        near_[s_] = u >= X0 && v >= Y0 && u <= X1 && v <= Y1 && deck[v][u];
+                    }
+                wide[y][x] |= near_[0] && near_[1];
+            }
     /* Glints, dither and specks of dirt are neither shore nor land. */
     for (int pass = 0; pass < 2; pass++) {
         static int down[WPX + 5];   /* of each column, the five about this row */
@@ -149,6 +171,16 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
         }
         memcpy(is, to, sizeof is);
     }
+    for (int y = Y0; y <= Y1; y++)         /* (specks of it are none) */
+        for (int x = X0; x <= X1; x++) {
+            int n = 0;
+            for (int k = 0; k < 25 && wide[y][x] && is[y][x]; k++) {
+                int u = x + k % 5 - 2, v = y + k / 5 - 2;
+                n += u >= X0 && v >= Y0 && u <= X1 && v <= Y1 && wide[v][u];
+            }
+            if (n >= 13)
+                is[y][x] = 0;
+        }
     /* Pieces too small, or with no tile that is all water near, are some blue thing. */
     for (int y = Y0; y <= Y1; y++)
         for (int x = X0; x <= X1; x++) {
@@ -235,9 +267,7 @@ static void find_water(const ct_scene *s)
     static float lip[T][T], foot[T][T], shore[T][T], vx[2][T][T], vy[2][T][T];
     int W = 2 * s->map_w, H = 2 * s->map_h, n = 0;
     memset(water_map, 0, sizeof water_map);
-    if (water_any)
-        for (int k = 0; k < WPX * WPX; k++)
-            memcpy(water_px[k / WPX][k % WPX], (const uint8_t[4]){128, 128, 0, 255}, 4);
+    water_due = 0;
     int had = water_any, X0 = W, Y0 = H, X1 = 0, Y1 = 0;
     water_any = had ? 2 : 0;   /* (2: none, but the last one's has to go) */
     for (int y = 0; y < T; y++)
@@ -257,9 +287,6 @@ static void find_water(const ct_scene *s)
         }
     if (!n)
         return;
-    if (!had)
-        for (int k = 0; k < WPX * WPX; k++)
-            memcpy(water_px[k / WPX][k % WPX], (const uint8_t[4]){128, 128, 0, 255}, 4);
     water_any = 1;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
@@ -317,7 +344,8 @@ static void find_water(const ct_scene *s)
         }
     X0 = X0 > 2 ? X0 - 2 : 0, Y0 = Y0 > 2 ? Y0 - 2 : 0;
     X1 = X1 + 2 < W ? X1 + 2 : W - 1, Y1 = Y1 + 2 < H ? Y1 + 2 : H - 1;
-    wet_pixels(s, 8 * X0, 8 * Y0, 8 * X1 + 7, 8 * Y1 + 7);
+    memcpy(wet_due, (const int[4]){8 * X0, 8 * Y0, 8 * X1 + 7, 8 * Y1 + 7}, sizeof wet_due);
+    water_due = 1;
 }
 
 int s3d_is_water(int x, int y)
@@ -325,10 +353,16 @@ int s3d_is_water(int x, int y)
     return x >= 0 && y >= 0 && x < 8 * T && y < 8 * T && water_kind[y / 8][x / 8] != W_DRY;
 }
 
-const uint8_t *s3d_water_map(void)
+static const ct_scene *without_chests(const ct_scene *s);
+const uint8_t *s3d_water_map(const ct_scene *s)
 {
     if (!water_any)
         return NULL;
+    for (int k = 0; k < WPX * WPX; k++)
+        memcpy(water_px[k / WPX][k % WPX], (const uint8_t[4]){128, 128, 0, 255}, 4);
+    if (water_due)
+        wet_pixels(s->mode == CT_SCENE_FIELD ? without_chests(s) : s, wet_due[0], wet_due[1], wet_due[2], wet_due[3]);
+    water_due = 0;
     water_any &= 1;
     return &water_px[0][0][0];
 }

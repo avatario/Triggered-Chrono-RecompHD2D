@@ -148,8 +148,8 @@ static int mark_flame(const ct_scene *s, int j)
     X1 = X1 > FLAME_PX - 1 ? FLAME_PX - 1 : X1, Y1 = Y1 > FLAME_PX - 1 ? FLAME_PX - 1 : Y1;
     if (flames[j].half) {
         int a = flames[j].half;
-        X0 = X0 < flames[j].lx - a ? flames[j].lx - a : X0, X1 = X1 > flames[j].lx + a ? flames[j].lx + a : X1;
-        Y0 = Y0 < flames[j].ly - 2 * a ? flames[j].ly - 2 * a : Y0, Y1 = Y1 > flames[j].ly + a - 3 ? flames[j].ly + a - 3 : Y1;
+        X0 = flames[j].lx > 2 * a ? flames[j].lx - 2 * a : 0, X1 = flames[j].lx + 2 * a < FLAME_PX ? flames[j].lx + 2 * a : FLAME_PX - 1;
+        Y0 = flames[j].ly > 3 * a ? flames[j].ly - 3 * a : 0, Y1 = Y1 > flames[j].ly + a - 3 ? flames[j].ly + a - 3 : Y1;
     }
     int w = X1 - X0 + 1, h = Y1 - Y0 + 1;
     if (w < 1 || h < 1 || w > FILL_W - 8 || h > FILL_W - 8)
@@ -157,7 +157,7 @@ static int mark_flame(const ct_scene *s, int j)
     static uint8_t may[FILL_W * FILL_W];
     for (int l = 0; l < 2; l++) {
         const ct_scene_layer *L = layer_of(s, l);
-        if (!L || L->bpp != 4)
+        if (!L || L->bpp != 4 || (flames[j].half && l == flames[j].layer))   /* (such a one is known by the light it throws on the ground: that stays) */
             continue;
         int all = 0, other_ = 0;
         float c[3];
@@ -190,6 +190,8 @@ static int mark_flame(const ct_scene *s, int j)
                     int dx = x - (flames[j].x0 + 11), dy = y - (flames[j].y0 + 9);
                     may[(y - Y0) * w + x - X0] = l == flames[j].layer && dx * dx + dy * dy <= 110 ? 3 : 0;
                 }
+                if (flames[j].half && abs(x - flames[j].lx) > flames[j].half && y > flames[j].ly - flames[j].half)
+                    may[(y - Y0) * w + x - X0] = 0;   /* (beside it what burns, above it what flies off) */
                 *was = (uint16_t)now;
             }
         if (flames[j].f.kind == CT_LAMP_PIT ? 10 * other_ > 9 * all : other_ > all / 3) {   /* the whole place got lighter or darker: that is no flame */
@@ -326,7 +328,7 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
             flames[j].w = (float)(flames[j].x1 - flames[j].x0 + 1);
             flames[j].h = (float)(flames[j].y1 - flames[j].y0 + 1);
             if (l->half)
-                flames[j].w = 1.6f * (float)l->half, flames[j].h = 2.7f * (float)l->half;
+                flames[j].w = 1.5f * (float)l->half, flames[j].h = 1.75f * (float)l->half;
             float cx = 0.5f * (float)(flames[j].x0 + flames[j].x1 + 1);
             float row = l->kind == CT_LAMP_GLOW ? 0.5f * (float)(flames[j].y0 + flames[j].y1 + 1) : (float)flames[j].y1 + 0.5f;
             float at[3];

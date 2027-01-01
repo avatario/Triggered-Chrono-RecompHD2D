@@ -526,6 +526,32 @@ static void find_levels(build_ctx *c)
                     has[lv_reg[y][x]] = 2;
                     level[lv_reg[y][x]] = level[lv_reg[v][u]];
                 }
+    /* One that is only the top of something (a dish up some steps of its own):
+       that stands on what is south of it, as a wall does, and so does what is
+       on it. */
+    static uint8_t ground[MAX_REGIONS], top[T][T];
+    memset(top, 0, sizeof top);
+    memset(ground, 0, sizeof ground);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (lv_kind[y][x] == L_FLOOR && (spots[0][y][x].kind != 't' || spots[0][y][x].loose) &&
+                (spots[1][y][x].kind != 't' || spots[1][y][x].loose))
+                ground[lv_reg[y][x]] = 1;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (lv_kind[y][x] == L_FLOOR && !ground[lv_reg[y][x]] && !has[lv_reg[y][x]])
+                lv_kind[y][x] = L_WALL, top[y][x] = 1;
+    for (int pass = 0; pass < 3; pass++)   /* (and its rim, where nobody can walk) */
+        for (int y = H - 2; y >= 0; y--)
+            for (int x = 1; x < W - 1; x++)
+                for (int l = 0; l < 2 && !top[y][x]; l++) {
+                    const spot *p = &spots[l][y][x];
+                    if (p->loose || lv_kind[y][x] >= L_STAIR ||
+                        !((p->kind == 't' && (top[y][x - 1] || top[y][x + 1] || top[y + 1][x])) ||
+                          (p->kind == 'f' && top[y + 1][x])))
+                        continue;
+                    lv_kind[y][x] = L_WALL, top[y][x] = 1;
+                }
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++)
             if (lv_kind[y][x] == L_FLOOR) {

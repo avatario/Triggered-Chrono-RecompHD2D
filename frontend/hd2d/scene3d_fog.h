@@ -16,7 +16,7 @@ static int fog_n;
 
 static int fog_here(void)   /* the dark; or mist, or the fog of a foggy day, which are pale */
 {
-    return air_is == AIR_WISPS || air_is == AIR_FOG || air_is == AIR_MIST;
+    return low_fog && (air_is == AIR_WISPS || air_is == AIR_FOG || air_is == AIR_MIST);
 }
 static void fog_clear(void)
 {
@@ -41,12 +41,21 @@ static void fog_shift(int dx, int dy)   /* by blocks */
         }
     memcpy(fb, fb_new, sizeof fb);
 }
+/* Something taller than the fog that the map's own ground doesn't tell of: it
+   fills in round that. */
+static int fog_stands(const ct_scene *s, float x, float y)
+{
+    const int16_t *p = s->prism;
+    return p[4] && x > (float)p[0] - 3 && x < (float)p[2] + 3 && y > (float)p[1] - 3 && y < (float)p[3] + 3;
+}
 /* Floor right here, be it next to a wall, a step or a door; not the plain
    filling past the walls (scene3d_air.h, floor_there). */
 static int fog_floor(const ct_scene *s, float x, float y)
 {
     int cx = (int)x >> 4, cy = (int)y >> 4;
     float hue = 0, c[3];
+    if (fog_stands(s, x, y))
+        return 0;
     if (x < 4 || y < 4 || cx >= s->map_w || cy >= s->map_h)
         return 0;
     if (s->sky && air_is != AIR_WISPS)   /* (outside it lies over all there is, water too) */
@@ -112,7 +121,7 @@ static void fog_step(const ct_scene *s, float dt)
     }
     for (int y = 0; y < BH; y++)
         for (int x = 0; x < BW; x++) {
-            int from = 0, on = fb[y][x].is || fog_over(x, y, &from);
+            int from = 0, on = fb[y][x].is || (!fog_stands(s, (float)(fog_x0 + x * FC * FB + FC), (float)(fog_y0 + y * FC * FB + FC)) && fog_over(x, y, &from));
             if (on && !fb[y][x].is)
                 for (int i = 0; i < 4; i++)
                     fb[y][x].y[i] = fb[from / BW][from % BW].y[1];
@@ -183,7 +192,7 @@ static void fog_step(const ct_scene *s, float dt)
         for (int x = 1; x < FW - 1; x++)
             f_u[y][x] -= 0.5f * (f_p[y][x + 1] - f_p[y][x - 1]), f_v[y][x] -= 0.5f * (f_p[y + 1][x] - f_p[y - 1][x]);
     /* All of it goes along; what is torn grows together from where it is whole. */
-    float back = expf(-0.22f * dt);
+    float back = expf(-0.34f * dt);
     for (int y = 0; y < FH; y++)
         for (int x = 0; x < FW; x++) {
             float sx = f_u[y][x] * dt, sy = f_v[y][x] * dt, a = fminf(fmaxf((float)x - sx / FC, 0), FW - 1.001f), b = fminf(fmaxf((float)y - sy / FC, 0), FH - 1.001f);
@@ -246,7 +255,7 @@ static void fog_draw(void)
     int pale = air_is != AIR_WISPS;
     float col[3] = {0, 0, 0};
     if (pale)
-        airy(air_is == AIR_MIST ? (const float[3]){0.90f, 0.93f, 0.84f} : (const float[3]){0.80f, 0.85f, 0.90f}, col);
+        airy(air_is == AIR_MIST && now && now->life & CT_LIFE_HUMID ? (const float[3]){0.90f, 0.93f, 0.84f} : (const float[3]){0.80f, 0.85f, 0.90f}, col);
     int open = pale;
     if (open)
         fog_soft();

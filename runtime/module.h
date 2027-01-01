@@ -132,6 +132,10 @@ typedef struct {
 #define CT_SHAPE_WATER    '~'
 #define CT_SHAPE_SKY      'y'   /* a painted sky: 'f', but nothing shades it */
 #define CT_SHAPE_EDGE     'e'   /* floor, but beside a wall it stands up with it (an outline) */
+/* The dark between rooms and its rim: 't', all of a piece, where it is the
+   top of something solid (only floor about it); '_' where it is the outside. */
+#define CT_SHAPE_MASS     'K'
+#define CT_SHAPE_RIM      'k'   /* its rim along the head of a wall: 't' either way */
 
 typedef struct {
     uint8_t present;
@@ -202,11 +206,13 @@ typedef struct {
                                 and light bursts on it */
     uint8_t top;     /* a number: before everything, whoever it is over */
     uint8_t lights;          /* CT_FX_SHINE: its light falls on what is around it */
+    uint8_t party;           /* one of the player's own characters */
+    uint16_t eyes;           /* a machine's: which of its 16 colors are its eyes and lamps, a bit each */
 } ct_scene_object;
 
 /* What an effect's object shows, for a view that can do better than its
    pictures. */
-enum { CT_FX_NONE, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, lightning) */
+enum { CT_FX_NONE, CT_FX_BOLT, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, lightning) */
        CT_FX_ORB, CT_FX_GATE, CT_FX_GATE_LOW,   /* a small time gate; a big one, its lower half */
        CT_FX_FLAME, CT_FX_FIRE, CT_FX_BLAST, CT_FX_BLAST_BIG, CT_FX_ROCKET, CT_FX_ROCKET_GOLD,
        CT_FX_SPLASH };
@@ -255,6 +261,10 @@ typedef struct {
 #define CT_SCENE_MAX_LAMPS 128
 
 /* The kind of place, for the colors of its light. */
+enum { CT_SPELL_BOLT = 1, CT_SPELL_DARK = 2, CT_SPELL_WATER = 4, CT_SPELL_FIRE = 8, CT_SPELL_ICE = 16,
+       CT_SPELL_MEND = 32,        /* heals, wakes, wards */
+       CT_SPELL_MIND = 64,        /* waves that lull */
+       CT_SPELL_RAY = 128 };      /* a beam of light */
 enum { CT_MOOD_PLAIN, CT_MOOD_DAY, CT_MOOD_NIGHT, CT_MOOD_HOME, CT_MOOD_STONE, CT_MOOD_CAVE,
        CT_MOOD_MACHINE, CT_MOOD_HOT, CT_MOOD_GLOOM, CT_MOOD_COUNT };
 
@@ -273,7 +283,8 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_DINOSAURS = 1 << 18,    /* large and small, over open land; one at sea */
        CT_LIFE_SPORES = 1 << 19,       /* in a cave's air */
        CT_LIFE_STEAM = 1 << 20, CT_LIFE_COLD = 1 << 21,     /* out of old pipes; so cold that one's breath shows */
-       CT_LIFE_FUMES = 1 << 22, CT_LIFE_WISPS = 1 << 23, CT_LIFE_HUMID = 1 << 24 /* warm and wet: mist */ };  /* bad places: what rises there, and what drifts about */
+       CT_LIFE_FUMES = 1 << 22, CT_LIFE_WISPS = 1 << 23, CT_LIFE_HUMID = 1 << 24,   /* warm and wet: mist */
+       CT_LIFE_WOODS = 1 << 25 /* a forest's own air */ };  /* bad places: what rises there, and what drifts about */
 /* What grows and lies about in a place, and the small animals on its floor:
    for a view with depth, pictures only, as above. */
 enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,
@@ -360,6 +371,8 @@ typedef struct {
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
     uint8_t cabin;                /* a craft from above, open: who is aboard lies under its hull, seen through the hole in it */
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
+    int16_t prism[5];             /* CT_SCENE_FIELD: a hollow pyramid of light stands there: its base's
+                                     left, back, right, front, px on the map, its height (0: none) */
     int16_t back_disc[3];         /* a black sun before it: its middle on the screen and its radius, px (0: none) */
     uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
                                      that stands still (a machine coming down): layer[0] isn't
@@ -374,6 +387,9 @@ typedef struct {
     int8_t south;            /* ... and this many px further down the map */
     uint8_t ice;             /* CT_SCENE_FIELD: the picture a fight paints on the third layer, if it does,
                                 is of ice around one of them: 1, 2: it is going */
+    uint8_t spell;           /* CT_SCENE_FIELD: what the move being made in a fight is of: CT_SPELL_*,
+                                several for one made of two; 0: none, or only muscle */
+    uint8_t spell_by;        /* ... and the object that makes it, 0xFF: none */
     /* CT_SCENE_WORLD: fire breaks out of the ground here (map px; its width,
        0: none), and what it throws up: px from there, to the right and up. */
     int16_t erupt_x, erupt_y, erupt_w;
@@ -397,6 +413,7 @@ typedef struct {
     uint8_t n_effects;
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
     uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
+    uint8_t panels;          /* how much the lamps, buttons and screens in its art shine, 0-255 */
     uint8_t metal, rust;     /* how much they are metal, and how far that has rusted, 0-255 */
     uint8_t shore;       /* the ground goes on past its sides and its foot, whatever hangs behind it */
     uint8_t dark_side;   /* what stands at its edge ends in black: past it the place comes out of the dark (1 left, 2 right) */
@@ -419,6 +436,7 @@ enum {
     CT_EFFECT_FROST,       /* cold light in the air at (x, y) */
     CT_EFFECT_ICED,        /* who's blade freezes: from its hilt (x, y) to its tip */
     CT_EFFECT_SWEEP,       /* a crescent of ice, bent to the right, in the box (x, y)-(x2, y2) */
+    CT_EFFECT_STROKES,     /* who is nothing but strokes of lightning, in that box: its pieces are still its own */
 };
 
 /* Module export (optional): describe this frame's scene. Returns 0 with

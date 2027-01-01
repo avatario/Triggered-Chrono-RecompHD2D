@@ -416,6 +416,18 @@ const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n)
 /* An attack's own light, eased: its pictures come and go every few frames. */
 static struct { float at[3], col[3], reach, amt, want; } shine[8];
 
+void s3d_fx_eye(float x, float y, float z, const float col[3], float size, int lights)
+{
+    float on = 0.90f + 0.07f * sinf(2.3f * clock_ + 0.1f * x) + 0.03f * sinf(17 * clock_ + x);
+    unsigned char c[3];
+    for (int i = 0; i < 3; i++)
+        c[i] = (unsigned char)(255 * col[i]);
+    put(K_HALO, x, y, z, 1.5f + 0.8f * size, 1.5f + 0.8f * size, 0.75f * on, 0, col, 0);
+    put(K_HALO, x, y, z, 5.5f + 2 * size, 5.5f + 2 * size, 0.34f * on, 0, col, 0);
+    if (lights)
+        add_glow(x, y, z + 7, c, 0.42f * on, 40);
+}
+
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach)
 {
     int k = -1, dim = 0;

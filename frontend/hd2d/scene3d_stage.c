@@ -6,7 +6,7 @@
 #include <math.h>
 #include "scene3d_stage.h"
 
-enum { MOTES = 26, MAX_QUADS = MOTES + CT_SCENE_MAX_OBJECTS + 1, K_SPARK = 4, K_SHAFT = 43, K_CAST = 44 };
+enum { MOTES = 26, MAX_QUADS = MOTES + CT_SCENE_MAX_OBJECTS + 3, K_SPARK = 4, K_SHAFT = 43, K_CAST = 44, K_PANE = 66 };
 static s3d_drop out_[6 * MAX_QUADS];
 static int n_;
 
@@ -45,6 +45,17 @@ const s3d_drop *s3d_stage_draw(const ct_scene *s, float time, int *n)
             float on = sinf(3.14159f * t) * (0.55f + 0.45f * sinf(time * 1.3f + 5 * a));
             if (on > 0.03f)
                 quad(mx - r, my - r, mx + r, my + r, 7, K_SPARK, 0.55f * on * sun, r, 0, gold);
+        }
+    }
+    if (s->prism[4]) {                         /* four panes that meet in a point; those behind first */
+        const float x0 = s->prism[0], z0 = s->prism[1], x1 = s->prism[2], z1 = s->prism[3], y0 = s3d_floor_at(s, (x0 + x1) / 2, (z0 + z1) / 2);
+        const float foot[4][2] = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}};
+        static const int turn[4] = {0, 3, 1, 2};
+        for (int k = 0; k < 4; k++) {
+            int a = turn[k], b = (a + 1) & 3;
+            const float p[3][3] = {{foot[a][0], y0 + 0.4f, foot[a][1] + y0}, {foot[b][0], y0 + 0.4f, foot[b][1] + y0}, {(x0 + x1) / 2, y0 + s->prism[4], (z0 + z1) / 2 + y0}};
+            for (int i = 0; i < 3 && n_ < 6 * MAX_QUADS; i++)
+                out_[n_++] = (s3d_drop){p[i][0], p[i][1], p[i][2], i == 0, i == 1, 1, 1, (float)a, K_PANE, 0.20f, 0.36f, 1.0f};
         }
     }
     *n = n_;

@@ -183,7 +183,7 @@ static uint32_t life_of(int tileset)
     static const uint32_t life[64] = {
         [0x00] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS, [0x01] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS | CT_LIFE_BUTTERFLIES,
         [0x02] = CT_LIFE_DUST, [0x05] = CT_LIFE_DUST, [0x32] = CT_LIFE_DUST,
-        [0x03] = CT_LIFE_FIREFLIES | CT_LIFE_LEAVES,
+        [0x03] = CT_LIFE_FIREFLIES | CT_LIFE_LEAVES | CT_LIFE_WOODS,
         [0x06] = CT_LIFE_STEAM | CT_LIFE_FUMES, [0x18] = CT_LIFE_STEAM, [0x19] = CT_LIFE_STEAM, [0x1F] = CT_LIFE_STEAM,
         [0x20] = CT_LIFE_STEAM, [0x2A] = CT_LIFE_STEAM, [0x2B] = CT_LIFE_STEAM, [0x08] = CT_LIFE_COLD, [0x2F] = CT_LIFE_COLD,
         [0x2C] = CT_LIFE_FUMES,
@@ -262,6 +262,22 @@ static void find_chests(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
     }
 }
 
+/* The factories' works seen from above, through the mesh of a floor: drawn
+   with what elsewhere is the front of a machine. */
+static int under_mesh(const uint8_t *w, int tileset, unsigned x, unsigned y)
+{
+    unsigned f = metatile_at(w, 0, x, y), b = metatile_at(w, 1, x, y);
+    if (tileset != 0x09 || (f != 0x0D0 && f != 0x0D4) ||
+        !(b == 0x121 || b == 0x122 || b == 0x131 || b == 0x132 || b == 0x0DE || b == 0x0EE || b == 0x0EF))
+        return 0;
+    for (unsigned k = 1; k <= 2 && k <= y; k++) {   /* (the machine itself: its window is over it) */
+        unsigned m = metatile_at(w, 1, x, y - k);
+        if ((m >= 0x110 && m <= 0x113) || (m >= 0x153 && m <= 0x165))
+            return 0;
+    }
+    return 1;
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -291,6 +307,8 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                     const char *q4 = ct_shapes_quads(tileset, (int)m);
                     for (int q = 0; q4 && q < 4; q++)
                         sh[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = q4[q];
+                    if (l && under_mesh(w, tileset, x, y))
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_FLOOR;
                 }
                 for (int q = 0; q < 4; q++) {   /* TL TR BL BR */
                     uint16_t e = (uint16_t)u16at(w, base + 2 * q);
@@ -309,6 +327,16 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
             c->plane = b & 3;
             c->flags = (over ? CT_CELL_OVERHEAD : 0) | (goo > 1 ? CT_CELL_BUBBLES : 0) |
                        ((a & 0x10) || w[PROPS + 0x80 + y * 256 + x] != 0x80 ? CT_CELL_EVENT : 0);
+        }
+    /* The chief's tent: its pole is lit at the foot alone, and black above,
+       as nothing is behind it there. It is a pole all the way up. */
+    for (unsigned y = 0; tileset == 0x0F && y < 2 * mh; y++)
+        for (unsigned x = 0; x < 2 * mw; x++) {
+            uint16_t *t = &tiles[1][y * CT_SCENE_STRIDE + x];
+            if (*t != 0x3DA8 && *t != 0x3DA9)
+                continue;
+            for (unsigned k = 1; k <= y && (t[-(int)k * CT_SCENE_STRIDE] == 0x69D0 || k < 3); k++)
+                t[-(int)k * CT_SCENE_STRIDE] = (uint16_t)(*t + (k & 1 ? 0x10 : 0));
         }
 }
 
@@ -399,7 +427,7 @@ static int far_step(const uint8_t *w, unsigned i)
 static uint8_t effect_of(const uint8_t *w, unsigned i)
 {
     static const uint8_t what[256] = {
-        [0x56] = CT_FX_SHINE,       /* lightning about a gate */
+        [0x56] = CT_FX_BOLT,        /* lightning about a gate */
         [0x57] = CT_FX_GATE, [0x58] = CT_FX_GATE_LOW, [0x97] = CT_FX_ORB,
         [0x70] = CT_FX_SHINE, [0x71] = CT_FX_SHINE, [0x79] = CT_FX_SHINE,   /* sparkles */
         [0x7C] = CT_FX_SHINE, [0x7F] = CT_FX_SHINE, [0x88] = CT_FX_SHINE, [0x96] = CT_FX_SHINE,
@@ -409,6 +437,23 @@ static uint8_t effect_of(const uint8_t *w, unsigned i)
         [0x80] = CT_FX_SPLASH, [0x81] = CT_FX_ROCKET_GOLD, [0xD6] = CT_FX_ROCKET,
     };
     return w[OBJ_TYPE + 2 * i] == 4 ? what[w[OBJ_TYPE + 1 + 2 * i]] : CT_FX_NONE;
+}
+
+/* Which colors of a machine's picture are its eyes and lamps: the player's own
+   by character, a foe by its number. */
+static uint16_t eyes_of(int foe, unsigned id)
+{
+    static const struct { uint8_t foe, id; uint16_t eyes; } who[] = {
+        {0, 0x03, 0x0060},
+        {1, 0xC0, 0x0060}, {1, 0xF8, 0x0060},
+        {1, 0x54, 0x0010}, {1, 0x55, 0x0010}, {1, 0x56, 0x0010},
+        {1, 0x89, 0x0080}, {1, 0x8A, 0x0080}, {1, 0x8B, 0x0080},
+        {1, 0x07, 0x1000}, {1, 0x80, 0x1C00}, {1, 0xD9, 0x0080}, {1, 0xF4, 0x0030},
+    };
+    for (size_t k = 0; k < sizeof who / sizeof *who; k++)
+        if (who[k].foe == foe && who[k].id == id)
+            return who[k].eyes;
+    return 0;
 }
 
 /* The objects the console's screen cuts off or doesn't show (its OAM has
@@ -464,7 +509,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
    the last field scene is kept for it. The fighters (0-2 the party, 3-10 the
    enemies) have their foot points on the screen in two tables; which OAM
    entries are whose is told by where they are. */
-enum { FIGHTERS = 11, FIGHTER_X = 0x1D0C, FIGHTER_Y = 0x1D23 };
+enum { FIGHTERS = 11, FIGHTER_X = 0x1D0C, FIGHTER_Y = 0x1D23, FIGHT_PARTY = 0x2980, FIGHT_FOES = 0xAF02 };
 static ct_scene field_scene;
 static int have_field, in_battle;
 
@@ -500,11 +545,57 @@ static void no_effects(ct_scene *out)
 
 /* The tank on the prison's bridge: its bolts (behind what is in front) and
    its explosions are objects with characters of their own. */
+/* Whether all an object shows is lightning: thin strokes, pale blue to white,
+   with nothing dark in them, as any person, beast or thing has. */
+static int is_lightning(const ct_scene *s, const ct_scene_object *o, int box[4])
+{
+    int all = 0, pale = 0, blue = 0, edge = 0;
+    box[0] = box[1] = 999, box[2] = box[3] = -999;
+    if (o->n_pieces < 2)
+        return 0;
+    for (int j = 0; j < o->n_pieces; j++) {
+        int e = o->piece[j] & 127, x0, y0, size = piece_box(s, e, &x0, &y0);
+        for (int v = 0; v < size; v++)
+            for (int u = 0; u < size; u++) {
+                unsigned w, b, i = ct_sprite_px(s, s->vram, e, u, v, &w, &b);
+                if (!i)
+                    continue;
+                unsigned c = s->cgram[128 + (s->oam[2 * e + 1] >> 9 & 7) * 16 + i];
+                int R = c & 31, G = c >> 5 & 31, B = c >> 10 & 31;
+                all++;
+                pale += B >= 13 && G >= 10 && B + 1 >= R && B + 3 >= G;
+                blue += B > R + 3;
+                for (int k = 0; k < 4; k++) {
+                    int p = u + (k == 0) - (k == 1), q = v + (k == 2) - (k == 3);
+                    edge += p < 0 || q < 0 || p >= size || q >= size || !ct_sprite_px(s, s->vram, e, p, q, &w, &b);
+                }
+                box[0] = x0 + u < box[0] ? x0 + u : box[0], box[1] = y0 + v < box[1] ? y0 + v : box[1];
+                box[2] = x0 + u > box[2] ? x0 + u : box[2], box[3] = y0 + v > box[3] ? y0 + v : box[3];
+            }
+    }
+    int w = box[2] - box[0], h = box[3] - box[1];
+    if (o->fx == CT_FX_BOLT)   /* (known to be) */
+        return all > 2;
+    return all >= 24 && pale * 10 >= all * 9 && blue * 5 >= all && edge * 10 >= all * 9 && (w > 14 || h > 14) && all * 3 < (w + 1) * (h + 1);
+}
+
 static void field_effects(ct_scene *out)
 {
     no_effects(out);
-    if (out->map_id != 0x01C || !out->oam)
+    if (!out->oam || !out->vram || !out->cgram)
         return;
+    if (out->map_id != 0x01C) {
+        for (int k = 3; k < out->n_objects && !out->battle; k++) {
+            const ct_scene_object *o = &out->object[k];
+            int b[4];
+            if (!is_lightning(out, o, b))
+                continue;
+            for (int j = 0; j < o->n_pieces; j++)
+                out->sprite_gone[o->piece[j] / 32] |= 1u << (o->piece[j] % 32);
+            effect(out, CT_EFFECT_STROKES, k, b[0], b[1], b[2], b[3]);
+        }
+        return;
+    }
     int big = 0;
     for (int k = 1; k < out->n_objects; k++)
         big = out->object[k].n_pieces > out->object[big].n_pieces ? k : big;
@@ -607,6 +698,49 @@ static int is_mark(const ct_scene *out, int e)
     return (out->oam[2 * e + 1] & 0x31FF) == 0x3006;
 }
 
+/* What a move is of, by the game's own tables: one of the party's (a double
+   or a triple is what the moves in it are), or one of the enemies'. */
+static unsigned move_of(unsigned id, int foe, int deep)
+{
+    const uint8_t *rom = bus_rom(), *m = rom + (foe ? 0x0C6FCA : 0x0C1BEB) + 11 * id;
+    if (!foe && (!id || id > 0x7B))
+        return 0;
+    unsigned e = m[foe ? 2 : 3] >> 4, is = (e & 8 ? CT_SPELL_BOLT : 0) | (e & 4 ? CT_SPELL_DARK : 0) | (e & 2 ? CT_SPELL_WATER : 0) | (e & 1 ? CT_SPELL_FIRE : 0);
+    if (foe) {
+        const uint8_t *f = rom + 0x0C7AC9 + 12 * m[4];
+        return !is && m[4] != 0xFF && f[0] == 0 && f[1] ? CT_SPELL_MEND : is;
+    }
+    if (id > 0x38) {
+        unsigned all = 0;
+        for (int k = 0; k < 3 && deep; k++) {
+            unsigned part = m[5 + k];
+            is = part == 0x1B ? 0 : is;
+            all |= part && part <= 0x38 && part != 0x12 ? move_of(part, 0, 0) : 0;
+        }
+        if (all & CT_SPELL_RAY)     /* (the beam, unless there is more to it) */
+            all = all & ~(CT_SPELL_RAY | CT_SPELL_MEND) ? all & ~CT_SPELL_RAY : CT_SPELL_RAY;
+        return id == 0x67 ? CT_SPELL_MEND : all & ~CT_SPELL_MEND ? all & ~CT_SPELL_MEND : is ? is : all;
+    }
+    if (id == 0x1B)   /* (shadow to the rules, and yet a laser) */
+        return CT_SPELL_RAY;
+    if (id == 0x12)
+        return CT_SPELL_MIND;
+    if (id == 0x02)   /* (a blade's wind) */
+        return 0;
+    if (id == 0x37)
+        return CT_SPELL_DARK;
+    if (is == CT_SPELL_WATER && (id == 0x0B || id == 0x0E || id == 0x32))
+        return CT_SPELL_ICE;
+    const uint8_t *f = rom + 0x0C213F + 12 * id;
+    return is ? is : f[0] <= 1 || f[0] == 4 || (f[0] == 2 && (f[1] == 3 || f[1] == 4)) ? CT_SPELL_MEND : 0;
+}
+static void battle_spell(ct_scene *out)
+{
+    const uint8_t *w = bus_wram() + 0xAE91;     /* who, how (2: by skill), which; 0 once it is over */
+    out->spell = w[1] == 2 && w[2] && w[0] < 11 ? (uint8_t)move_of(w[2], w[0] > 2, 1) : 0;
+    out->spell_by = w[1] == 2 && w[2] && w[0] < out->n_objects ? w[0] : 0xFF;
+}
+
 static int battle_scene(const uint8_t *w, ct_scene *out)
 {
     if (!have_field || here != field_scene.map_id || !out->oam)
@@ -630,6 +764,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         if (h == 0xA2DC9DFAu && (out->cgram[25] >> 10 & 31) >= (out->cgram[25] & 31))   /* (in brown it is a rock) */
             out->ice = (out->cgram[25] >> 10 & 31) < 30 ? 2 : 1;
     }
+    battle_spell(out);
     battle_effects(out);
     /* (the flat shadow of one who leaps over an enemy is no shade on them) */
     for (int e = 0; e < 128; e++) {
@@ -652,6 +787,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         out->object[k].x = out->camera_x + fx[k];
         out->object[k].y = out->camera_y + fy[k];
         out->object[k].facing = 0xFF;
+        out->object[k].eyes = on[k] ? eyes_of(k >= 3, k < 3 ? w[FIGHT_PARTY + k] : w[FIGHT_FOES + k - 3]) : 0;
     }
     /* Entries that touch, in the same colors, are one picture. */
     int group[128], bx[128], by[128], bs[128];
@@ -1173,6 +1309,10 @@ int ct_game_scene(ct_scene *out)
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
     static const uint8_t plates[][3] = {{0x06, 170, 255}, {0x07, 90, 200}, {0x09, 230, 120}, {0x1F, 220, 200}, {0x12, 200, 60}, {0x18, 255, 0}, {0x19, 255, 0}, {0x20, 255, 0}, {0x2A, 255, 0}, {0x2B, 200, 160}};
     out->metal = out->rust = 0;
+    static const uint8_t lamps_in[] = {0x01, 0x06, 0x09, 0x18, 0x19, 0x1A, 0x1F, 0x20, 0x28, 0x2B};   /* machines with little lamps */
+    out->panels = 0;
+    for (size_t k = 0; k < sizeof lamps_in; k++)
+        out->panels = lamps_in[k] == ts ? ts == 0x01 ? 150 : 255 : out->panels;
     out->shore = out->map_id == 0x1ED;
     out->dark_side = out->map_id == 0x15B ? 1 : out->map_id == 0x01C ? 2 : 0;
     out->halves[0] = out->map_id == 0x19F ? 24 : 0, out->halves[1] = 232;
@@ -1302,6 +1442,14 @@ int ct_game_scene(ct_scene *out)
         out->overlay_x = whole ? out->camera_x : (int32_t)u16at(w, BG3_HOFS);
         out->overlay_y = whole ? out->camera_y : (int32_t)u16at(w, BG3_VOFS);
     }
+    /* The barrier in the wood is drawn on it, a pyramid seen from before. */
+    memset(out->prism, 0, sizeof out->prism);
+    if (out->map_id == 0x2A && out->overlay_w && out->layer[2].present && (out->layer[2].tiles[12 * CT_SCENE_STRIDE + 15] & 0x3FF) == 0x47) {
+        static const int16_t barrier[5] = {66, 134, 190, 222, 80};
+        memcpy(out->prism, barrier, sizeof barrier);
+        out->overlay_w = out->overlay_h = 0;
+        out->layer[2].present = 0;
+    }
 
     /* Objects, and the OAM entries each draws: a field sprite's pieces
        use tiles from its VRAM slot ($0D00: the slot's OAM tile number). */
@@ -1320,6 +1468,8 @@ int ct_game_scene(ct_scene *out)
         ob->x = (int32_t)(u16at(w, OBJ_X + o) >> 4);
         ob->y = (int32_t)(u16at(w, OBJ_Y + o) >> 4);
         ob->facing = w[OBJ_FACING + o] <= 3 ? w[OBJ_FACING + o] : 0xFF;
+        ob->party = type <= 2;
+        ob->eyes = type <= 3 || type == 5 || type == 6 ? eyes_of(type > 3, w[OBJ_TYPE + 1 + o]) : 0;
         if (w[OBJ_ACTIVE + o] & 0x80) {
             unsigned grp = (u16at(w, OBJ_SLOT_TILE + o) & 0x1F8) >> 3;
             if (owner[grp] < 0)

@@ -1382,7 +1382,12 @@ static const uint8_t *boxes_now(void)
                 black += c[0] + c[1] + c[2] < 150;
             }
         }
-        if (parts && (vista || !(parts & (parts - 1)))) {
+        int strewn = fight && parts & (parts - 1) && sc->spell & (CT_SPELL_FIRE | CT_SPELL_ICE);   /* (the 3D view makes those itself) */
+        if (strewn) {
+            sheet_cut = 0;
+            menu_from = 144;
+            hd2d_set_picture(whole_picture(sc, mark, 999), 31);
+        } else if (parts && (vista || !(parts & (parts - 1)))) {
             int part = 0;
             while (!(parts >> part & 1))
                 part++;
@@ -1396,6 +1401,20 @@ static const uint8_t *boxes_now(void)
             mixed = pst && pst->add_subscreen && pst->sub_enabled ? mixed : 0;
             lit_sheet = mixed * 10 > all * 9 && all > 1500;
             sheet_cut = mixed * 10 > all * 9 ? sheet_cut || (part == 15 && all > 1500) : sheet_cut && black * 10 > all * 6;   /* (rings of light over them all) */
+            /* A straight shaft from the top of the picture down is one too. */
+            if (lit_sheet && sc->spell) {
+                int a[3], b[3];
+                for (int i = 0; i < 3; i++) {
+                    const uint8_t *m = mark + (4 + 24 * i) * SCHED_WIDTH;
+                    a[i] = 0, b[i] = SCHED_WIDTH - 1;
+                    while (a[i] < SCHED_WIDTH && !m[a[i]])
+                        a[i]++;
+                    while (b[i] > 0 && !m[b[i]])
+                        b[i]--;
+                }
+                if (a[0] > 8 && b[0] < SCHED_WIDTH - 8 && b[0] > a[0] + 16 && a[0] == a[1] && a[1] == a[2] && b[0] == b[1] && b[1] == b[2])
+                    sheet_cut = 1;
+            }
         }
     }
     /* A shape cut out of a sheet of color by a window (a dome of light, a

@@ -90,6 +90,7 @@ void s3d_mesh_free(s3d_mesh *m);
    ones. Rebuild when the scene's map_generation changes. Returns the
    number of quads, or -1 out of memory. */
 int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
+void s3d_reserve(s3d_mesh *map);   /* once, before the first map */
 
 /* A vista (ct_scene.vista): where its picture's (x, y) is, and its camera's
    place to look at and tilt. */
@@ -180,6 +181,8 @@ int s3d_around_color(const ct_scene *s, uint16_t *color);   /* the same, or as t
 #define S3D_ROOM_TILES 128
 #define S3D_ROOM_NEVER 255   /* pieces kept in the void to change the map with */
 int s3d_rooms(const ct_scene *s, uint8_t *label);
+/* How to even out the seams in a landscape's art (scene3d_seams.h). */
+int s3d_seams(const ct_scene *s, uint8_t *out);
 
 /* What is ground and what lies open beside it, for the masonry under a
    room's edges: 1024 x 1024 map px, r 255 something is there, g 255 the
@@ -216,6 +219,13 @@ int s3d_off_floor(const ct_scene *s, int x, int y);
 /* Where the thing drawn at map px (x, y) stands in the last built map m:
    the point of the frontmost surface there. 0: none. */
 int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos);
+
+/* The lamps, buttons and screens of its machines, those close together as one
+   light (scene3d_panels.h): where, its color, how strong; for s3d_panel_on. */
+#define S3D_PANELS 96
+typedef struct { float at[3], c[3], amt; int layer, x, y; } s3d_panel;
+int s3d_find_panels(const ct_scene *s, const s3d_mesh *map, s3d_panel *out, int max);
+float s3d_panel_on(const ct_scene *s, const s3d_panel *p);
 void s3d_find_forget(void);   /* the mesh s3d_build_map built last is another now */
 
 /* The color (0-1) of what shines at map px (x, y) of a layer, off its
@@ -248,6 +258,7 @@ typedef struct {
     float r, g, b;
 } s3d_drop;
 const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n);
+void s3d_fx_eye(float x, float y, float z, const float col[3], float size, int lights);   /* a machine's eye: a glow on it, and its light */
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
 float s3d_fx_paint(int k);   /* how much it colors what it falls on */
@@ -273,7 +284,7 @@ const uint32_t *s3d_flame_map(void);
 void s3d_fx_flame(const s3d_flame *f, float on, float stretch);
 /* What the last built map's water does (scene3d_water.h), for each px of its
    picture: 1024 x 1024 x 4. NULL: it has none, nor had the one before. */
-const uint8_t *s3d_water_map(void);
+const uint8_t *s3d_water_map(const ct_scene *s);
 /* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16
    tiles each, one under the other: as s3d_vertex.tile, flips in bits 30, 31.
    A landscape's s3d_vertex.cell says which its quad takes (1..), + 32 x the

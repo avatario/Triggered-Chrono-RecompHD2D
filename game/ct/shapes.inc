@@ -919,9 +919,9 @@
     "________________________________",
 }},
 {0x06, {   /* the dark works */
-    "................................",
-    "__..............................",
-    "__..............................",
+    "....__..........................",
+    "__..__..........................",
+    "__..__..........................",
     "....________....................",
     "....____........................",
     "....__..........................",
@@ -934,11 +934,11 @@
     "................................",
     "................................",
     "..............................__",
-    "..........____________........__",
+    "..........____________..________",
     "____......______................",
-    "..........______................",
-    "..........______................",
-    "................................",
+    "____......______................",
+    "____......______................",
+    "____............................",
     "__..............................",
     "__....____..............____....",
     "____............................",
@@ -1155,4 +1155,72 @@
     "__TTcc______TTTTTTTTTT__________",
     "________________________________",
     "__cc________________________cccc",
+}},
+{0x09, {   /* the factories */
+    "..kkkkkkkkkkkkkkffffffffffddffff",   /* 00 pipes along the edges; walls */
+    "KKKKKKKKKKKKKKKKffffffffffddffff",   /* 01 */
+    "KKKKKKKKKKKKccKKffffffffffddffff",   /* 02 */
+    "ddKKKKKKKKKKccKKffffffffffddffff",   /* 03 */
+    "ffKKkkKKKKkkccKKKKKKSSSSSSdddd..",   /* 04 steps */
+    "ccKKKKKKKKKKKKKKkkkkffffffffdddd",   /* 05 */
+    "..KKKKKKKKddddcckkkk________dddd",   /* 06 belts */
+    "ddffffffffff......ffffffffffffff",   /* 07 */
+    "ccffffffffffffffffffffffffffffff",   /* 08 */
+    "ccffffffffffffffffffffffffffffff",   /* 09 */
+    "..fFfFfFfFfFfFfFfFfFfFfFfFfFfFfF",   /* 0A feet of the walls */
+    "..____________dddddddddddddd1111",   /* 0B belts, cranes; great pipes */
+    "..____________dddddddddddddd1111",   /* 0C */
+    "dd______dd__________ffdddddd1111",   /* 0D floors */
+    "____________________ffdddddd1111",   /* 0E */
+    "________________ffffffffff..ffff",   /* 0F */
+    "ffffffffccffffttttttddttffffffff",   /* 10 gates; barriers */
+    "ffffffff..ffffttfftt....ffffffff",   /* 11 */
+    "ffffffff..ffffttttttffff..ffffff",   /* 12 */
+    "fFfFfFfF..fffffFfFfFfFfF____ffff",   /* 13 */
+    "dddddddddd........f_________ffff",   /* 14 beams */
+    "ddddddffffffffffffffffffffffffff",   /* 15 */
+    "ddddddffffffffffffffffff....fFfF",   /* 16 */
+    "fffffffFfF..ff......ffff______ff",   /* 17 ladders; gangways */
+    "fffffftttttt..__..__fFfFtttttt__",   /* 18 */
+    "ffffff____________________tt..__",   /* 19 */
+    "ff______..______KK____________..",   /* 1A sewer walls */
+    "________..dddd________ffffffffff",   /* 1B */
+    "..ffff____dddd________ffffffffff",   /* 1C */
+    "______________________ffffffffff",   /* 1D */
+    "______________________ffffffffff",   /* 1E */
+    "ccccffffffffffffffffffffffffcccc",   /* 1F chests, vents */
+}},
+{0x1B, {   /* the village in the jungle */
+    "______________cccc____....cccc..",
+    "..____________cccc____....cccc..",
+    "......________ccddddddddddcccc..",
+    "......________..dddddddddd......",
+    "................dddddddddd......",
+    "................dddddddddd......",
+    "................................",
+    "................................",
+    "................................",
+    "..__________________________....",
+    "....________________________....",
+    "....________________________....",
+    "..............________....cccc..",
+    "..............________....cccc..",
+    "......................________..",
+    "................................",
+    "......__....__..________....cccc",
+    "ff..__..____..__________....cccc",
+    "ff....__....__..________cccccccc",
+    "22..22ffffff......ccccccccddcccc",
+    "22..22ffffff......cccccccccccccc",
+    "22..22............cccccccccccc..",
+    "ffffff....cc..cccccccccccccccc..",
+    "ffffff............cccccccccccc..",
+    "dddddddddd......TTTTTTTTTTTT....",
+    "..TTTTTTTTTTTTTTTTTTTTTTTTTTcc..",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTccdd",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTcc..",
+    "TTTTTTTTTTTTTTTT................",
+    "TTTTTTTTTTTTTTTT................",
+    "..TTTTTTTTTTTT..................",
+    "....TTTTTTTT....................",
 }},

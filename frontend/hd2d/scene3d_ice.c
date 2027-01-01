@@ -7,8 +7,8 @@
 #include <string.h>
 #include "scene3d_ice.h"
 
-enum { SIDES = 6, CRYSTALS = 9, FACETS = SIDES * 5, THORNS = 9, SWEEP = 22, MAX_SHARDS = 620, MAX_PUFFS = 150,
-       MAX_TRIS = (CRYSTALS + THORNS + SWEEP) * FACETS + 4 * MAX_SHARDS + 2 * MAX_PUFFS + 8,
+enum { SIDES = 6, CRYSTALS = 9, FACETS = SIDES * 5, THORNS = 9, SWEEP = 22, FIELD = 30, MAX_SHARDS = 620, MAX_PUFFS = 150,
+       MAX_TRIS = (CRYSTALS + THORNS + SWEEP + FIELD) * FACETS + 4 * MAX_SHARDS + 2 * MAX_PUFFS + 8,
        K_SPARK = 4, K_HALO = 5, K_MIST = 23, K_ICE = 40 };
 typedef struct { float p[3][3]; int edges; float seed; } facet;   /* edges: a bit per corner whose opposite edge is one of the crystal's */
 typedef struct { float x[3], v[3], c[4][3], axis[3], angle, spin, t, life, seed; } shard;
@@ -24,6 +24,8 @@ static uint32_t rnd_ = 0x51C3A97Bu, map_;
 static float org[3], org_h;   /* what breaks now: about where, how high */
 static float floor_;
 static float blade[2][3], blade_age, sweep[2][3], sweep_age, frost[3];   /* hilt, tip; the crescent's box */
+static float field[FIELD][4], field_at[3], field_age;      /* of each: where, how high */
+static int field_on;
 static int blade_on, sweep_on, frost_on;      /* frames left to go without news of it */
 static const float pale[3] = {0.62f, 0.82f, 1.0f};
 
@@ -167,6 +169,37 @@ static int crescent(int k, facet *out)
     return spike(a, b, 2.5f, 60 + k, out);
 }
 
+/* One of a glacier: the nearer to its middle the sooner it is there. */
+static int berg(int k, facet *out)
+{
+    const float *q = field[k];
+    float dx = q[0] - field_at[0], dz = q[2] - field_at[2], d = sqrtf(dx * dx + dz * dz) + 1, on = shoot((field_age - 0.0035f * d) / 0.24f);
+    if (field_age <= 0.0035f * d || q[3] <= 0)
+        return 0;
+    float h = q[3] * on, lean = 0.20f + 0.30f * fixed(k, 91), a[3] = {q[0], q[1] - 2, q[2]};
+    float b[3] = {q[0] + h * lean * dx / d, q[1] + h, q[2] + h * lean * dz / d};
+    return spike(a, b, (4.0f + 0.13f * q[3]) * (0.8f + 0.5f * fixed(k, 92)) * (on < 1 ? on : 1), 90 + k, out);
+}
+void s3d_ice_field(const ct_scene *s, const float at[3])
+{
+    if (!field_on) {
+        memcpy(field_at, at, sizeof field_at);
+        field_age = 0, flash = 0.6f;
+        for (int k = 0; k < FIELD; k++) {
+            float way = 2.39996f * (float)k + 0.7f * rnd(), r = 24 + 17.0f * sqrtf((float)k) * (0.85f + 0.3f * rnd());
+            float *q = field[k];
+            q[0] = at[0] + r * cosf(way), q[1] = at[1], q[2] = at[2] + 0.72f * r * sinf(way);
+            q[3] = (30 + 52 * rnd() * rnd()) * (q[2] > at[2] + 6 ? 0.55f : 1.15f);     /* (who stands there stays in sight) */
+            for (int i = 0; i < s->n_objects && i < 11; i++) {
+                float dx = q[0] - (float)s->object[i].x, dz = q[2] - at[1] - (float)s->object[i].y;
+                if (!s->object[i].fx && fabsf(dx) < 17 && dz > -9 && dz < 22)
+                    q[3] = 0;
+            }
+        }
+    }
+    field_on = 42;
+}
+
 static void throw_(int mist, const float x[3], float out, float up)
 {
     puff *q = &puffs[next_puff++ % MAX_PUFFS];
@@ -291,7 +324,7 @@ void s3d_ice_step(const ct_scene *s, int who, int whole, const s3d_view *v, floa
 {
     const float dt = 1.0f / 60;
     if (s->map_id != map_)
-        phase = blade_on = sweep_on = frost_on = 0, n_shards = 0, flash = 0, memset(puffs, 0, sizeof puffs);
+        phase = blade_on = sweep_on = frost_on = field_on = 0, n_shards = 0, flash = 0, memset(puffs, 0, sizeof puffs);
     map_ = s->map_id;
     age += dt;
     flash *= 0.90f;
@@ -341,6 +374,13 @@ void s3d_ice_step(const ct_scene *s, int who, int whole, const s3d_view *v, floa
             sweep_on = 5;
         }
     }
+    field_age += dt;
+    if (field_on && !--field_on)
+        break_small(berg, FIELD, field_at, 0.9f);
+    if (field_on && rnd() < 0.4f) {
+        const float *q = field[(int)(rnd() * FIELD * 0.999f)];
+        throw_(rnd() < 0.5f, (const float[3]){q[0], q[1] + rnd() * q[3], q[2]}, 8, -3);
+    }
     blade_age += dt, sweep_age += dt;
     if (sweep_on && !--sweep_on)
         break_small(crescent, SWEEP, (const float[3]){sweep[1][0] - 20, sweep[1][1], sweep[0][2]}, 0.7f);
@@ -387,7 +427,6 @@ int s3d_ice_light(int k, float at[3], float col[3], float *amt, float *reach)
         const float *x = blade_on ? blade[1] : sweep_on ? sweep[1] : frost;
         for (int i = 0; i < 3; i++)
             at[i] = x[i];
-        at[2] += 14;
         col[0] = 0.40f, col[1] = 0.66f, col[2] = 1.0f;
         *amt = sweep_on ? 0.8f : 0.5f;
         *reach = 95;
@@ -395,7 +434,7 @@ int s3d_ice_light(int k, float at[3], float col[3], float *amt, float *reach)
     }
     if (k > 1)
         return 0;
-    at[0] = at_[0], at[1] = at_[1] + 0.35f * high, at[2] = at_[2] + 0.5f * wide;
+    at[0] = at_[0], at[1] = at_[1] + 0.35f * high, at[2] = at_[2];
     col[0] = 0.36f, col[1] = 0.62f, col[2] = 1.0f;
     *amt = 0.0005f + (phase == 1 ? 0.42f * (age < 0.3f ? age / 0.3f : 1) : 0) + 0.9f * flash;
     *reach = 70 + 1.1f * wide;
@@ -446,6 +485,12 @@ const s3d_drop *s3d_ice_draw(const s3d_view *v, int *n)
             for (int i = 0; i < m; i++)
                 tri(f[i].p[0], f[i].p[1], f[i].p[2], k ? 0.80f : 0.52f, f[i].edges, f[i].seed, K_ICE, ice);
         }
+    for (int k = 0; k < FIELD && field_on; k++) {
+        facet f[FACETS];
+        int m = berg(k, f);
+        for (int i = 0; i < m; i++)
+            tri(f[i].p[0], f[i].p[1], f[i].p[2], 0.9f, f[i].edges, f[i].seed, K_ICE, ice);
+    }
     for (int k = 0; k < THORNS + SWEEP; k++) {
         facet f[FACETS];
         int m = k < THORNS ? blade_on ? thorn(k, f) : 0 : sweep_on ? crescent(k - THORNS, f) : 0;

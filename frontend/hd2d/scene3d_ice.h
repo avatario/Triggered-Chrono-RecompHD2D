@@ -12,6 +12,9 @@
    to break; v: the camera; stretch:
    s3d_params'. */
 void s3d_ice_step(const ct_scene *s, int who, int whole, const s3d_view *v, float stretch);
+/* A glacier: crystals break out of the ground all about at, and stand for as
+   long as this is called; then they burst. */
+void s3d_ice_field(const ct_scene *s, const float at[3]);
 /* Its light, k from 0 until it returns 0. */
 int s3d_ice_light(int k, float at[3], float col[3], float *amt, float *reach);
 /* Triangles, the farthest first (drops.frag). Until the next call. */

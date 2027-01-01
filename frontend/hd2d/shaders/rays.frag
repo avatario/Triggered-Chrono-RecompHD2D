@@ -80,15 +80,8 @@ float shaftAt(vec3 p, float time)
     for (int k = 0; k < 4; k++) {
         if (k >= uShafts)
             break;
-        if (uShaftAmt[k].w > 1.5) {   // a thin sheet of light from a small machine, to and fro
-            vec2 to = p.xz - uShaft[k].xz, way = vec2(cos(uShaftAmt[k].y), sin(uShaftAmt[k].y));
-            float down = uShaft[k].y + uShaft[k].w - p.y, lean = uShaftAmt[k].z;
-            if (down < 2.0)
-                continue;
-            float off = abs(dot(to, way) - lean * down) / sqrt(1.0 + lean * lean), wide = abs(dot(to, vec2(-way.y, way.x))) / (0.85 * down);
-            sum += (0.0 * exp(-off * off * 3.2) + 0.16 * exp(-off * off * 0.05)) * smoothstep(1.0, 0.86, wide) * uShaftAmt[k].x;
+        if (uShaftAmt[k].w > 1.5)     // (a thin sheet: sheetOn)
             continue;
-        }
         float h = max(p.y - uShaft[k].y, 0.0), r = uShaft[k].w * (uShaftAmt[k].w > 0.5 ? max(1.0 - h / 150.0, 0.1) : 1.0 - 0.0016 * h);
         vec2 q = p.xz - uShaft[k].xz - uShaftDir.xz / uShaftDir.y * h;
         if (dot(q, q) > 9.0 * r * r)
@@ -112,6 +105,27 @@ float shaftAt(vec3 p, float time)
         sum += in_ * uShaftAmt[k].x;
     }
     return min(sum, 1.0);
+}
+
+// A fan of light from over a hall, thin as paper: where the line of sight goes
+// through it, and what hangs up there.
+float sheetOn(vec3 dir, float far)
+{
+    vec3 S = uShaft[0].xyz + vec3(0.0, uShaft[0].w, 0.0);
+    float lean = uShaftAmt[0].z;
+    vec3 way = vec3(cos(uShaftAmt[0].y), 0.0, sin(uShaftAmt[0].y)), side = vec3(-way.z, 0.0, way.x), n = normalize(way + vec3(0.0, lean, 0.0));
+    float turn = dot(dir, n), t = dot(S - uEye, n) / (abs(turn) < 1e-4 ? 1e-4 : turn), sum = 0.0;
+    vec3 p = uEye + dir * t;
+    float down = S.y - p.y, at = dot(p - S, side) / max(down, 0.01) / (uShaftAmt[0].w - 2.0);
+    if (t > 0.0 && t < far && down > 0.0 && p.y > uShaft[0].y && abs(at) < 1.0) {
+        float fine = 0.72 + 0.28 * sin(at * 70.0) * sin(at * 23.0 + 1.0);      // (its threads)
+        float dust = 0.55 + 0.9 * noise2(vec2(dot(p, side), p.y) / 7.0 + vec2(1.3, -0.8) * uShaftAmt[0].z * 4.0);
+        sum = 0.17 * fine * dust * min(1.0 / max(abs(turn) / length(dir), 0.25), 3.0) * (0.5 + 0.5 * exp(-down / 26.0)) + 0.35 * smoothstep(0.985, 1.0, abs(at));
+    }
+    float q = dot(S - uEye, dir) / dot(dir, dir), d = length(uEye + dir * q - S);
+    if (q < far)
+        sum += 1.3 * exp(-d * d * 0.5) + 0.22 * exp(-d * 0.35);
+    return sum * uShaftAmt[0].x;
 }
 
 void main()
@@ -149,7 +163,9 @@ void main()
             air += beamAt(a + st * (float(k) + 0.5));
         sum += uBeamCol * air / float(N) * uAir.y;
     }
-    if (uShafts > 0) {   // with the dust that floats in them
+    if (uShafts > 0 && uShaftAmt[0].w > 1.5)
+        sum += uShaftCol * sheetOn(dir, w);
+    else if (uShafts > 0) {   // with the dust that floats in them
         float air = 0.0, wt = clamp((110.0 - uEye.y) / min(dir.y, -0.05), 0.0, w);
         vec3 b0 = uEye + dir * wt, bs = (end - b0) / float(N);
         for (int k = 0; k < N; k++) {

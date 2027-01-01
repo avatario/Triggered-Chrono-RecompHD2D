@@ -945,8 +945,8 @@ static int source(int x, int y)
     return -1;
 }
 
-/* A face w pixels wide showing pixels (x.., y) of the overlay. */
-static int emit_px(const ct_scene *s, s3d_mesh *m, float c[4][3], int x, int y, int w, int normal)
+/* A face showing w x h pixels of the overlay from (x, y), in one tile. */
+static int emit_px(const ct_scene *s, s3d_mesh *m, float c[4][3], int x, int y, int w, int h, int normal)
 {
     const ct_scene_layer *F = model_layer(s, x >> 3, y >> 3);
     uint16_t e = entry(F, x >> 3, y >> 3);
@@ -954,7 +954,7 @@ static int emit_px(const ct_scene *s, s3d_mesh *m, float c[4][3], int x, int y, 
     if (s3d_emit_corners(m, c, pack(F, e, normal, S3D_RAISED), 0, 0))
         return 1;
     float u0 = (float)(x & 7) + 0.02f, u1 = (float)((x & 7) + w) - 0.02f;
-    float v0 = (float)(y & 7) + 0.02f, v1 = (float)((y & 7) + 1) - 0.02f;
+    float v0 = (float)(y & 7) + 0.02f, v1 = (float)((y & 7) + h) - 0.02f;
     s3d_vertex *q = &m->v[m->nv - 4];
     for (int k = 0; k < 4; k++) {
         float u = k & 1 ? u1 : u0, v = k >> 1 ? v1 : v0;
@@ -992,28 +992,35 @@ static int emit_models(const ct_scene *s, s3d_mesh *m)
                     w++;
                 float X = (float)x, X1 = (float)(x + w), Y = (float)h, Z = (float)z;
                 float c[4][3] = {{X, Y, Z}, {X1, Y, Z}, {X, Y, Z + 1}, {X1, Y, Z + 1}};
-                bad |= emit_px(s, m, c, x, y, w, slope ? S3D_N_SPRITE : S3D_N_UP);
+                bad |= emit_px(s, m, c, x, y, w, 1, slope ? S3D_N_SPRITE : S3D_N_UP);
             }
             if (!h)
                 continue;
-            /* Its sides, a pixel of height at a time. */
+            /* Its sides, as much of them at a time as one tile shows. */
             for (int side = 0; side < 4; side++) {
                 static const int DX[4] = {0, 1, -1, 0}, DZ[4] = {1, 0, 0, -1};
                 static const int N[4] = {S3D_N_SOUTH, S3D_N_EAST, S3D_N_WEST, S3D_N_NORTH};
                 int to = col_at(x + DX[side], z + DZ[side]);
-                for (int q = h - 1; q >= (to < 0 ? DOWN : to); q--) {
-                    int v = source(x, z - q);
+                int low = side ? (to < 0 ? 0 : to) : to < 0 ? DOWN : to;
+                for (int q = h - 1, n; q >= low; q -= n) {
+                    int v = source(x, z - q), step = -1, next;
                     if (v < 0)
                         break;
-                    float X = (float)x, Z = (float)z, a = (float)q, b = (float)(q + 1);
+                    /* (n of them: each a row further down, or all the same one) */
+                    for (n = 1; q - n >= low && (next = source(x, z - q + n)) >= 0; n++) {
+                        if (step < 0)
+                            step = next - v;
+                        if (step < 0 || step > 1 || next != v + n * step || next >> 3 != v >> 3)
+                            break;
+                    }
+                    int rows = n > 1 && step == 1 ? n : 1;
+                    float X = (float)x, Z = (float)z, a = (float)(q - n + 1), b = (float)(q + 1);
                     float c[4][4][3] = {
                         {{X, b, Z + 1}, {X + 1, b, Z + 1}, {X, a, Z + 1}, {X + 1, a, Z + 1}},
                         {{X + 1, b, Z + 1}, {X + 1, b, Z}, {X + 1, a, Z + 1}, {X + 1, a, Z}},
                         {{X, b, Z}, {X, b, Z + 1}, {X, a, Z}, {X, a, Z + 1}},
                         {{X + 1, b, Z}, {X, b, Z}, {X + 1, a, Z}, {X, a, Z}}};
-                    if (q < 0 && side)
-                        break;
-                    bad |= emit_px(s, m, c[side], x, v, 1, slope && side == 0 ? S3D_N_SPRITE : N[side]);
+                    bad |= emit_px(s, m, c[side], x, v, 1, rows, slope && side == 0 ? S3D_N_SPRITE : N[side]);
                 }
             }
         }

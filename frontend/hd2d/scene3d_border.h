@@ -93,6 +93,17 @@ static void wood_quad(build_ctx *c, int l, int tx, int ty, float p[4][3], float 
     }
 }
 
+/* The same with leaves before it, as many sprigs as it is large; itself it is
+   the dark under them. */
+static void leafy_quad(build_ctx *c, int l, int tx, int ty, float p[4][3], float n[4][3])
+{
+    int was = c->m->nv;
+    wood_quad(c, l, tx, ty, p, n);
+    for (int k = was; k < c->m->nv; k++)
+        c->m->v[k].up += 6;      /* (14: said) */
+    sprigs(c, l, tx, ty, p, 0, 0, 8, 4.4f, 1);
+}
+
 /* A crown of leaves: round, but lumpy: a net of tiles, bent over the half
    that is seen from before and above (no point where they all meet). */
 static void crown(build_ctx *c, const float at[3], float r, float flat, const art_at *a, uint32_t *s)
@@ -124,7 +135,7 @@ static void crown(build_ctx *c, const float at[3], float r, float flat, const ar
                 memcpy(p[k], P_[j + (k >> 1)][i + (k & 1)], sizeof p[k]);
                 memcpy(n[k], N_[j + (k >> 1)][i + (k & 1)], sizeof n[k]);
             }
-            wood_quad(c, a->l, a->x + (i + off) % LEAF_W, a->y + (j + row) % LEAF_H, p, n);
+            leafy_quad(c, a->l, a->x + (i + off) % LEAF_W, a->y + (j + row) % LEAF_H, p, n);
         }
 }
 static void border_tree(build_ctx *c, float x, float z, float tall, uint32_t *s)
@@ -236,7 +247,7 @@ static void emit_border(build_ctx *c)
                     up[k][0] = (side ? 0.8f : -0.8f) * d, up[k][1] = 1 - 0.4f * d, up[k][2] = 0.3f;
                 }
                 const art_at *a = &leafy[y / LEAF_H % n_leafy];
-                wood_quad(c, a->l, a->x + i % LEAF_W, a->y + y % LEAF_H, p, up);
+                leafy_quad(c, a->l, a->x + i % LEAF_W, a->y + y % LEAF_H, p, up);
             }
         }
     for (int row = 0; row < 3; row++) {
@@ -310,7 +321,7 @@ static void emit_foot(build_ctx *c)
             }
             for (int l = 1; l >= 0; l--)
                 if (layer_of(s, l) && coverage(s, l, x, y))
-                    wood_quad(c, l, x, y, p, n);
+                    leaves[l][y][x] == 1 ? leafy_quad(c, l, x, y, p, n) : wood_quad(c, l, x, y, p, n);
         }
     }
 }

@@ -158,9 +158,38 @@ vec4 modelTexel()
 }
 #endif
 
+#ifndef MODEL
+// A sprig before a tree's crown (scene3d_leaves.h): some leaves, each
+// pointed, cut out of a quad that shows what the crown shows there. vRound:
+// where on it, -1 to 1 (up it coded, past a wood's edge the lower); what of
+// it: 0 nothing, else how far along its leaf, in its middle more than 1.
+in vec2 vRound;                  // a sprite's: across it, up it
+flat in int vCell;               // its tile in uEdges, 1.. (0: none)
+bool isSprig() { return ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && vRound.y < -6.0; }
+float sprig(vec2 p, float seed)
+{
+    const float S = 5.5;                       // (in pixels about as large as the art's)
+    p = (floor(p * S) + 0.5) / S;
+    float best = 0.0;
+    for (int k = 0; k < 6; k++) {
+        float a = 6.2832 * (float(k) / 5.0 + seed) + 0.7 * sin(9.0 * seed + float(k) * 2.3), ca = cos(a), sa = sin(a);
+        vec2 q = k == 5 ? p : p - 0.50 * vec2(ca, sa);
+        q = vec2(ca * q.x + sa * q.y, ca * q.y - sa * q.x);
+        float t = q.x / 0.52, w = 0.30 * (1.0 - t * t) * (1.15 - 0.45 * t);
+        if (abs(t) < 1.0 && abs(q.y) < w)
+            best = max(best, 0.15 + 0.35 * (t + 1.0) + 0.10 * float(k & 1));
+    }
+    return best;
+}
+#endif
+
 #ifdef SHADOW_PASS
 void main()
 {
+#ifndef MODEL
+    if (isSprig() && sprig(vec2(vRound.x, vRound.y + (vRound.y < -15.0 ? 20.0 : 10.0)), float(vCell) * 0.618) == 0.0)
+        discard;
+#endif
 #ifdef MODEL
     if (modelTexel().a < 0.5)
         discard;
@@ -215,7 +244,6 @@ vec4 overlayTexel(vec2 p)
 #endif
 
 #ifndef MODEL
-in vec2 vRound;                  // a sprite's: across it, up it
 bool landWater()   // a landscape's water (scene3d_terrain.h)
 {
     return (vTile & (1u << 19)) == 0u && ((vTile >> 20u) & 7u) == 7u && vRound.x > 1.5;
@@ -289,6 +317,10 @@ uniform sampler2D uMath;         // what the console's color math adds to a figh
 uniform vec4 uKeep;              // all of the place at once: what is left of each color, whether
 uniform float uMathAmt, uFight, uMathFoot, uSwapped;   // uSwapped: 1: enemies take it as the place does, 2: they are a part of it
 uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
+#if !defined(WORLD_MAP) && !defined(MODEL)
+uniform sampler2D uSeams;        // how much brighter each tile gets at its left, right, top, bottom (s3d_seams)
+uniform float uEven;
+#endif
 uniform vec4 uFire;              // the world map: where fire breaks out of it, and how strong it is
 uniform float uStage;            // 1: the place is a picture seen from the front
 uniform vec4 uArea;              // the place on its map, px: left, top, right (0: all of it), bottom
@@ -296,7 +328,6 @@ uniform float uSolo;             // its front layer isn't repeated there
 uniform vec2 uSides;             // where it goes on mirrored, left and right (-1: nowhere)
 uniform vec4 uAround;            // the void's color, whether there are rooms
 #if !defined(MODEL)
-flat in int vCell;               // its tile in uEdges, 1.. (0: none)
 uniform usampler2D uEdges;       // figures' outer edges (s3d_edges)
 #endif
 uniform vec4 uMisc;              // point lights, haze start, haze end, shadow texel
@@ -407,8 +438,8 @@ float shaftAt(vec3 p, float time)
             float down = uShaft[k].y + uShaft[k].w - p.y, lean = uShaftAmt[k].z;
             if (down < 2.0)
                 continue;
-            float off = abs(dot(to, way) - lean * down) / sqrt(1.0 + lean * lean), wide = abs(dot(to, vec2(-way.y, way.x))) / (0.85 * down);
-            sum += (1.0 * exp(-off * off * 3.2) + 0.16 * exp(-off * off * 0.05)) * smoothstep(1.0, 0.86, wide) * uShaftAmt[k].x;
+            float off = abs(dot(to, way) - lean * down) / sqrt(1.0 + lean * lean), wide = abs(dot(to, vec2(-way.y, way.x))) / ((uShaftAmt[k].w - 2.0) * down);
+            sum += (1.0 * exp(-off * off * 2.4) + 0.20 * exp(-off * off * 0.03)) * smoothstep(1.03, 0.98, wide) * uShaftAmt[k].x;
             continue;
         }
         float h = max(p.y - uShaft[k].y, 0.0), r = uShaft[k].w * (uShaftAmt[k].w > 0.5 ? max(1.0 - h / 150.0, 0.1) : 1.0 - 0.0016 * h);
@@ -446,11 +477,14 @@ uniform vec3 uSink[6];           // where to: x, y, reach
 uniform vec2 uDeep;              // its lowest ground, its highest
 uniform vec3 uMoss;              // what shines on a cave's walls
 uniform vec3 uMasonry, uHaze;
+uniform float uPanels;           // how much the lamps, buttons and screens in the art shine
 uniform vec2 uMetal;             // how much is metal, how far it has rusted
 uniform vec2 uMapSize;
 uniform int uWorn;               // places the years have been hard on: x, y, reach; 1 water, 2 broken, 3 blood, a seed
 uniform vec3 uWear[8], uWearHow[8];
-uniform vec4 uPuddle;            // how wet the ground is, rain now, 0, how much it is night
+uniform vec4 uMark[6], uMarkHow[6];   // what a spell left: where, how wide; what (1 wet, 2 frost, 3 dark, 4 burnt), how much, which, 0
+uniform int uMarks;
+uniform vec4 uPuddle;            // how wet the ground is, rain now, a wood at night (its dark earth stays so), how much it is night
 float beamAt(vec3 p)
 {
     float sum = 0.0;
@@ -1226,13 +1260,21 @@ void main()
             discard;
     }
     bool outside = false;   // the wood around the place
+    float leaf_at = 0.0;
+#ifndef MODEL
+    if (isSprig()) {
+        leaf_at = sprig(vec2(vRound.x, vRound.y + (vRound.y < -15.0 ? 20.0 : 10.0)), float(vCell) * 0.618);
+        if (leaf_at == 0.0)
+            discard;
+    }
+#endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
     float row = vWorld.z - vWorld.y;
     if ((row - uAgain.x - uAgain.y) * uAgain.x > 0.0)
         discard;
 #endif
 #if !defined(MODEL)
-    outside = ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && vRound.y > 6.0;
+    outside = ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && (vRound.y > 6.0 || vRound.y < -15.0);
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (uAgain.x == 0.0 && !outside && ((uJoin.x > 0.0 && row < uJoin.x) || (uJoin.y > 0.0 && row > uJoin.y)))
@@ -1242,7 +1284,7 @@ void main()
     if (uHalves.x > 0.0 && (abs(vWorld.x - uHalves.z) > uHalves.x || row < uHalves.y))
         discard;
 #endif
-    float open = 1.0;   // the rooms the game doesn't show just now: not there
+    float open = 1.0, here_ = 1.0;   // the rooms the game doesn't show just now: not there
     if (uAround.w > 0.7 && !outside) {
         float at = vWorld.z - vWorld.y - 0.05;
 #if !defined(WORLD_MAP) && !defined(MODEL)
@@ -1251,7 +1293,7 @@ void main()
         if (uJoin.y > 0.0)
             at = min(at, uJoin.y - 12.0);
 #endif
-        open = texture(uRooms, vec2(vWorld.x, at) / 1024.0).r;
+        open = here_ = texture(uRooms, vec2(vWorld.x, at) / 1024.0).r;
         if (((vTile >> 20u) & 7u) == 0u && (vTile & (1u << 19)) == 0u && vWorld.y < -0.5)   // (the void under it)
             open = 1.0;
         if (open < 0.02)
@@ -1281,6 +1323,8 @@ void main()
 #ifdef WORLD_MAP
     if (uPassKind >= 2) {   // a room's: where the console has it over the floor
         // (the mesh again: a point h above the floor is drawn h px further up)
+        if (here_ < 0.5)   // (bare, where a room is hidden: nor is its light)
+            discard;
         vec2 at = vec2(vWorld.x, vWorld.z - vWorld.y);
         if (uCloud.w > 0.5) {   // strings of little lamps: each soft, and its light on what is behind it
             vec4 own = tileTexel(vTile, vUV);
@@ -1320,7 +1364,7 @@ void main()
         }
         float there = 1.0;   // one picture, as large as the console's screen: not a second one beside it
         vec2 on = at - uOnce.xy;
-        if (((vTile >> 20u) & 7u) == 6u && vRound.y > 6.0 && on.y > 222.0)   // (ground past the map's foot: nobody drew that layer for it)
+        if (((vTile >> 20u) & 7u) == 6u && (vRound.y > 6.0 || vRound.y < -15.0) && on.y > 222.0)   // (ground past the map's foot: nobody drew that layer for it)
             discard;
         if (mod(uOnce.z, 2.0) > 0.5)
             there *= smoothstep(-2.0, 14.0, on.x) * smoothstep(258.0, 242.0, on.x);
@@ -1404,6 +1448,13 @@ void main()
     bool piece = obj && swapped > 1 && (swapped == 3 ? set_ > 4 : set_ > 0 && set_ < 4);   // of one who is else the place's own picture
     if (landWater())
         col = calmTexel(vTile, vUV, col);
+#ifndef WORLD_MAP
+    if (uEven > 0.0 && !obj) {
+        vec2 q = (floor(vec2(vWorld.x, vWorld.z - vWorld.y)) + 0.5) / 8.0, in_ = fract(q);
+        vec4 e = (texelFetch(uSeams, clamp(ivec2(q), ivec2(0), ivec2(127)), 0) * 255.0 - 128.0) / 64.0;
+        col = min(col * exp2(uEven * (mix(e.x, e.y, in_.x) + mix(e.z, e.w, in_.y))), 1.0);
+    }
+#endif
     vec4 back = behind();
     if (back.a > 0.5)
         col = uMix.x == 2 ? 0.5 * (col + back.rgb) : uMix.x == 3 ? min(col + back.rgb, 1.0) : max(col - back.rgb, 0.0);
@@ -1450,7 +1501,7 @@ void main()
 #ifndef WORLD_MAP
     if (ni == 6) {   // a model's curved face: its slope, towards the eye
         if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
-            vec2 s = vec2(vRound.x, vRound.y - (vRound.y > 6.0 ? 8.0 : 4.0));
+            vec2 s = vec2(vRound.x, vRound.y - (vRound.y > 11.0 ? 14.0 : vRound.y > 6.0 ? 8.0 : 4.0));
             n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)), s.y));
             vec4 own = !obj && vCell > 0 ? landAt(n) : vec4(0.0);
             if (own.a > 0.5)
@@ -1465,6 +1516,12 @@ void main()
             n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
             if (dot(n, uEye - vWorld) < 0.0)
                 n = -n;
+            if (vRound.y > 11.0)
+                col *= 0.42;
+            if (leaf_at > 0.0) {     // (light comes through leaves: no hard sides; dark where they spring from, light tips)
+                n = normalize(n + vec3(0.0, 0.9, 0.35));
+                col *= 0.62 + 0.62 * leaf_at;
+            }
         }
         ni = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
     }
@@ -1505,7 +1562,7 @@ void main()
         // (a pure red is as strong as it looks: a carpet doubled would glare)
         float strong = max(col.r, max(col.g, col.b)), next = col.r + col.g + col.b - strong - min(col.r, min(col.g, col.b));
         float seen_ = obj ? m : mix(m, max(m, strong), 0.85 * smoothstep(0.45, 0.80, 1.0 - next / max(strong, 0.001)));
-        float by = mix(1.0, pow(max(seen_, 0.085), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+        float by = mix(1.0, pow(max(seen_, obj ? 0.085 : mix(0.085, 0.20, uPuddle.z)), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
         // (a trace of blue or red in the dark is no bright blue or red in the light)
         float pale = obj ? 0.0 : mix(0.62, 0.06, smoothstep(0.3, 0.65, (col.r - max(col.g, col.b)) / max(m, 0.004))) * smoothstep(1.0, 2.4, by) * (1.0 - smoothstep(0.05, 0.26, m));
         col = mix(col, vec3(m) * vec3(1.02, 1.0, 1.06), pale) * by;
@@ -1879,6 +1936,19 @@ void main()
     if ((vTile & (1u << 28)) != 0u)   // it gives light itself (S3D_SHINE)
         lit = obj && uFight > 0.0 ? pow(col, vec3(0.72)) : col;   // (a spell's dim parts too)
 
+#if !defined(MODEL) && !defined(WORLD_MAP)
+    // A lamp, a button, a screen in a machine's art (the rule of
+    // scene3d_panels.h): lit in any dark, one here and there slowly blinking.
+    if (!obj && uPanels > 0.0) {
+        float hi = max(tex.r, max(tex.g, tex.b)), lo = min(tex.r, min(tex.g, tex.b));
+        float on = smoothstep(0.42, 0.56, hi) * smoothstep(0.48, 0.62, (hi - lo) / max(hi, 0.01)) * (tex.r >= tex.g && tex.g > 0.45 * tex.r && tex.b < tex.g ? 0.0 : 1.0);
+        vec2 which = floor(vec2(vWorld.x, vWorld.y + 0.7 * vWorld.z) / 6.0);
+        float h = hash2(which), t = uSky.y * (0.35 + 0.5 * hash2(which + 9.0)) + 7.0 * h;
+        on *= uPanels * (h > 0.72 ? 1.0 - 0.45 * smoothstep(0.45, 0.55, fract(t)) * (1.0 - smoothstep(0.92, 1.0, fract(t))) : 1.0);
+        lit = max(lit, tex.rgb * mix(0.9, 1.12, h) * on + lit * (1.0 - on));
+    }
+#endif
+
     // Struck: a burst of light from before it, strongest in its middle, on
     // its own colors: its darks stay dark enough to see what it is.
     float struck = 0.0;
@@ -1892,6 +1962,56 @@ void main()
     // The art stays the art: light makes a pixel no brighter than white
     // paint would be there, eased, and all of its color the same, so the
     // picture's own steps and hues never wash out.
+#ifndef WORLD_MAP
+    for (int k = 0; k < 6; k++) {
+        if (k >= uMarks)
+            break;
+        float is = uMarkHow[k].x, amt = uMarkHow[k].y, R = uMark[k].w;
+        vec3 to = vWorld - uMark[k].xyz;
+        if (is == 5.0) {          // a hole in the light: a black ball, and from all of its edge outwards the light goes out, softly
+            vec3 C = uMark[k].xyz - uEye, ray = vWorld - uEye;
+            float far_ = length(ray), s = clamp(dot(C, ray / far_), 0.0, far_), d = length(C - ray / far_ * s) / max(R, 1.0);
+            vec3 off_ = (ray / far_ * s - C) / max(R * d, 0.01);
+            float flow = 0.5 * (noise2(off_.xy * 2.6 + vec2(0.0, 1.9 * d + 0.9 * uMarkHow[k].w)) + noise2(off_.zy * 2.6 + vec2(7.0, 1.9 * d + 0.9 * uMarkHow[k].w))) - 0.5;   // (its reach wavers: what light is left runs in)
+            float halo = exp(-max(d - 0.97, 0.0) * max(R, 14.0) / 30.0 * (1.0 + 0.7 * flow)), body = 1.0 - smoothstep(0.90, 1.02, d + 0.05 * flow);
+            lit = mix(lit, dot(lit, vec3(0.3, 0.55, 0.15)) * vec3(0.80, 0.68, 1.05), 0.6 * halo * amt);
+            lit *= 1.0 - amt * (obj ? 0.42 * halo : mix(0.93 * halo, 1.0, body));
+            continue;
+        }
+        if (is == 3.0) {          // the dark drinks the light about it, off all there is
+            // (a soft halo, deepest at it; what light there is runs inwards in strands, and goes out)
+            float d = length(to * vec3(1.0, 0.8, 1.0)) / max(R, 1.0) + 0.001, halo = amt * exp(-0.85 * d * d), l = log(d);
+            vec2 way = to.xz / max(length(to.xz), 0.5);
+            float strand = smoothstep(0.35, 0.75, noise2(way * 5.0 + 0.9 * l + 17.0 * uMarkHow[k].z)) * (0.5 + 0.5 * sin(7.0 * l + 4.0 * uMarkHow[k].w + 7.0 * noise2(way * 3.0 + 4.0)));
+            lit = mix(lit, dot(lit, vec3(0.3, 0.55, 0.15)) * vec3(0.72, 0.55, 1.10), 0.55 * halo);
+            lit *= 1.0 - halo * (0.74 - 0.34 * strand * smoothstep(0.45, 0.9, d));
+            continue;
+        }
+        if (obj || n.y < 0.5 || abs(to.y) > 14.0)
+            continue;
+        float way = length(to.xz) / R, rough = noise2(vWorld.xz / 9.0 + 40.0 * uMarkHow[k].z) * 0.65 + noise2(vWorld.xz / 3.5 + 7.0) * 0.35;
+        if (is == 1.0) {          // wet: a puddle with a dark damp rim; it dries from the rim in
+            float e = way + 0.75 * (rough - 0.5), damp = 1.0 - smoothstep(0.55, 1.05, e + 0.35 * (1.0 - amt)), pool = 1.0 - smoothstep(0.30, 0.36, e + 0.62 * (1.0 - amt));
+            lit *= 1.0 - 0.42 * damp * smoothstep(0.0, 0.35, amt);
+            vec3 V = normalize(uEye - vWorld);
+            vec2 g = 0.10 * (vec2(noise2(vWorld.xz / 5.0 + 1.3 * uMarkHow[k].w), noise2(vWorld.xz / 5.0 + 9.0 - 1.1 * uMarkHow[k].w)) - 0.5);
+            vec3 m = normalize(vec3(g.x, 1.0, g.y)), R_ = reflect(-V, m);
+            vec3 sky = mix(vec3(0.20, 0.27, 0.33), vec3(0.55, 0.68, 0.78), clamp(1.1 * R_.y + 2.0 * (g.x + g.y) + 0.4 * noise2(vWorld.xz / 19.0 + R_.xz), 0.0, 1.0)) * uTint * (1.0 - uRoom.x);
+            float fres = 0.20 + 0.50 * pow(1.0 - max(dot(m, V), 0.0), 2.0);
+            lit = mix(lit, mix(lit * 0.70, sky, fres), 0.90 * pool) + vec3(1.0, 0.95, 0.85) * uKey * pow(max(dot(R_, normalize(uLightDir)), 0.0), 90.0) * 0.35 * pool;
+            lit += vec3(0.035, 0.042, 0.046) * (smoothstep(0.26, 0.31, e + 0.62 * (1.0 - amt)) * pool);   // (its edge stands up a little)
+        } else if (is == 2.0) {   // frost: white ferns of it, thinner as it melts
+            float e = way + 0.7 * (rough - 0.5) + 0.55 * (1.0 - amt), fern = pow(1.0 - abs(2.0 * noise2(vWorld.xz / 2.6 + 3.0 * noise2(vWorld.xz / 7.0)) - 1.0), 3.0);
+            float cold = (1.0 - smoothstep(0.35, 1.0, e)) * (0.30 + 0.70 * fern);
+            lit = mix(lit, vec3(0.62, 0.76, 0.90) * (0.45 + 0.75 * dot(lit, vec3(0.3, 0.5, 0.2))), 0.72 * cold);
+            lit += vec3(0.5, 0.6, 0.7) * step(0.985, hash2(floor(vWorld.xz * 1.5))) * cold * 0.6;
+        } else if (is == 4.0) {   // burnt: soot, and cracks in it that still glow at first
+            float e = way + 0.9 * (rough - 0.5), soot = (1.0 - smoothstep(0.25, 1.0, e)) * amt;
+            lit *= 1.0 - 0.62 * soot;
+            lit += vec3(1.0, 0.33, 0.07) * 0.55 * smoothstep(0.55, 1.0, amt) * (1.0 - smoothstep(0.1, 0.6, e)) * smoothstep(0.66, 0.80, noise2(vWorld.xz / 2.2 + 30.0 * uMarkHow[k].z));
+        }
+    }
+#endif
     float full = max(col.r, max(col.g, col.b)), top = max(lit.r, max(lit.g, lit.b));
     float lim = obj ? max(full, min(0.2 + 0.92 * full, 0.86)) : max(full * 1.08, min(0.42 + 0.95 * full, 0.92));
     lim = mix(lim, 1.0, 0.8 * struck);
@@ -1910,7 +2030,7 @@ void main()
     vec3 none = uAround.rgb;
     if (nothing && uMathAmt > 0.0 && uFight < 0.5 && uKeep.w < 0.5) {   // (but a beam of light is seen before it)
         vec3 add = max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
-        none += mix(0.55, 0.92, smoothstep(0.55, 0.95, min(add.r, min(add.g, add.b)))) * add;   // (all white: a flash)
+        none += mix(0.55, 0.92, smoothstep(0.55, 0.95, min(add.r, min(add.g, add.b)))) * add * here_;   // (all white: a flash)
     }
     if (nothing && uFight > 1.5) {   // (a dome of light over the place, and over what is black of it)
         vec4 q = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));

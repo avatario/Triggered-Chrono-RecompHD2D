@@ -122,6 +122,42 @@ static void find_walls(const ct_scene *s, uint32_t has)   /* what hangs on its w
         }
 }
 
+/* The colors of a place's bare ground: those that many cells of its floor
+   have. What the art shows there else is a plant, a stone, a thing: nothing
+   is put on top of that. */
+static uint8_t bare_[32768];
+static void learn_ground(const ct_scene *s)
+{
+    static uint16_t in_[32768], last[32768];
+    int cells = 0;
+    memset(in_, 0, sizeof in_), memset(last, 0, sizeof last);
+    for (int y = 0; y < s->map_h; y++)
+        for (int x = 0; x < s->map_w; x++) {
+            if (!floor_cell(s, x, y))
+                continue;
+            cells++;
+            for (int k = 0; k < 64; k++) {
+                int p = s3d_color_at(s, 16 * x + 2 * (k & 7) + (k >> 3 & 1), 16 * y + 2 * (k >> 3));
+                if (p >= 0 && last[p & 0x7FFF] != cells)
+                    last[p & 0x7FFF] = (uint16_t)cells, in_[p & 0x7FFF]++;
+            }
+        }
+    for (int k = 0; k < 32768; k++)
+        bare_[k] = in_[k] > 2 && 9 * in_[k] >= cells;
+}
+/* Whether what stands at (x, y), some px wide and high, has only that under
+   and behind it. */
+static int on_bare(const ct_scene *s, float x, float y, int half_, int high)
+{
+    int n = 0, odd = 0;
+    for (int j = -high; j <= 2; j += 2)
+        for (int i = -half_; i <= half_; i += 2) {
+            int p = s3d_color_at(s, (int)x + i, (int)y + j);
+            n++, odd += p < 0 || !bare_[p & 0x7FFF];
+        }
+    return 7 * odd <= n;
+}
+
 /* A cave's ways out, and which way is in: a few weeds there, and now and then
    something the wind brings along. */
 static struct { float x, y, in[2], col[3]; } mouth[6];
@@ -152,7 +188,7 @@ static void find_mouths(const ct_scene *s)
             for (int k = 0; k < 9 && grown < 2 + (int)(h & 1); k++) {   /* (one small patch) */
                 h = h * 1664525u + 1013904223u;
                 float u = X + 24 * sum[0] / far_ + (float)(h >> 24 & 31) - 16, v = Y + 24 * sum[1] / far_ + (float)(h >> 17 & 31) - 16, own = (float)(h >> 9 & 255) / 255.0f, c[3];
-                if (!floor_cell(s, (int)u >> 4, (int)v >> 4) || !level(s, u, v) || s3d_is_water((int)u, (int)v))
+                if (!floor_cell(s, (int)u >> 4, (int)v >> 4) || !level(s, u, v) || s3d_is_water((int)u, (int)v) || !on_bare(s, u, v, 5, 8))
                     continue;
                 as_ground(s, u, v, 1.1f, c);
                 c[0] = 0.5f * c[0] + 0.20f, c[1] = 0.5f * c[1] + 0.21f, c[2] = 0.35f * c[2] + 0.07f;
@@ -199,6 +235,7 @@ static void find_clutter(const ct_scene *s)
     n_bits = 0;
     if (s->mode != CT_SCENE_FIELD || !has || s->vista)
         return;
+    learn_ground(s);
     if (has & CT_FLORA_STORY && s->map_w > 8 && s->map_h > 8)
         find_story(s);
     if (has & CT_FLORA_ROOTS)
@@ -216,7 +253,7 @@ static void find_clutter(const ct_scene *s)
             float u = (float)(16 * x + 2 + (int)(h & 15) % 13), v = (float)(16 * y + 3 + (int)(h >> 4 & 15) % 12), g[3], c[3], own = (float)(h >> 12 & 255) / 255.0f;
             int roll = (int)(h >> 20 & 1023);
             if (s3d_is_water((int)u, (int)v) || s3d_is_water((int)u - 5, (int)v) || s3d_is_water((int)u + 5, (int)v + 3) || !level(s, u, v) ||
-                !ground_mean(s, u, v, g) || g[0] + g[1] + g[2] < 0.12f)
+                !ground_mean(s, u, v, g) || g[0] + g[1] + g[2] < 0.12f || !on_bare(s, u, v, 5, 8))
                 continue;
             if (green) {
                 for (int q = 0; q < 3; q++)   /* its own ground's color, in the light */

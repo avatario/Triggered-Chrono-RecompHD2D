@@ -133,6 +133,48 @@ vec4 gate(vec2 p, bool small)
     return vec4(gateColor(v) * a, a);
 }
 
+// What falls on fog at p from all that shines near it: it goes some way into
+// it, so it is soft; and a fan of light from over a hall, which cuts through.
+uniform int uShafts;
+uniform vec4 uShaft[4], uShaftAmt[4];
+uniform vec3 uShaftCol;
+// How a bank of fog heaps up: round puffs of all sizes that run into each
+// other, without creases between them.
+float puff(vec2 p)
+{
+    vec2 i = floor(p), f = p - i;
+    float all = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec2 c = vec2(float(x), float(y)), d = c + 0.15 + 0.7 * vec2(hash2(i + c), hash2(i + c + 31.7)) - f;
+            float k = max(1.0 - dot(d, d) / 1.30, 0.0);
+            all += k * k * (0.35 + 0.65 * hash2(i + c + 71.3));
+        }
+    return all;
+}
+float puffs(vec2 q, float t)
+{
+    return 0.85 * (puff(q * 0.030 + vec2(0.02 * t, 0.0)) - 0.62) + 0.42 * (puff(q * 0.071 + vec2(4.0, 0.05 * t)) - 0.62) + 0.45 * perlin(q * 0.019 - 0.04 * t);
+}
+vec3 onFog(vec3 p)
+{
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 12; k++) {
+        if (k >= uLamps)
+            break;
+        vec3 to = uLampPos[k] - p;
+        float d = max(1.0 - length(to * vec3(1.0, 0.8, 1.0)) / (1.15 * uLampEtc[k].x), 0.0);
+        sum += uLampCol[k] * d * d * (0.55 + 0.9 * d * d);
+    }
+    if (uShafts > 0 && uShaftAmt[0].w > 1.5) {
+        vec2 to = p.xz - uShaft[0].xz, way = vec2(cos(uShaftAmt[0].y), sin(uShaftAmt[0].y));
+        float down = uShaft[0].y + uShaft[0].w - p.y, off = abs(dot(to, way) - uShaftAmt[0].z * down);
+        float wide = abs(dot(to, vec2(-way.y, way.x))) / max((uShaftAmt[0].w - 2.0) * down, 1.0);
+        sum += uShaftCol * uShaftAmt[0].x * (1.5 * exp(-off * off * 0.35) + 0.55 * exp(-off * 0.10)) * smoothstep(1.06, 0.94, wide);
+    }
+    return 0.62 * sum / (0.62 + max(sum.r, max(sum.g, sum.b)));     // (never to white)
+}
+
 // What gives light, k as in scene3d_fx.c: color times opacity, opacity
 // (0: it only adds to what is there).
 vec4 glowing(int k, float r)
@@ -210,23 +252,23 @@ void main()
         float t = uAir.y;
         vec2 p = vUV * vec2(1.0, 1.35);
         vec2 warp = vec2(perlin(p * 0.045 + vec2(t * 0.10, 3.0)), perlin(p * 0.045 + vec2(7.0, -t * 0.09)));   // (slow coils of its own)
-        p += 15.0 * warp + vec2(1.6, -0.9) * t;
-        float n = perlin(p * 0.036) + 0.5 * perlin(p * 0.085 - t * 0.07) + 0.25 * perlin(p * 0.20 + t * 0.12), v = voronoi(p * 0.060 + 0.35 * warp);
+        p += 9.0 * warp + vec2(1.6, -0.9) * t;
+        float n = perlin(p * 0.034) + 0.42 * perlin(p * 0.078 - t * 0.07) + 0.10 * perlin(p * 0.18 + t * 0.12), v = voronoi(p * 0.060 + 0.35 * warp);
         float d = 2.3 * vThick.x - 1.15 + 0.60 * n - 0.42 * max(v - 0.42, 0.0);
         if (d <= 0.0 && kind == 50)
             discard;
         if (kind == 51) {         // (soft, lit as the air is; it heaps up in billows that roll along, lit from one side)
-            vec2 q = vUV * vec2(1.0, 1.35) + 12.0 * warp - vec2(7.0, 1.6) * t, lean = vec2(5.0, 6.0);
-            float a = perlin(q * 0.028 + 0.5 * warp) + 0.55 * perlin(q * 0.062 - t * 0.11) + 0.28 * perlin(q * 0.14 + t * 0.17);
-            float b = perlin((q - lean) * 0.028 + 0.5 * warp) + 0.55 * perlin((q - lean) * 0.062 - t * 0.11) + 0.28 * perlin((q - lean) * 0.14 + t * 0.17);
-            float heap = smoothstep(-0.55, 0.55, a), lit = clamp(0.5 + 1.1 * (a - b), 0.0, 1.0);
-            float am = smoothstep(0.0, 0.34, 2.3 * vThick.x - 1.15 + 0.35 * a) * smoothstep(-0.5, 7.0, gap) * vThick.y * vWhat.z * mix(0.08, 0.50, heap);
-            oLit = vec4(vCol * mix(0.66, 1.10, lit) * uAir.x * am, am);
+            vec2 q = mix(vWorld.xz - vec2(0.0, vWorld.y), vUV, 0.45) * vec2(1.0, 1.25) + 3.0 * warp - vec2(5.5, 1.3) * t, lean = vec2(6.0, 7.5);
+            float a = puffs(q, t), b = puffs(q - lean, t);
+            float heap = smoothstep(-0.75, 0.75, a), lit = smoothstep(-0.55, 0.55, a - b);
+            float am = smoothstep(0.0, 0.60, 2.3 * vThick.x - 1.05 + 0.30 * a) * smoothstep(-0.5, 7.0, gap) * vThick.y * vWhat.z * mix(0.12, 0.47, heap);
+            vec3 by_ = onFog(vWorld);
+            oLit = vec4((vCol * mix(0.66, 1.10, lit) + by_ * (0.35 + 0.65 * vCol) * mix(0.55, 1.0, lit)) * uAir.x * am, min(am * (1.0 + 0.5 * min(max(by_.r, max(by_.g, by_.b)), 1.0)), 1.0));
             return;
         }
-        float rim = smoothstep(0.0, 0.04, d) * (1.0 - smoothstep(0.04, 0.24, d)), fold = 1.0 - smoothstep(0.0, 0.16, abs(n + 0.08)), lit = smoothstep(-0.1, 0.8, n);
-        float al = smoothstep(0.0, 0.07, d) * smoothstep(-0.5, 2.5, gap) * vThick.y * vWhat.z * mix(0.20, 0.38, smoothstep(-0.55, 0.45, n)) * (1.0 + 0.7 * max(rim, 0.5 * fold));
-        oLit = vec4((vec3(0.005, 0.0, 0.003) + vec3(0.50, 0.022, 0.06) * max(rim, 0.55 * fold + 0.16 * lit)) * uAir.x * al, al);
+        float rim = smoothstep(0.0, 0.08, d) * (1.0 - smoothstep(0.08, 0.38, d)), fold = 0.62 * (1.0 - smoothstep(0.0, 0.34, abs(n + 0.08))), lit = smoothstep(-0.1, 0.8, n);
+        float al = smoothstep(0.0, 0.18, d) * smoothstep(-0.5, 4.5, gap) * vThick.y * vWhat.z * mix(0.20, 0.38, smoothstep(-0.55, 0.45, n)) * (1.0 + 0.7 * max(rim, 0.5 * fold));
+        oLit = vec4((vec3(0.005, 0.0, 0.003) + vec3(0.50, 0.022, 0.06) * max(rim, 0.55 * fold + 0.16 * lit) + onFog(vWorld) * (0.10 + 0.22 * lit + 0.35 * rim)) * uAir.x * al, al);
         return;
     }
     if (kind == 46 || kind == 48) {   // the puddle it comes from: round, its rim alive; or one that is drawn out to a line, and parts
@@ -285,6 +327,156 @@ void main()
         oLit = vec4(sum * vWhat.x * uAir.x, 0.0);
         return;
     }
+    if (kind == 58 || kind == 59) {   // a ball in space, as far as it stands free: 58 takes light, 59 is of light (scene3d_spell.c)
+        float R = vWhat.y, seed = vWhat.z;
+        vec3 X = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(X, uFwd), rd = normalize(vWorld - uEye);
+        vec3 mid = vWorld - R * (vUV.x * X + vUV.y * U), o = uEye - mid;
+        R *= 0.97;
+        float b = dot(o, rd), h = b * b - dot(o, o) + R * R;
+        if (h <= 0.0)
+            discard;
+        h = sqrt(h);
+        float end = (dot(vWorld - uEye, uFwd) + gap) / dot(rd, uFwd), t0 = -b - h, t1 = min(-b + h, end), thick = t1 - t0;
+        if (thick <= 0.0)
+            discard;
+        vec3 n = (o + rd * t0) / R;
+        float turn = 0.5 * uAir.y, fres = pow(1.0 - clamp(-dot(n, rd), 0.0, 1.0), 2.5), t = uAir.y;
+        vec3 q = vec3(n.x * cos(turn) + n.z * sin(turn), n.y, n.z * cos(turn) - n.x * sin(turn));
+        if (kind == 58) {
+            float veil = noise3(q * 3.1 + vec3(0.0, 0.0, 9.0 * seed)) * 0.6 + noise3(q * 7.0 + 0.6 * t) * 0.4;
+            float small = 1.0 - smoothstep(10.0, 24.0, R);      // (a little ball is solid)
+            vec3 w_ = (o + rd * mix(t0, t1, 0.5)) / R;           // (within: arms of it that wind inwards)
+            float arm = 0.5 + 0.5 * sin(3.0 * atan(w_.z, w_.x) + 9.0 * length(w_.xz) + 2.6 * t + 3.0 * veil);
+            float a_ = (1.0 - exp(-mix(1.35, 4.0, small) * thick / R)) * smoothstep(0.0, mix(0.55, 0.16, small), h / R + 0.25 * (veil - 0.5));
+            a_ = clamp(a_ * mix(0.62 + 0.55 * arm * veil + 0.25 * fres, 1.0, small), 0.0, 0.95) * vWhat.x;
+            // (only its edge can be seen: the last light, bent about it)
+            vec3 c = vec3(0.016, 0.009, 0.034);
+            float edge = smoothstep(0.0, 0.30, h / R) * exp(-4.0 * h / R), seam = t1 < -b + h - 0.5 ? exp(-abs(length(o + rd * t1) - R) * 0.55) : 0.0;
+            c = c * a_ + vec3(0.25, 0.10, 0.46) * vWhat.x * (edge * (0.20 + 0.8 * veil) + 0.18 * seam + 0.16 * pow(1.0 - arm, 2.0) * veil * (1.0 - small));
+            oLit = vec4(c * uAir.x, a_);
+            return;
+        }
+        vec3 n1 = (o + rd * (-b + h)) / R, hit = o + rd * t1;
+        float net = pow(1.0 - abs(2.0 * noise3(q * 4.0 + vec3(0.0, -0.9 * t, 7.0 * seed)) - 1.0), 7.0), wave = pow(0.5 + 0.5 * sin(16.0 * n.y - 7.0 * t), 6.0);
+        float back = t1 < -b + h - 0.5 ? exp(-abs(length(hit) - R) * 0.35) : pow(1.0 - abs(dot(n1, rd)), 2.5) * 0.5 + 0.10;   // (bright where it cuts what stands there)
+        float l = 0.85 * fres + 0.30 * net + 0.16 * wave + 0.55 * back + 0.20 * thick / R;
+        vec3 c = vCol * l + vec3(1.0) * (0.35 * fres * fres + 0.16 * net);
+        oLit = vec4(c * 0.62 * uAir.x * vWhat.x, 0.16 * vWhat.x);
+        return;
+    }
+    if (kind == 63) {             // a beam from above, round, with depth; vWhat.z: how wide, in its whole part
+        float R = max(floor(vWhat.z), 3.0), seed = fract(vWhat.z), S = vWhat.y, t = uAir.y;
+        vec3 X = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(X, uFwd), rd = normalize(vWorld - uEye);
+        vec3 mid = vWorld - S * (vUV.x * X + vUV.y * U), o = uEye - mid;
+        float A = dot(rd.xz, rd.xz), b = dot(o.xz, rd.xz), h = b * b - A * (dot(o.xz, o.xz) - R * R);
+        if (h <= 0.0)
+            discard;
+        h = sqrt(h);
+        float end = (dot(vWorld - uEye, uFwd) + gap) / dot(rd, uFwd), t0 = (-b - h) / A, t1 = min((-b + h) / A, end);
+        if (t1 <= t0)
+            discard;
+        vec3 p = o + rd * t0, e = o + rd * t1;
+        float th = atan(p.z, p.x), up = p.y * 0.030, streak = 0.55 * noise2(vec2(th * 5.0, up - 1.5 * t)) + 0.45 * noise2(vec2(th * 13.0 + 4.0, 2.0 * up - 2.6 * t));
+        float thin = h / (A * R), l = 0.34 * thin + 0.55 * pow(1.0 - min(thin, 1.0), 3.0) * smoothstep(0.0, 0.1, thin) + 0.50 * smoothstep(0.55, 0.85, streak);
+        l += t1 >= end - 0.01 ? 0.45 * exp(-abs(length(e.xz) - R) * 0.25) + 0.12 : 0.0;    // its foot, where it stands on something
+        l *= 1.0 - smoothstep(0.55, 1.0, vUV.y);
+        oLit = vec4((vCol * l + vec3(0.30) * smoothstep(0.7, 0.95, streak)) * 0.70 * uAir.x * vWhat.x, 0.10 * vWhat.x);
+        return;
+    }
+    if (kind == 60) {             // breath, smoke: it gives no light
+        vec2 q = vUV * 1.4 + vWhat.z * vec2(37.0, 19.0);
+        float n = 0.6 * noise3(vec3(q * 1.3, 0.35 * uAir.y + 9.0 * vWhat.z)) + 0.4 * noise3(vec3(q * 3.0, 0.6 * uAir.y));
+        float al = smoothstep(0.0, 0.75, 1.0 - r - 0.9 * (n - 0.40)) * vWhat.x * smoothstep(0.0, 5.0, gap);
+        if (al < 0.004)
+            discard;
+        oLit = vec4(vCol * (0.66 + 0.30 * vUV.y + 0.25 * n) * uAir.x * al, al);
+        return;
+    }
+    if (kind == 61 || kind == 62) {   // water: a drop of it, or a stream; clear, dark at heart, bright where it bends the sky
+        float x = kind == 61 ? r : abs(vUV.x);
+        if (x >= 1.0 || gap < -1.0)
+            discard;
+        vec3 X = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(X, uFwd);
+        vec2 w = 0.35 * (vec2(noise3(vWorld * 0.35 + 2.0 * uAir.y), noise3(vWorld.zxy * 0.35 - 2.3 * uAir.y)) - 0.5);
+        vec2 f = (kind == 61 ? vUV : vec2(vUV.x, 0.25 * sin(34.0 * vUV.y - 11.0 * uAir.y))) + w;
+        float z = sqrt(max(1.0 - dot(f, f), 0.0));
+        vec3 n = normalize(f.x * X + f.y * U - (z + 0.05) * uFwd), R_ = reflect(normalize(vWorld - uEye), n);
+        float fres = 0.05 + 0.75 * pow(1.0 - z, 3.0), hot = pow(max(dot(n, normalize(vec3(-0.35, 0.8, 0.5))), 0.0), 40.0);
+        vec3 sky = mix(vec3(0.16, 0.24, 0.30), vec3(0.66, 0.80, 0.90), clamp(0.5 + 0.7 * R_.y, 0.0, 1.0));
+        vec3 c = vCol * (0.30 + 0.55 * clamp(-f.y + 0.3, 0.0, 1.0)) + sky * fres + vec3(0.85) * hot;    // (light gathers at its foot)
+        float al = (1.0 - smoothstep(0.86, 1.0, x)) * clamp(0.34 + 0.55 * fres + hot, 0.0, 1.0) * vWhat.x;
+        oLit = vec4(c * uAir.x * al, al);
+        return;
+    }
+    if (kind == 55) {             // a fire with depth (scene3d_spell.c): marched through; vWhat.y: half its height
+        vec3 R = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(R, uFwd), rd = normalize(vWorld - uEye);
+        float S = vWhat.y, seed = fract(vWhat.z), stout = floor(vWhat.z) * 0.01, t = uAir.y;
+        vec3 mid = vWorld - S * (vUV.x * R + vUV.y * U);
+        float along = dot(rd, uFwd), at = dot(mid - uEye, rd), end = (dot(vWorld - uEye, uFwd) + gap) / along;   // (what stands there ends it)
+        float wide = stout * S * 1.25, from = at - wide * 1.25, to = min(at + wide * 1.25, end), dt = 2.5 * wide / 26.0;
+        from += 0.5 * dt * hash2(gl_FragCoord.xy);
+        vec3 sum = vec3(0.0);
+        float left = 1.0;
+        for (int i = 0; i < 26 && from < to && left > 0.04; i++, from += dt) {
+            vec3 p = uEye + rd * from - mid;
+            float up = clamp(0.5 + 0.5 * p.y / S, 0.0, 1.0);
+            vec3 q = vec3(p.x, p.y - 38.0 * t, p.z) * 0.105 + seed * 37.0;
+            float n = 0.62 * noise3(q.xzy) + 0.38 * noise3(q.xzy * 2.3 + 5.0);
+            p.xz += (n - 0.5) * 9.0 * up;
+            float r_ = length(p.xz) / (wide * (0.55 + 0.75 * up - 1.1 * up * up) + 0.01);
+            float d = smoothstep(0.0, 0.34, 1.05 - r_ + 1.5 * (n - 0.50) - 0.45 * up) * smoothstep(0.0, 0.07, up) * (1.0 - smoothstep(0.82, 1.0, up));
+            if (d <= 0.0)
+                continue;
+            float heat = clamp(0.10 + 0.95 * d * n + 0.55 * (1.0 - r_) * (1.0 - 0.6 * up) - 0.34 * up, 0.0, 1.0), a_ = 1.0 - exp(-d * dt * 0.30);
+            sum += left * a_ * fireColor(heat, vec3(1.0, 0.6, 0.2)) * (0.60 + 0.58 * heat);
+            left *= 1.0 - a_;
+        }
+        float al = (1.0 - left) * vWhat.x;
+        if (al < 0.004)
+            discard;
+        oLit = vec4(sum * uAir.x * vWhat.x, 0.62 * al);
+        return;
+    }
+    if (kind == 54) {             // a ribbon of light round something; vUV.y: along it
+        if (gap < -0.5)
+            discard;
+        float x = abs(vUV.x), run = 0.55 + 0.45 * sin(6.28318 * (2.0 * vUV.y - 1.3 * uAir.y) + 30.0 * vWhat.z);
+        float core = 1.0 - smoothstep(0.10, 0.34, x), glow = pow(1.0 - min(x, 1.0), 2.5);
+        if (vWhat.z >= 4.0) {     // (a straight one: it has ends; from 8 on it thins out as it goes)
+            float e = smoothstep(0.0, 0.03, vUV.y) * (vWhat.z >= 8.0 ? pow(1.0 - vUV.y, 1.5) : smoothstep(0.0, 0.03, 1.0 - vUV.y));
+            core *= e, glow *= e;
+        }
+        vec3 c = mix(vCol, vec3(1.0), 0.55 * core) * core * (0.45 + 0.75 * run) + vCol * glow * 0.45 * (0.5 + 0.5 * run);
+        oLit = vec4(c * uAir.x * vWhat.x, 0.35 * core * vWhat.x);
+        return;
+    }
+    if (kind == 53) {             // a ball of it: a real one, lit, with something turning inside
+        if (r >= 1.0)
+            discard;
+        float z = sqrt(1.0 - r * r);
+        if (gap + z * vWhat.y < 0.0)
+            discard;
+        vec3 R = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(R, uFwd), n = vUV.x * R + vUV.y * U - z * uFwd;
+        float turn = 1.9 * uAir.y + 20.0 * vWhat.z, rim = pow(1.0 - z, 2.2);
+        vec3 q = vec3(n.x * cos(turn) + n.z * sin(turn), n.y, n.z * cos(turn) - n.x * sin(turn));
+        float m = noise3(q * 2.2 + 11.0 * vWhat.z), lit = 0.35 + 0.65 * max(dot(n, normalize(vec3(-0.45, 0.75, 0.45))), 0.0);
+        float hot = pow(max(dot(n, normalize(vec3(-0.35, 0.8, 0.5))), 0.0), 26.0);
+        vec3 c = vCol * (0.22 + 0.60 * m) * lit + mix(vCol, vec3(1.0), 0.15) * (0.60 * rim + 0.22 * pow(z, 5.0)) + vec3(0.8) * hot;
+        float al = (1.0 - smoothstep(0.93, 1.0, r)) * vWhat.x;
+        oLit = vec4(c * uAir.x * al, al * (0.55 + 0.4 * rim));
+        return;
+    }
+    if (kind == 52) {             // a glint: four rays that turn a little as it shines
+        if (gap < -1.0)
+            discard;
+        float t = 0.5 * sin(1.7 * uAir.y + 30.0 * vWhat.z);
+        vec2 q = mat2(cos(t), sin(t), -sin(t), cos(t)) * vUV;
+        float ray = exp(-26.0 * abs(q.x)) * exp(-2.6 * abs(q.y)) + exp(-26.0 * abs(q.y)) * exp(-2.6 * abs(q.x));
+        float core = exp(-34.0 * r * r);
+        vec3 c = mix(vCol, vec3(1.0), 0.6) * (1.05 * ray + core) + vCol * 0.35 * exp(-7.0 * r * r);
+        oLit = vec4(c * (1.0 - smoothstep(0.7, 1.0, r)) * uAir.x * vWhat.x, 0.0);
+        return;
+    }
     if (kind == 42) {             // a ball of an explosion (scene3d_bolt.c); vCol.x: how old, 0-1
         float age = vCol.x, t = uAir.y * 1.2 + vWhat.z * 31.0;
         vec2 q = vUV * 1.7 + vWhat.z * vec2(17.0, 9.0);
@@ -301,8 +493,82 @@ void main()
     if (kind == 41) {             // lightning: a piece of a stroke (scene3d_bolt.c); vUV.x: across it
         if (gap < -1.5)
             discard;
-        float x = abs(vUV.x), hot = 1.0 - smoothstep(0.10, 0.24, x), glow = exp(-5.0 * x * x) - exp(-5.0);
+        float x = abs(vUV.x);
+        if (vWhat.y > 0.5) {      // the wide light about one
+            oLit = vec4(vCol * pow(1.0 - min(x, 1.0), 2.2) * uAir.x * vWhat.x, 0.0);
+            return;
+        }
+        float hot = 1.0 - smoothstep(0.10, 0.24, x), glow = exp(-5.0 * x * x) - exp(-5.0);
         oLit = vec4((vec3(0.95, 0.98, 1.0) * hot * 1.25 + vCol * glow * 0.38) * uAir.x * vWhat.x, 0.5 * hot * vWhat.x);
+        return;
+    }
+    if (kind == 65) {             // a small sun: grains on it that boil, darker to its limb, a crown about it
+        float z2 = 1.0 - r * r * 4.0, T = uAir.y, a = atan(vUV.y, vUV.x);
+        vec3 c = vec3(0.0);
+        float al = 0.0;
+        if (z2 > 0.0) {
+            float z = sqrt(z2), turn = 0.5 * T + 20.0 * vWhat.z;
+            vec3 n = vec3(2.0 * vUV, z), q = vec3(n.x * cos(turn) + n.z * sin(turn), n.y, n.z * cos(turn) - n.x * sin(turn));
+            float g = noise3(q * 3.4 + vec3(0.0, 0.3 * T, 9.0 * vWhat.z)) * 0.6 + noise3(q * 8.0 - 0.5 * T) * 0.4, spot_ = smoothstep(0.66, 0.78, noise3(q * 2.1 + 40.0 * vWhat.z));
+            c = mix(vCol * vCol * 0.55, mix(vCol, vec3(1.0), 0.28), smoothstep(0.28, 0.72, g)) * (0.42 + 0.58 * z) * (1.0 - 0.6 * spot_) + vCol * 0.5 * pow(1.0 - z, 3.0);
+            al = smoothstep(0.0, 0.10, z2);
+        }
+        float out_ = max(r - 0.5, 0.0) * 2.0, flare = 0.7 + 0.6 * noise3(vec3(cos(a) * 2.5, sin(a) * 2.5, 0.7 * T + 9.0 * vWhat.z) + 2.0 * out_);
+        c = c * al + vCol * (1.0 - al) * 0.55 * exp(-4.2 * out_ / flare) * (1.0 - smoothstep(0.7, 1.0, r));
+        oLit = vec4(c * uAir.x * vWhat.x, al * vWhat.x);
+        return;
+    }
+    if (kind == 66) {             // a pane of light, one side of a barrier: clear, brightest along its edges, and waves climb it
+        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))), V = normalize(uEye - vWorld);
+        vec3 b = vec3(vUV, 1.0 - vUV.x - vUV.y), w = max(fwidth(b), vec3(1e-4)), line = 1.0 - smoothstep(0.6 * w, 2.4 * w, b), near_ = exp(-b * 15.0);
+        float T = uAir.y, edge = max(line.x, max(line.y, line.z)), soft = max(near_.x, max(near_.y, near_.z)), rim = pow(1.0 - abs(dot(n, V)), 2.0);
+        float web = noise3(vWorld * 0.075 + vec3(0.0, -0.35 * T, 0.12 * T)), vein = pow(1.0 - abs(2.0 * noise3(vWorld * 0.16 + vec3(2.0 * web, -0.25 * T, 0.0)) - 1.0), 7.0);
+        float wave = pow(0.5 + 0.5 * sin(b.z * 22.0 - 1.5 * T + 2.5 * web), 9.0) * (1.0 - 0.6 * b.z);
+        float much = 0.10 + 0.16 * rim + 0.14 * web + 0.16 * vein + 0.12 * wave + 0.34 * soft + 0.55 * edge, solid = smoothstep(-0.5, 1.5, gap);
+        vec3 c = mix(vCol, vec3(0.72, 0.86, 1.0), clamp(0.8 * edge + 0.35 * vein + 0.3 * soft, 0.0, 1.0));
+        oLit = vec4(c * much * solid * uAir.x * vWhat.x, 0.20 * (0.5 + 0.5 * web) * solid * vWhat.x);
+        return;
+    }
+    if (kind == 64) {             // a face of a solid that is a hole into the night: stars far within; of color 1 it is all white
+        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))), V = normalize(uEye - vWorld);
+        float solid = smoothstep(-0.5, 1.5, gap);
+        if (solid <= 0.0)
+            discard;
+        vec3 b = vec3(vUV, 1.0 - vUV.x - vUV.y), w = max(fwidth(b), vec3(1e-4)), line = 1.0 - smoothstep(0.5 * w, 2.2 * w, b), near_ = 1.0 - smoothstep(0.0, 0.10, b);
+        float edge = max(line.x, max(line.y, line.z)), soft = max(near_.x, max(near_.y, near_.z)), white = vCol.r;
+        vec3 rd = -V, X = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0))), U = cross(X, uFwd), c;
+        float T = uAir.y;
+        if (white < 0.5) {        // night, with depth: stars in layers far behind the face, clouds of gas between
+            c = vec3(0.006, 0.005, 0.016);
+            float fog = 0.0, blue = 0.0;
+            for (int k = 0; k < 6; k++) {
+                vec3 p = (vWorld + rd * (14.0 + 26.0 * float(k))) * 0.021 + vec3(0.02 * T, 0.0, 0.035 * T);
+                float a = noise3(p) * 0.62 + noise3(p * 2.7 + 5.0) * 0.38;
+                fog += smoothstep(0.50, 0.80, a) * (1.0 - 0.10 * float(k)), blue += smoothstep(0.52, 0.85, noise3(p * 1.4 + 31.0));
+            }
+            c += vec3(0.20, 0.055, 0.34) * fog * 0.24 + vec3(0.03, 0.14, 0.30) * blue * 0.20 + vec3(0.42, 0.12, 0.26) * pow(fog * 0.2, 3.0) * 1.6;
+            for (int k = 0; k < 4; k++) {
+                float deep = 12.0 + 60.0 * float(k), size = 7.0 + 3.0 * float(k);
+                vec3 p = vWorld + rd * deep;
+                vec2 q = vec2(dot(p, X), dot(p, U)) / size + vec2(0.05 * T, 13.0 * float(k)), cell = floor(q);
+                float own = fract(sin(dot(cell, vec2(12.9898, 78.233)) + float(k)) * 43758.5453);
+                vec2 o = fract(q) - 0.3 - 0.4 * vec2(fract(own * 37.0), fract(own * 91.0));
+                float on = step(0.62, own) * (0.60 + 0.40 * sin(T * (1.0 + 4.0 * fract(own * 53.0)) + 40.0 * own)), l = length(o) * size, big = 0.5 + fract(own * 171.0);
+                vec3 ink = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.80, 0.58), step(0.7, fract(own * 211.0)));
+                c += ink * on * (exp(-l * l * 3.2 / (big * big)) + 0.10 * exp(-l * 1.6) + step(0.93, own) * 0.5 * exp(-l * 0.9) * (exp(-abs(o.x) * size * 5.0) + exp(-abs(o.y) * size * 5.0))) * (1.0 - 0.16 * float(k));
+            }
+            c += vec3(0.34, 0.16, 0.62) * (0.50 * edge + 0.16 * soft * soft);
+        } else {                  // what is left of a star: its shape, its skin of cracked light, its beat
+            float beat = 0.86 + 0.14 * sin(9.0 * T), face = clamp(dot(n, V), 0.0, 1.0);
+            vec3 p = vWorld * 0.19;
+            float a = noise3(p + vec3(0.0, -0.9 * T, 0.5 * T)), b_ = noise3(p * 2.6 + 2.0 * a + vec3(0.7 * T, 0.0, 0.0));
+            float vein = pow(1.0 - abs(2.0 * b_ - 1.0), 5.0), hot = smoothstep(0.35, 0.75, a);
+            c = mix(vec3(0.05, 0.20, 0.72), vec3(0.34, 0.66, 1.0), hot) * (0.55 + 0.45 * face);
+            c += vec3(0.75, 0.90, 1.0) * (0.75 * vein + 0.30 * hot * hot) + vec3(0.55, 0.80, 1.0) * (0.55 * soft * soft + 0.60 * edge);
+            c *= beat;
+        }
+        float alpha = vWhat.x * solid;
+        oLit = vec4(c * uAir.x * alpha, alpha);
         return;
     }
     if (kind == 40) {             // ice: a facet (scene3d_ice.c); vUV: where between its corners, .y: which edges are edges
@@ -324,9 +590,11 @@ void main()
         float cloud = smoothstep(0.52, 0.82, vein) * 0.5 + smoothstep(0.60, 0.85, fine) * 0.25;
         float deep = 0.58 + 0.42 * clamp(0.5 + 0.6 * dot(n, normalize(vec3(-0.35, 0.8, 0.5))), 0.0, 1.0);
         edge *= 1.0 - 0.75 * smoothstep(0.05, 0.16, max(w.x, max(w.y, w.z)));   // (a small piece is no outline)
-        vec3 c = mix(vec3(0.09, 0.17, 0.52), vec3(0.34, 0.58, 1.0), clamp(deep * deep + 0.45 * vWhat.z - 0.25, 0.0, 1.0));
+        vec3 R_ = reflect(-V, n), sky = mix(vec3(0.10, 0.17, 0.26), vec3(0.72, 0.86, 0.98), smoothstep(-0.2, 0.9, R_.y + 0.35 * (noise3(vWorld * 0.10 + R_ * 1.5) - 0.5)));
+        vec3 c = mix(vec3(0.10, 0.22, 0.42), vec3(0.44, 0.68, 0.92), clamp(deep * deep + 0.45 * vWhat.z - 0.25, 0.0, 1.0));
+        c = mix(c, sky, 0.30 + 0.45 * rim);
         c += vec3(0.30, 0.42, 0.55) * cloud + vec3(0.72, 0.86, 1.0) * (0.50 * edge + 0.10 * near_) + vec3(0.55, 0.72, 0.95) * rim * 0.35 + vec3(1.0) * shine * 0.7;
-        float alpha = (front ? 0.50 : 0.34) + 0.35 * cloud + 0.30 * edge + 0.12 * near_ + 0.35 * rim + 0.7 * shine;
+        float alpha = (front ? 0.26 : 0.20) + 0.28 * cloud + 0.34 * edge + 0.14 * near_ + 0.50 * rim + 0.8 * shine;   // (clear as glass)
         alpha = clamp(alpha, 0.0, 0.96) * vWhat.x * smoothstep(-0.5, 1.5, gap);
         oLit = vec4(min(c, vec3(1.0)) * uAir.x * alpha, alpha);
         return;

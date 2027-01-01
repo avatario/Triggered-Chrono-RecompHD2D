@@ -46,6 +46,7 @@
 #include "scene3d_pits.h"
 #include "scene3d_ice.h"
 #include "scene3d_bolt.h"
+#include "scene3d_spell.h"
 #include "scene3d_stage.h"
 
 #ifndef GL_DST_COLOR
@@ -193,6 +194,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glUniform3f, (GLint loc, GLfloat a, GLfloat b, GLfloat c))                        \
     X(void, glUniform4f, (GLint loc, GLfloat a, GLfloat b, GLfloat c, GLfloat d))             \
     X(void, glUniform3fv, (GLint loc, GLsizei n, const GLfloat *v))                           \
+    X(void, glUniform4fv, (GLint loc, GLsizei n, const GLfloat *v))                           \
     X(void, glGenVertexArrays, (GLsizei n, GLuint *v))                                        \
     X(void, glDeleteVertexArrays, (GLsizei n, const GLuint *v))                               \
     X(void, glBindVertexArray, (GLuint v))                                                    \
@@ -457,6 +459,8 @@ static const uint32_t *whole_px;
 static int lens_off;          /* a place painted as seen from the front: no near and far in it */
 static int whole_part;
 void hd2d_set_picture(const uint32_t *px, int part) { whole_px = px, whole_part = part; }
+static int spell_pic;   /* ... of fire or ice that scene3d_spell.c makes */
+static int bolt_pic;    /* whole_px is of lightning: scene3d_bolt.c draws it */
 static int ui_mode;
 void hd2d_set_ui(int mode) { ui_mode = mode; }
 static int user_weather = 1, user_life = 1, user_hours = 1;
@@ -563,7 +567,7 @@ static struct {
         float wtilt, wzoom;
         int marks;
         /* The light: clouds' shadows, sun rays, bounced light, water, lava (0: off). */
-        float clouds, rays, bounce, water, lava, lamps, fx, rooms;
+        float clouds, rays, bounce, water, lava, lamps, fx, rooms, seams;
         target air;   /* rays.frag's, half the render size */
     } s3;
     /* port: asset packs: the atlas (array texture), its entries (two
@@ -1734,7 +1738,7 @@ static void s3d_params_init(void)
     g.s3.wtilt = user_wtilt;   /* the world map's camera (port: hd2d_set_world_camera) */
     g.s3.wzoom = user_wzoom;
     g.s3.marks = 0;      /* world map entrance marks */
-    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = g.s3.rooms = g.s3.lens = 1.0f;
+    g.s3.clouds = g.s3.rays = g.s3.bounce = g.s3.water = g.s3.lava = g.s3.lamps = g.s3.fx = g.s3.rooms = g.s3.seams = g.s3.lens = 1.0f;
     g.s3.weather = g.s3.life = g.s3.storm = 1.0f;
     /* CT_HD2D_3D=tilt=40,fov=30,zoom=0.75,hmax=3,stretch=1.2,aoradius=12 overrides them,
        and wtilt=,wzoom=,marks=1 for the world map. */
@@ -1760,6 +1764,7 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "clouds")) g.s3.clouds = v;   /* the light, 0: off, 1: as it is */
             else if (!strcmp(key, "rays")) g.s3.rays = v;
             else if (!strcmp(key, "bounce")) g.s3.bounce = v;
+            else if (!strcmp(key, "seams")) g.s3.seams = v;
             else if (!strcmp(key, "water")) g.s3.water = v;
             else if (!strcmp(key, "lamps")) g.s3.lamps = v;
             else if (!strcmp(key, "fx")) g.s3.fx = v;
@@ -1892,6 +1897,7 @@ static int s3d_init(void)
     }
     p_glUseProgram(0);
     p_glGenVertexArrays(2, g.s3.vao);
+    s3d_reserve(&g.s3.map);
     p_glGenBuffers(2, g.s3.vbo);
     p_glGenBuffers(2, g.s3.ebo);
     for (int k = 0; k < 2; k++) {
@@ -2592,9 +2598,19 @@ static void math_update(const ct_scene *sc)
     calm = anew ? 60 : off < 0.02f ? calm + 1 : calm > 60 ? 40 : 0;
     float want = sc->battle && own && sc->sky && calm >= 30 && sum > 0.08f ? 0.25f : 1.0f;
     haze = anew ? want : haze + clampf(want - haze, -0.04f, 0.1f);
-    for (int i = 0; i < W * H && haze < 0.99f; i++)
+    /* (beside lightning that gives a light of its own, the console's flat
+       one is but a flicker) */
+    static float own_light = 1;
+    own_light = anew ? 1 : own_light + clampf((bolt_pic ? 0.30f : 1.0f) - own_light, -0.35f, 0.05f);
+    float keep_ = haze * own_light;
+    for (int i = 0; i < W * H && keep_ < 0.99f; i++) {
         for (int k = 0; k < 3; k++)
-            out[i * 4 + k] = (uint8_t)(128.5f + haze * (float)(out[i * 4 + k] - 128));
+            out[i * 4 + k] = (uint8_t)(128.5f + keep_ * (float)(out[i * 4 + k] - 128));
+        if (own_light < 0.99f && out[i * 4 + 3] >= 128)
+            out[i * 4 + 3] = (uint8_t)(255.5f + own_light * (float)(out[i * 4 + 3] - 255));
+    }
+    if (sc->battle && g.s3.fx > 0 && sc->mode == CT_SCENE_FIELD && s3d_spell_shapes(sc, out))
+        holes = 0;      /* (those are made in the round) */
     math_show(sc);
     s3d_hole = holes > 300;
 }
@@ -2604,7 +2620,8 @@ static void math_update(const ct_scene *sc)
 static uint8_t room_of[S3D_ROOM_TILES * S3D_ROOM_TILES];
 static int n_rooms;
 static float room_open[256];
-static GLuint room_tex;
+static GLuint room_tex, seam_tex;
+static int n_seams;
 static float room_at(float x, float y)
 {
     int u = (int)x >> 3, v = (int)y >> 3;
@@ -2628,7 +2645,7 @@ static void place_fade(const ct_scene *sc, float left[3], float white[3])
         else if (was[i] > 0.02f && now[i] < 0.88f * was[i])
             left[i] = now[i] / (0.88f * was[i]);
         else if (was[i] > 0.02f && now[i] > was[i] + 0.06f)
-            white[i] = clampf((now[i] - was[i] - 0.06f) / (0.94f - was[i]), 0, 1);
+            white[i] = (sc->spell & CT_SPELL_DARK ? 0 : sc->spell_by != 0xFF ? 0.25f : 1.0f) * clampf((now[i] - was[i] - 0.06f) / (0.94f - was[i]), 0, 1);
     }
 }
 /* The same, and not where a spell has swallowed the place. */
@@ -2678,6 +2695,31 @@ static void rooms_update(const ct_scene *sc, int fresh)
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, N, N, GL_RED, GL_UNSIGNED_BYTE, px);
 }
 
+/* The seams in a landscape's art (s3d_seams): once as its colors are there,
+   and again should they turn out brighter (it fades in). */
+static void seams_update(const ct_scene *sc, int fresh)
+{
+    enum { N = S3D_ROOM_TILES };
+    static uint8_t px[N * N * 4];
+    static int had, wait;
+    if (fresh)
+        had = wait = n_seams = 0;
+    if (sc->mode != CT_SCENE_FIELD || g.s3.seams <= 0 || (wait && --wait))
+        return;
+    int sum = 0;
+    for (int k = 16; k < 128; k++)
+        sum += (sc->cgram[k] & 31) + (sc->cgram[k] >> 5 & 31) + (sc->cgram[k] >> 10 & 31);
+    wait = 15;
+    if (sum <= had + had / 8 + 200)
+        return;
+    had = sum;
+    n_seams = s3d_seams(sc, px);
+    if (!seam_tex)
+        seam_tex = make_tex(N, N, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+    bind_tex(6, seam_tex);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}
+
 static void place_lamps(const ct_scene *sc)
 {
     static float old[CT_SCENE_MAX_LAMPS][7];
@@ -2705,6 +2747,7 @@ static void place_lamps(const ct_scene *sc)
 }
 
 /* Among the nearest MAX_LAMPS: a light at pos, q its distance squared. */
+static float spell_lit;    /* how strong a fight's spells shine just now */
 static float lamp_paint;   /* of the next one: 1 if it colors what it falls on */
 static void add_lamp(float *d, float q, const float *pos, const float *c, float on, float reach, float flame)
 {
@@ -2734,8 +2777,13 @@ static float sink_at[S3D_MAX_SINKS][3], sand_ink[3];
 static int n_sink;
 static float wear_at[24][5];
 static int n_wear;
+static s3d_panel panel[S3D_PANELS];
+static float panel_on[S3D_PANELS];
+static int n_panels, panel_age;
 static void find_torches(const ct_scene *sc)   /* (a place may fade in: its colors come late) */
 {
+    if (!sc->battle && panel_age < 121 && panel_age++ % 30 == 0)
+        n_panels = s3d_find_panels(sc, &g.s3.map, panel, S3D_PANELS);
     crystals = sc->mood == CT_MOOD_CAVE && sc->rocky && !sc->lava && !sc->sand;
     if ((stony(sc) < 1 && !crystals) || sc->front || sc->vista || sc->battle) {
         if (!sc->battle)
@@ -2750,6 +2798,9 @@ static void find_torches(const ct_scene *sc)   /* (a place may fade in: its colo
         n_wear = s3d_wear(sc, sc->mood == CT_MOOD_HOT, wear_at, 24);
     }
 }
+/* Where a fan of light from over a hall lies on the floor just now: its
+   middle, half its length, whether along z, how bright (hd2d_sunlight.h). */
+static float scan_line[6], alarm_;   /* (and the alarm it gives: 0-1, how red all the place is) */
 static void light_lamps(const ct_scene *sc, const float *at)
 {
     find_torches(sc);
@@ -2829,6 +2880,16 @@ static void light_lamps(const ct_scene *sc, const float *at)
             if (dx * dx + dz * dz < 420.0f * 420.0f)
                 add_lamp(d, dx * dx + dz * dz, by, warm, 0.95f * g.s3.lamps * (0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h)) * room_at(fire_[0], fire_[2] - fire_[1]), 125, 1.0f);
         }
+        for (int k = 0; k < n_panels; k++) {         /* and the little ones on its machines */
+            const s3d_panel *q = &panel[k];
+            float dx = q->at[0] - at[0], dz = q->at[2] - at[2], far_ = dx * dx + dz * dz;
+            if (far_ > 300.0f * 300.0f)
+                continue;
+            if ((g.frame + (unsigned)k) % 4 == 0)
+                panel_on[k] += (s3d_panel_on(sc, q) - panel_on[k]) * 0.5f;
+            if (panel_on[k] > 0.05f)   /* (the place's own lamps before them) */
+                add_lamp(d, 2.5f * far_ + 900, q->at, q->c, 1.5f * q->amt * panel_on[k] * g.s3.lamps * (float)sc->panels / 255 * room_at((float)q->x, (float)q->y), 52 + 40 * q->amt, 0);
+        }
         for (int k = 0; k < sc->n_lights; k++) {     /* those put there by hand */
             const ct_scene_light *q = &sc->light[k];
             float t = (float)(g.frame % 360000u) / 60.0f, h = (float)k * 1.7f, on = 0.01f * (float)q->amt;
@@ -2864,6 +2925,21 @@ static void light_lamps(const ct_scene *sc, const float *at)
                      lamp_paint > 0 ? fmodf(3.2f * (float)(g.frame % 360000u) / 60.0f, 6.28319f) : 0);
             lamp_paint = 0;
         }
+        for (int k = -1; k < 2 && scan_line[5] > 0.02f; k++) {      /* (and lights what is about it) */
+            const float red[3] = {1.0f, 0.13f, 0.08f}, o = 0.62f * (float)k * scan_line[3];
+            const float by[3] = {scan_line[0] + (scan_line[4] > 0.5f ? 0 : o), scan_line[1] + 10, scan_line[2] + (scan_line[4] > 0.5f ? o : 0)};
+            add_lamp(d, 1 + (float)abs(k), by, red, 0.42f * scan_line[5] * g.s3.lamps, 52 + 0.5f * scan_line[3], 0);
+        }
+        if (alarm_ > 0.01f) {
+            const float red[3] = {1.0f, 0.07f, 0.04f}, by[3] = {at[0], at[1] + 70, at[2] + 20};
+            add_lamp(d, 0, by, red, 0.80f * alarm_ * g.s3.lamps, 420, 0);
+        }
+        if (sc->prism[4] && g.s3.fx > 0) {   /* a barrier of light */
+            const int16_t *p = sc->prism;
+            const float blue[3] = {0.22f, 0.40f, 1.0f}, x = 0.5f * (float)(p[0] + p[2]), y = 0.5f * (float)(p[1] + p[3]), up = s3d_floor_at(sc, x, y);
+            const float by[3] = {x, up + 0.45f * (float)p[4], y + up};
+            add_lamp(d, 0, by, blue, 0.62f * g.s3.lamps * (0.94f + 0.06f * sinf(0.0217f * (float)(g.frame % 36000u))), 150, 0);
+        }
         float amt;   /* and of lava that bursts */
         for (int k = 0; g.s3.fx > 0 && s3d_pits_light(k, pos, c, &amt, &reach); k++) {
             float dx = pos[0] - at[0], dz = pos[2] - at[2];
@@ -2872,8 +2948,11 @@ static void light_lamps(const ct_scene *sc, const float *at)
         }
         for (int k = 0; g.s3.fx > 0 && s3d_ice_light(k, pos, c, &amt, &reach); k++)
             add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
-        for (int k = 0; g.s3.fx > 0 && s3d_bolt_light(k, pos, c, &amt, &reach); k++)
+        spell_lit = 0;
+        for (int k = 0; g.s3.fx > 0 && s3d_bolt_light(k, pos, c, &amt, &reach); k++, spell_lit += 0.8f * amt)
             add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
+        for (int k = 0; g.s3.fx > 0 && sc->battle && s3d_spell_light(k, pos, c, &amt, &reach); k++, spell_lit += amt > 0.3f ? amt - 0.2f : 0)
+            add_lamp(d, 1.0f / (1 + 100 * amt), pos, c, amt * g.s3.lamps, reach, 0);
     }
     float want = fixed ? sc->sky ? 0.45f : 1.0f : 0.0f, lift = 1.0f;
     /* (as another place comes out of the dark its lamps burn already) */
@@ -3355,6 +3434,29 @@ static float vista_row(const ct_scene *sc)
     return g.s3.look[1] != 0 ? g.s3.look[1] : (float)sc->camera_y + 112.0f;
 }
 
+/* What the water of this place does, or the dark below it: one picture for
+   the shader, looked at pixel by pixel. */
+static int ground_due;
+static void ground_map(const ct_scene *sc)
+{
+    ground_due = 0;
+    no_water = 0;
+    bind_tex(0, g.s3.t_flow);
+    const uint8_t *wet = s3d_water_map(sc);
+    if (sc->lava)
+        wet = lava_map(sc);
+    if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
+        const uint8_t *under = s3d_below_map(sc, masonry);
+        below_px = under, below_rows = 0;
+        n_sink = under ? s3d_sinks(sink_at, sand_ink) : 0;
+        wet = NULL;
+        no_water = 1;   /* (its texture tells of the dark below here) */
+    }
+    if (wet)
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
+                          GL_UNSIGNED_BYTE, wet);
+}
+
 /* The world map's clouds seen from above, 4 px a texel: how near the middle of
    one (r) and how tall it is there (g). The console repeats the same few in
    rows; here each map has a sky of its own, strewn by chance: puffs, heaps and
@@ -3473,9 +3575,23 @@ static void s3d_update(const ct_scene *sc)
                 handed[k] = 1;
     }
     memcpy(was_, sc->cgram, sizeof was_);
+    /* Where the dark is called the place never gets brighter than it was. */
+    static uint16_t kept[128];
+    int dark_ = sc->battle && sc->spell & CT_SPELL_DARK && g.s3.fx > 0;
+    int cast_ = sc->battle && sc->spell_by != 0xFF && g.s3.fx > 0;      /* (and by any other move only a little: its own light is in the scene) */
+    if (!cast_)
+        memcpy(kept, sc->cgram, sizeof kept);
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
+        if (cast_ && k >= 16 && k < 128) {
+            unsigned o = 0;
+            for (int i = 0; i < 15; i += 5) {
+                unsigned was = kept[k] >> i & 31, is = (unsigned)c >> i & 31, most = was + (dark_ ? 0 : (31 - was) / 4);
+                o |= (is < most ? is : most) << i;
+            }
+            c = (uint16_t)o;
+        }
         pal[k * 4 + 0] = (uint8_t)((c & 31) * 255 / 31);
         pal[k * 4 + 1] = (uint8_t)((c >> 5 & 31) * 255 / 31);
         pal[k * 4 + 2] = (uint8_t)((c >> 10 & 31) * 255 / 31);
@@ -3533,25 +3649,12 @@ static void s3d_update(const ct_scene *sc)
         n_beams = sc->mode == CT_SCENE_FIELD ? s3d_windows(beams) : 0;
         if (sc->mode == CT_SCENE_FIELD) {
             place_lamps(sc);
-            torch_age = 0;
-            bind_tex(0, g.s3.t_flow);
-            const uint8_t *wet = s3d_water_map();
-            if (sc->lava)
-                wet = lava_map(sc);
+            torch_age = panel_age = n_panels = 0;
             masonry[3] = 0;
-            no_water = 0;
+            no_water = 1;
             below_px = NULL;
             n_sink = 0;
-            if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
-                const uint8_t *under = s3d_below_map(sc, masonry);
-                below_px = under, below_rows = 0;
-                n_sink = under ? s3d_sinks(sink_at, sand_ink) : 0;
-                wet = NULL;
-                no_water = 1;   /* (its texture tells of the dark below here) */
-            }
-            if (wet)
-                p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
-                                  GL_UNSIGNED_BYTE, wet);
+            ground_due = 1;   /* (what its water does, and the dark below: a frame of their own) */
             int rows;
             const uint32_t *bare = s3d_plain_map(&rows);
             bind_tex(0, g.s3.t_plain);
@@ -3568,7 +3671,10 @@ static void s3d_update(const ct_scene *sc)
         g.s3.empty_hash = eh;
         g.s3.have_map = 1;
     }
+    if (ground_due && sc->mode == CT_SCENE_FIELD && (!fresh || sc->lava))
+        ground_map(sc);
     rooms_update(sc, fresh);
+    seams_update(sc, fresh);
     if (sc->mode == CT_SCENE_WORLD) {   /* the overlay's tilemap; sprites wait for the camera */
         cover_update(sc);
         fog_id = ~0u;
@@ -3766,11 +3872,16 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     }
     p_glUniform3f(U(P, "uBeam"), 0.3f, -0.8f, 0.75f);
     p_glUniform3f(U(P, "uBeamCol"), 1.0f - 0.72f * night_now, 0.84f - 0.48f * night_now - 0.10f * dusk_now, 0.55f + 0.03f * night_now - 0.20f * dusk_now);
-    p_glUniform4f(U(P, "uPuddle"), !world && sc->sky && open_air(sc) ? soaked * a : 0.0f, rain_amt, 0.0f, world ? 0.0f : night_now * a);
+    p_glUniform4f(U(P, "uPuddle"), !world && sc->sky && open_air(sc) ? soaked * a : 0.0f, rain_amt, !world && sc->mood == CT_MOOD_NIGHT ? a : 0.0f, world ? 0.0f : night_now * a);
     p_glUniform1i(U(P, "uTop"), 8);
     bind_tex(8, t_top ? t_top : g.t_mat);
     p_glUniform1i(U(P, "uRooms"), 4);
     bind_tex(4, room_tex ? room_tex : g.t_mat);
+    if (!world) {
+        p_glUniform1f(U(P, "uEven"), n_seams ? 1.0f : 0.0f);
+        p_glUniform1i(U(P, "uSeams"), 6);
+        bind_tex(6, seam_tex ? seam_tex : g.t_mat);
+    }
     p_glUniform1i(U(P, "uMath"), 9);
     bind_tex(9, math_tex ? math_tex : g.t_mat);
     p_glUniform1f(U(P, "uMathAmt"), math_tex && math_on ? 1.0f : 0.0f);
@@ -3785,8 +3896,15 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         sky[k >> 1] |= (unsigned)sc->sky_ink[k] << (16 * (k & 1));
     p_glUniform4ui(U(P, "uSkyArt"), sky[0], sky[1], sky[2], sky[3]);
     p_glUniform1i(U(P, "uSkyGap"), world ? (int)sc->layer[1].chr_base : -1);
-    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim + (float)sc->dim / 255.0f) * lamp_amt * a,
-                  world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
+    {       /* (beside a spell that burns the day is dimmer, and its light falls the harder) */
+        static float dusk;
+        static unsigned at;
+        float pow_ = !world && sc->battle && g.s3.fx > 0 ? fminf(fmaxf(spell_lit, 0.42f * s3d_spell_dark()), 1.3f) : 0;
+        if (at != g.frame)
+            dusk = g.frame - at > 30 ? 0 : dusk + clampf(pow_ - dusk, -0.035f, 0.10f), at = g.frame;
+        p_glUniform3f(U(P, "uRoom"), world ? 0.0f : fminf(0.72f, (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim + (float)sc->dim / 255.0f) * lamp_amt * a + 0.36f * dusk * a),
+                      world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, world ? 0.0f : fmaxf(lamp_amt, 0.9f * fminf(1, 2 * dusk)) * a);
+    }
     uint16_t vc = 0;
     int around = !world && s3d_around_color(sc, &vc);
     p_glUniform3f(U(P, "uVoid"), (float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f,
@@ -3805,10 +3923,23 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     }
     p_glUniform4f(U(P, "uAround"), vf[0], vf[1], vf[2],
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
-    p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
-                  1.0f + (mood_now.tint[2] - 1.0f) * a);
+    p_glUniform3f(U(P, "uTint"), (1.0f + (mood_now.tint[0] - 1.0f) * a) * (1 + 0.35f * alarm_), (1.0f + (mood_now.tint[1] - 1.0f) * a) * (1 - 0.68f * alarm_),
+                  (1.0f + (mood_now.tint[2] - 1.0f) * a) * (1 - 0.72f * alarm_));
     float time = (float)(g.frame % 360000u) / 60.0f;
     p_glUniform4f(U(P, "uWindow"), !world && g.s3.lamps > 0 ? (float)sc->window[0] : 0.0f, sc->window[1], sc->window[2], sc->window[3]);
+    {
+        int nm, n_ = 0;
+        const s3d_mark *m = s3d_spell_marks(&nm);
+        float at_[6][4], how[6][4];
+        for (int k = 0; k < nm && n_ < 6 && !world; k++)
+            if (m[k].amt > 0.01f) {
+                float p_[4] = {m[k].x, m[k].y, m[k].z, m[k].r}, h_[4] = {(float)m[k].is, m[k].amt, m[k].seed, time};
+                memcpy(at_[n_], p_, sizeof p_), memcpy(how[n_++], h_, sizeof h_);
+            }
+        p_glUniform1i(U(P, "uMarks"), n_);
+        if (n_)
+            p_glUniform4fv(U(P, "uMark"), n_, at_[0]), p_glUniform4fv(U(P, "uMarkHow"), n_, how[0]);
+    }
     p_glUniform1f(U(P, "uSun"), s3d_stage_sun(time));
     p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
     p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world || masonry[3] <= 0 ? 0.0f : 1.0f, sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, masonry[3]);
@@ -3842,6 +3973,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3fv(U(P, "uWear"), nw, we[0]);
         p_glUniform3fv(U(P, "uWearHow"), nw, wh[0]);
     }
+    p_glUniform1f(U(P, "uPanels"), world ? 0.0f : (float)sc->panels / 255.0f * a);
     p_glUniform2f(U(P, "uMetal"), world ? 0.0f : (float)sc->metal / 255.0f * a, (float)sc->rust / 255.0f);
     p_glUniform3f(U(P, "uMasonry"), masonry[0], masonry[1], masonry[2]);
     p_glUniform3f(U(P, "uHaze"), mood_now.haze[0], mood_now.haze[1], mood_now.haze[2]);
@@ -4271,7 +4403,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 float need = fmaxf(w_far / w, (z_near - z_far) / h);
                 float may = fminf(w_near / (fminf(iw, 256) + 4), (z_near - z_far) / (0.95f * fminf(ih, 224)));
                 to = sc->back_tiles ? clampf(may, 1, 1.3f) : clampf(need, 1, fmaxf(1, may));   /* (a backdrop fills it already) */
-                beyond[0] = s3d_wood_side(0) ? -1 : side[0], beyond[1] = s3d_wood_side(1) ? -1 : side[1];
+                beyond[0] = sc->lava || s3d_wood_side(0) ? -1 : side[0], beyond[1] = sc->lava || s3d_wood_side(1) ? -1 : side[1];
                 if (sc->front == 2) {   /* a picture: as the console frames it, on past its sides */
                     to = 1;
                     if (!sc->ends_here)
@@ -4904,8 +5036,14 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (!world && g.s3.fx > 0) {
         float st = g.s3.stretch > 0 ? g.s3.stretch : clampf(1 / sinf(tilt), 1, 1.4f);
         s3d_view look = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        int on_ = whole_part - 4;
+        bolt_pic = s3d_bolt_picture(sc, sc->battle && whole_part >= 4 ? whole_px : NULL, whole_part < 15 && on_ < sc->n_objects ? on_ : -1, whole_part < 15 && on_ >= 0 && on_ < sc->n_objects ? s3d_ground(sc, on_) : floor_y);
+        if (!sc->battle)
+            bolt_pic = s3d_bolt_field(sc, &g.s3.map);
+        spell_pic = !bolt_pic && s3d_spell_picture(sc, sc->battle && !sheet_on && whole_part >= 4 && ice_who < 0 ? whole_px : NULL);
         s3d_ice_step(sc, ice_who, sc->ice == 1, &look, st);
         s3d_bolt_step(sc, &look, st);
+        s3d_spell_step(sc, &look, st);
     }
     if (alive) {
         for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
@@ -4913,13 +5051,22 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float fade[3], bleach[3];
     place_fade(sc, fade, bleach);
-    for (int turn = 0; turn < 6; turn++) {
+    for (int turn = 0; turn < 7; turn++) {
         int set = turn < 2 && !world && s3d_fx_gates() ? 1 - turn : turn;   /* (what grows and lives about a gate is behind it) */
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
             continue;
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         int n;
-        const s3d_drop *q = set == 5 ? s3d_stage_draw(sc, (float)(g.frame % 360000u) / 60.0f, &n) : set == 4 ? s3d_bolt_draw(&v, &n) : set == 3 ? s3d_ice_draw(&v, &n) : set == 2 ? s3d_pits_draw(&v, &n) : set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
+        const s3d_drop *q = set == 6 ? s3d_spell_draw(&v, &n) : set == 5 ? s3d_stage_draw(sc, (float)(g.frame % 360000u) / 60.0f, &n) : set == 4 ? s3d_bolt_draw(&v, &n) : set == 3 ? s3d_ice_draw(&v, &n) : set == 2 ? s3d_pits_draw(&v, &n) : set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
+        if (set == 1 && n && sc->battle && sc->spell & CT_SPELL_DARK) {
+            static s3d_drop *dim_;
+            static int room_for;
+            if (n > room_for)
+                dim_ = realloc(dim_, (size_t)(room_for = n) * sizeof *dim_);
+            for (int i = 0; dim_ && i < n; i++)
+                dim_[i] = q[i], dim_[i].amt *= s3d_spell_hides(&v, (const float[3]){q[i].x, q[i].y, q[i].z});
+            q = dim_ ? dim_ : q;
+        }
         if (n) {
             int P = P3_DROPS;
             p_glUseProgram(g.prog[P]);
@@ -5135,6 +5282,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         bind_tex(1, g.t_layer);
         bind_tex(2, g.s3.t_box);
         p_glViewport(0, 0, pw, ph);
+        if ((bolt_pic && part == whole_part) || (spell_pic && (part == whole_part || whole_part == 31)))     /* (lightning: strokes of their own) */
+            continue;
         if (whole_px && (sc->vista || part == whole_part)) {
             static GLuint t;
             enum { TW = 2 * SCHED_WIDTH, TH = 2 * SCHED_HEIGHT };

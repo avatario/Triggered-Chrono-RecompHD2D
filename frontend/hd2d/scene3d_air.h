@@ -125,6 +125,15 @@ static void step_wind(const ct_scene *s, float dt)
     for (int i = 0; i < 2; i++)
         wind_[i] += (to[i] - wind_[i]) * 0.03f;
 }
+/* Fog along the ground, in so many of a hundred visits: of the dark in a
+   wicked place, mist anywhere else; on a foggy day every other time. */
+static int low_fog;
+static int low_fog_chance(const ct_scene *s, uint32_t has)
+{
+    if (s->mode != CT_SCENE_FIELD || s->desert || s->sand || has & (CT_LIFE_COLD | CT_LIFE_SNOW) || s->vapor == CT_VAPOR_SNOW)
+        return 0;
+    return has & CT_LIFE_WISPS ? 8 : has & CT_LIFE_HUMID ? 20 : has & CT_LIFE_WOODS ? 15 : s->sky ? 5 : has & CT_LIFE_SPORES ? 4 : 0;
+}
 static void choose_air(const ct_scene *s, uint32_t seed)
 {
     uint32_t has = s->life;
@@ -133,23 +142,24 @@ static void choose_air(const ct_scene *s, uint32_t seed)
         is = AIR_CLEAR;
     else if (has & (CT_LIFE_COLD | CT_LIFE_SNOW) || s->vapor == CT_VAPOR_SNOW || (from_cold && (s->sky || s->mood == CT_MOOD_CAVE)))
         is = roll < 60 ? AIR_BREATH : AIR_CLEAR;
-    else if (has & CT_LIFE_HUMID && roll >= 34 && roll < 64)
-        is = AIR_MIST;
     else if (s->sky)
         is = roll < 24 ? AIR_CLOUDS : roll < 34 ? AIR_FOG : roll < 50 && has & (CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES) ? AIR_LEAVES : AIR_CLEAR;
     else if (has & CT_LIFE_FUMES && roll < 22)
         is = AIR_FUMES;
-    else if (has & CT_LIFE_WISPS && roll >= 22 && roll < 46)
-        is = AIR_WISPS;
     else if (has & CT_LIFE_STEAM && roll < 62)
         is = roll >= 28 || has & CT_LIFE_FUMES ? AIR_STEAM : AIR_CLEAR;
     else if (has & (CT_LIFE_SPORES | CT_LIFE_DUST | CT_LIFE_ASH) && roll >= 60)
-        is = roll > 92 && has & CT_LIFE_SPORES ? AIR_FOG : AIR_MOTES;
-    air_is = is;
+        is = AIR_MOTES;
+    if (s->desert && is == AIR_FOG)     /* (as dry as it gets) */
+        is = AIR_CLEAR;
+    int chance = low_fog_chance(s, has);
+    chance = chance && is == AIR_FOG ? 50 : chance;
+    low_fog = (int)(number(s->map_id, seed, 47) % 100) < chance;
+    air_is = !low_fog || is == AIR_FOG ? is : has & CT_LIFE_WISPS ? AIR_WISPS : AIR_MIST;
     const char *test = getenv("CT_HD2D_AIR");
     if (test)
-        air_is = atoi(test);
-    if (s->desert && (air_is == AIR_FOG || air_is == AIR_MIST))   /* (as dry as it gets) */
+        air_is = atoi(test), low_fog = air_is == AIR_FOG || air_is == AIR_MIST || air_is == AIR_WISPS;
+    if (s->desert && (air_is == AIR_FOG || air_is == AIR_MIST))
         air_is = AIR_CLEAR;
     if (air_is == AIR_WISPS && !(has & CT_LIFE_WISPS))   /* only ever in the wicked places */
         air_is = AIR_CLEAR;
