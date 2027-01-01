@@ -1731,13 +1731,16 @@ void main()
     // on the ground as it shows them; who stands there is lit by them.
     float more = 0.0;
     if (uMathAmt > 0.0) {
-        vec4 f = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));   // a: the light a spot keeps
+        vec4 f = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));   // a: the light a spot keeps (0.5: none; under it, turned to its opposite)
+        f.a = clamp((f.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
         vec3 m = (f.rgb * 2.0 - 1.004) * uMathAmt;
         m *= step(vec3(0.012), abs(m));
+        if (obj && uFight > 0.0 && (vTile & (1u << 31)) != 0u && f.a > 0.5)   // S3D_SUNK
+            discard;
         if (obj)
             lit += col * m * (m.r + m.g + m.b > 0.0 ? 1.1 * clamp(0.5 + 0.7 * n.y, 0.0, 1.0) : 0.6);
         else
-            lit = lit * mix(1.0, f.a, uMathAmt) + max(m, vec3(0.0));
+            lit = max(lit * mix(1.0, f.a, uMathAmt) + max(m, vec3(0.0)), vec3(0.0));
         more = max(m.r, max(m.g, m.b));
     }
     if ((vTile & (1u << 28)) != 0u)   // it gives light itself (S3D_SHINE)

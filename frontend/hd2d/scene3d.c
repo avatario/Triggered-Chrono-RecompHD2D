@@ -2837,9 +2837,10 @@ static int map_covers(const ct_scene *s, int mx, int my)
 /* Whether entry e's 8x8 tile at screen (x, y) is out of sight on the
    console: priorities 0 and 1 draw under BG1 and BG2, so where the map
    covers the whole tile nothing of it shows (a mask behind the hero's bed). */
+int s3d_hole;
 static int under_map_at(const ct_scene *s, int prio, int x, int y)
 {
-    if (prio > 1)
+    if (prio > 1 || (s3d_hole && s->battle))
         return 0;
     for (int v = 0; v < 8; v++)
         for (int u = 0; u < 8; u++)
@@ -2976,7 +2977,8 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
                three colors its body leaves free: they come off it, on a layer of
                their own a little before it, that gives light. */
             uint32_t t = addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
-                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED | (hit ? S3D_HIT : 0);
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED | (hit ? S3D_HIT : 0) |
+                         (s3d_hole && s->battle && (w1 >> 12 & 3) < 2 ? S3D_SUNK : 0);
             int fx = s->battle && !hit && pal >= 1 && pal <= 3 && has_effect(s, addr);
             emit_sprite_quad(s, m, tl, stretch, x + tx * 8, y + ty * 8, 0.3f + push,
                              fx ? t | S3D_BODY : t, hf, vf);
@@ -3208,14 +3210,34 @@ int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first,
     return stood[k].solid && *first + *count <= m->ni;
 }
 
+/* How many target pixels a sprite pixel is, across and up, at a scale of
+   `scale`. Once chosen it holds while the camera moves a little (no one grows
+   fatter by a pixel's width in the shake of a blow), and both are the same
+   where the pixels are as good as equal-sided. */
+static void sprite_px(const s3d_view *v, float scale, float stretch, float *kx, float *ky)
+{
+    static struct { int w, h; float k; } was[4];
+    static int next;
+    int i = 0;
+    while (i < 4 && (was[i].w != v->w || was[i].h != v->h))
+        i++;
+    if (i == 4) {
+        i = next++ & 3;
+        was[i].w = v->w, was[i].h = v->h, was[i].k = 0;
+    }
+    if (was[i].k < 1 || fabsf(scale - was[i].k) > 0.68f)
+        was[i].k = fmaxf(1, floorf(scale + 0.5f));
+    *kx = was[i].k;
+    float up = stretch * v->up[1];
+    *ky = fabsf(up - 1) < 0.16f ? *kx : fmaxf(1, floorf(*kx * up + 0.75f));
+}
+
 void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)
 {
     float to[3] = {v->at[0] - v->eye[0], v->at[1] - v->eye[1], v->at[2] - v->eye[2]};
     float focus = to[0] * v->fwd[0] + to[1] * v->fwd[1] + to[2] * v->fwd[2];
     if (v->focal <= 0 || focus <= 1)
         return;
-    float kx = floorf(v->focal / focus + 0.5f);
-    kx = kx < 1 ? 1 : kx;
     for (int k = 0; k < n_stood; k++) {
         float F[3] = {stood[k].x - v->eye[0], stood[k].y - v->eye[1], stood[k].z - v->eye[2]}, c[3];
         for (int j = 0; j < 3; j++) {
@@ -3224,8 +3246,8 @@ void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)
         }
         if (c[2] <= 1)
             continue;
-        float ky = floorf(v->focal / focus * stood[k].stretch * v->up[1] + 0.5f);
-        ky = ky < 1 ? 1 : ky;
+        float kx, ky;
+        sprite_px(v, v->focal / focus, stood[k].stretch, &kx, &ky);
         float hw = 0.5f * (float)v->w, hh = 0.5f * (float)v->h;
         float sx = floorf(hw + v->focal * c[0] / c[2] + 0.5f) - hw;
         float sy = hh - floorf(hh - v->focal * c[1] / c[2] + 0.5f);
@@ -3253,11 +3275,12 @@ float s3d_sprite_place(const s3d_view *v, float stretch, const float foot[3], fl
         c[0] += (foot[i] - v->eye[i]) * v->right[i], c[1] += (foot[i] - v->eye[i]) * v->up[i], c[2] += (foot[i] - v->eye[i]) * v->fwd[i];
     }
     focus = focus < 1 ? 1 : focus, c[2] = c[2] < 1 ? 1 : c[2];
-    float kx = floorf(v->focal / focus + 0.5f), ky = floorf(v->focal / focus * stretch * v->up[1] + 0.5f);
-    float d = c[2] - near_, a = c[0] / c[2] + x * (kx < 1 ? 1 : kx) / v->focal, b = c[1] / c[2] + y * (ky < 1 ? 1 : ky) / v->focal;
+    float kx, ky;
+    sprite_px(v, v->focal / focus, stretch, &kx, &ky);
+    float d = c[2] - near_, a = c[0] / c[2] + x * kx / v->focal, b = c[1] / c[2] + y * ky / v->focal;
     for (int i = 0; i < 3; i++)
         out[i] = v->eye[i] + d * (v->fwd[i] + a * v->right[i] + b * v->up[i]);
-    return (kx < 1 ? 1 : kx) * c[2] / v->focal;
+    return kx * c[2] / v->focal;
 }
 
 /* How far object k's picture reaches below its foot point, the same all
@@ -3611,7 +3634,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             const float U[3] = {(float)im.w / 8.0f, 0, 0}, V[3] = {0, -st * (float)im.h / 8.0f, 0};
             s3d_emit(m, tl, U, V,
                      (im.tile & (S3D_PACKED | S3D_ENTRY_MASK)) | S3D_OBJ |
-                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED |
+                         (s3d_hole && s->battle && prio < 2 ? S3D_SUNK : 0),
                      im.hflip, im.vflip);
             stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
             for (int j = 0; j < o->n_pieces; j++)

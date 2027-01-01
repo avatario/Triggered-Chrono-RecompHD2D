@@ -69,6 +69,9 @@ void hd2d_set_fills(int on);
 void hd2d_set_wipe(const int16_t (*rows)[2]);
 /* The object ice is around (ct_scene.ice), -1: none. */
 void hd2d_set_ice(int who);
+/* In a fight, what the boxes mark 2 on the third layer is a sheet of color
+   cut to a shape: it is laid on the place as light. */
+void hd2d_set_sheet(int on);
 void hd2d_set_boxes(const uint8_t *mask);
 /* The thing the boxes mark with this number (4 and up), whole: BGRA, twice
    the screen's width and height, the screen in its middle; NULL: as it is on

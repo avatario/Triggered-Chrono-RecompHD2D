@@ -437,6 +437,8 @@ float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_sharpen(void) { return user_sharpen; }
 static float user_blur = 0.3f;
+static int sheet_on;   /* what a fight's third layer shows is light in a shape (hd2d_set_sheet) */
+void hd2d_set_sheet(int on) { sheet_on = on; }
 static const uint8_t *boxes;
 void hd2d_set_boxes(const uint8_t *mask) { boxes = mask; }
 static const uint8_t *side_px;   /* past the picture's sides (sched_sides) */
@@ -2189,6 +2191,8 @@ static int dim_sky;             /* outdoors at night, by the art */
    shown less the one the tile has, 0.5 for none; where a window or a
    sprite is, as beside or above it. */
 static GLuint math_tex;
+static uint8_t math_out[SCHED_WIDTH * SCHED_HEIGHT * 4];
+static int stays_x, stays_y;   /* the map's point at its corner */
 static int math_on;
 static const uint8_t *math_shown;
 static const sched_ppu_state *math_st;
@@ -2231,8 +2235,8 @@ static void wash_update(const ct_scene *sc, const sched_ppu_state *st)
 static void math_update(const ct_scene *sc)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
-    static uint8_t out[W * H * 4];
-    static float d[H][W][3];
+    uint8_t *out = math_out;
+    static float d[H][W][4];   /* what is added, and the part of the place's own light that stays */
     math_on = 0;
     if (!math_shown || !math_px || !math_mem)
         return;
@@ -2271,12 +2275,56 @@ static void math_update(const ct_scene *sc)
        those around (pixel by pixel the art's own steps would grow harsh). */
     static float kept[H / 8][W / 8][2], left[H / 8][W / 8];
     memset(kept, 0, sizeof kept);
+    /* Where a color is as bright as can be, more was added than is seen: as
+       much as to the darker ones near it. */
+    static float most[H / 16][W / 16][3];
+    static uint8_t full[H][W];
+    memset(most, 0, sizeof most);
+    memset(full, 0, sizeof full);
+    int16_t under_[H];
+    int holes = 0;
+    memset(under_, -1, sizeof under_);
     int last = -1;
     for (int y = 0; y < H; y++) {
         int prev = -1;
+        uint8_t hole[W] = {0};   /* nothing of the map is on the screen: a run of it, not a chink between leaves */
+        for (int x = 0, from = -1; sc->battle && x <= W; x++) {
+            const sched_prov_px *q = &math_px[y * W + x];
+            if (x < W && (q->flags & SCHED_PROV_OBJ || (q->layer & 7) == 5)) {
+                /* (who is drawn under the map shows only in it too) */
+                from = from < 0 && (!(q->flags & SCHED_PROV_OBJ) || (sc->oam[2 * (q->index & 127) + 1] >> 12 & 3) < 2) ? x : from;
+                continue;
+            }
+            if (from >= 0 && x - from >= 14)
+                holes += x - from, memset(hole + from, 1, (size_t)(x - from));
+            from = -1;
+        }
         for (int x = 0; x < W; x++) {
             const sched_prov_px *q = &math_px[y * W + x];
             int ly = q->layer & 7;
+            if (sheet_on && ly == 2 && !(q->flags & SCHED_PROV_OBJ) && boxes && boxes[y * W + x] == 2) {
+                /* (as the console mixes: added to the place, half and half with it,
+                   the place taken from it; or nothing of the place shows) */
+                uint16_t c = math_mem->cgram[q->cidx];
+                int mix = q->layer & 8 && math_st && math_st->add_subscreen && math_st->sub_enabled;
+                float half = mix && math_st->half_color ? 0.5f : 1.0f;
+                for (int k = 0; k < 3; k++)
+                    d[y][x][k] = mix ? half * (float)(c >> (5 * k) & 31) / 31.0f : (float)math_shown[(y * W + x) * 4 + 2 - k] / 255.0f / lum;
+                d[y][x][3] = !mix ? 0 : math_st->subtract_color ? -half : half;
+                for (int i = prev + 1; i < x; i++)
+                    memcpy(d[y][i], d[y][prev < 0 ? x : prev], sizeof d[y][i]);
+                prev = x;
+                continue;
+            }
+            if (hole[x] && (ly == 5 || (q->flags & SCHED_PROV_OBJ && (sc->oam[2 * (q->index & 127) + 1] >> 12 & 3) < 2))) {   /* a hole: the map isn't shown there */
+                for (int k = 0; k < 3; k++)
+                    d[y][x][k] = q->flags & SCHED_PROV_OBJ ? 0 : (float)math_shown[(y * W + x) * 4 + 2 - k] / 255.0f / lum;
+                d[y][x][3] = 0;
+                for (int i = prev + 1; i < x; i++)
+                    memcpy(d[y][i], d[y][prev < 0 ? x : prev], sizeof d[y][i]);
+                prev = x;
+                continue;
+            }
             if (!q->flags || (q->flags & SCHED_PROV_OBJ) || ly > 1 || (q->chr >= 0x1F00 && q->chr < 0x2000) ||
                 (q->chr >= 0x4FC0 && q->chr < 0x5000))
                 continue;   /* a sprite, a window */
@@ -2291,22 +2339,47 @@ static void math_update(const ct_scene *sc)
                 kept[y / 8][x / 8][0] += t + v;
                 kept[y / 8][x / 8][1] += t;
             }
+            if (q->layer & 8)
+                for (int k = 0; k < 3; k++) {
+                    float *m = &most[y / 16][x / 16][k];
+                    *m = d[y][x][k] > *m ? d[y][x][k] : *m;
+                    full[y][x] |= (uint8_t)((float)b[2 - k] > 247.0f * lum) << k;
+                }
+            d[y][x][3] = 1;
             for (int i = prev + 1; i < x; i++)
-                for (int k = 0; k < 3; k++)
+                for (int k = 0; k < 4; k++)
                     d[y][i][k] = prev < 0 ? d[y][x][k]
                                           : d[y][prev][k] + (d[y][x][k] - d[y][prev][k]) * (float)(i - prev) / (float)(x - prev);
             prev = x;
         }
         if (prev < 0) {
             if (last >= 0)
-                memcpy(d[y], d[last], sizeof d[y]);
+                under_[y] = (int16_t)last;   /* below */
             else
-                memset(d[y], 0, sizeof d[y]);
+                for (int x = 0; x < W; x++)
+                    d[y][x][0] = d[y][x][1] = d[y][x][2] = 0, d[y][x][3] = 1;
             continue;
         }
         for (int i = prev + 1; i < W; i++)
             memcpy(d[y][i], d[y][prev], sizeof d[y][i]);
         last = y;
+    }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            for (int k = 0; k < 3 && full[y][x]; k++)
+                for (int j = 0; full[y][x] >> k & 1 && j < 9; j++) {
+                    int u = x / 16 + j % 3 - 1, v = y / 16 + j / 3 - 1;
+                    if (u >= 0 && v >= 0 && u < W / 16 && v < H / 16 && most[v][u][k] > d[y][x][k])
+                        d[y][x][k] = most[v][u][k];
+                }
+    for (int y = 0, last = 0; y < H; y++) {   /* under the windows: as above them, but for a shape cut out of it */
+        if ((last = under_[y]) < 0)
+            continue;
+        int whole = 0;
+        while (whole < W - 1 && d[last][whole][3] != 1)
+            whole++;
+        for (int x = 0; x < W; x++)
+            memcpy(d[y][x], d[last][y - last < 10 || d[last][x][3] == 1 || d[last][whole][3] != 1 ? x : whole], sizeof d[y][x]);
     }
     for (int y = 0; y < H / 8; y++)
         for (int x = 0; x < W / 8; x++) {
@@ -2320,7 +2393,8 @@ static void math_update(const ct_scene *sc)
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             uint8_t *o = &out[(y * W + x) * 4];
-            for (int k = 0; k < 3; k++) {
+            float stays = 1;
+            for (int k = 0; k < 4; k++) {
                 float v = 0, n = 0;
                 for (int j = -1; j <= 1; j++)
                     for (int i = -1; i <= 1; i++)
@@ -2328,19 +2402,25 @@ static void math_update(const ct_scene *sc)
                             v += d[y + j][x + i][k];
                             n++;
                         }
-                v = v / n * 127.0f + 128.0f;
+                if (k == 3) {
+                    stays = v / n;
+                    break;
+                }
+                v = (d[y][x][3] == 0 ? fmaxf(d[y][x][k], v / n) : v / n) * 127.0f + 128.0f;   /* (stars stay sharp) */
                 o[k] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
             }
             float bx = clampf(((float)x - 3.5f) / 8, 0, W / 8 - 1), by = clampf(((float)y - 3.5f) / 8, 0, H / 8 - 1);
             int i = (int)bx, j = (int)by, i1 = i + 1 < W / 8 ? i + 1 : i, j1 = j + 1 < H / 8 ? j + 1 : j;
             bx -= (float)i, by -= (float)j;
-            o[3] = (uint8_t)(255 * ((left[j][i] * (1 - bx) + left[j][i1] * bx) * (1 - by) +
+            o[3] = (uint8_t)(128.5f + 127 * stays * ((left[j][i] * (1 - bx) + left[j][i1] * bx) * (1 - by) +
                                     (left[j1][i] * (1 - bx) + left[j1][i1] * bx) * by));
         }
     if (!math_tex)
         math_tex = make_tex(W, H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     bind_tex(9, math_tex);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    stays_x = (int)sc->camera_x, stays_y = (int)sc->camera_y;
+    s3d_hole = holes > 300;
     math_on = 1;
 }
 
@@ -2356,6 +2436,13 @@ static float room_at(float x, float y)
     if (!n_rooms || u < 0 || v < 0 || u >= S3D_ROOM_TILES || v >= S3D_ROOM_TILES)
         return 1.0f;
     return room_open[room_of[v * S3D_ROOM_TILES + u]];
+}
+/* The same, and not where a spell has swallowed the place. */
+static float lit_at(float x, float y)
+{
+    int u = (int)x - stays_x, v = (int)y - stays_y;
+    float s = u >= 0 && v >= 0 && u < SCHED_WIDTH && v < SCHED_HEIGHT ? fabsf((float)math_out[(v * SCHED_WIDTH + u) * 4 + 3] - 128.0f) / 127.0f : 1.0f;
+    return room_at(x, y) * (s < 0.3f ? s / 0.3f : 1.0f);
 }
 static void rooms_update(const ct_scene *sc, int fresh)
 {
@@ -3124,6 +3211,7 @@ static void cover_update(const ct_scene *sc)
 
 static void s3d_update(const ct_scene *sc)
 {
+    s3d_hole = 0;
     math_update(sc);
     s3d_params p = {g.s3.hmax, 1.0f, 1};
     float tilt = g.s3.tilt * 3.14159265f / 180.0f;
@@ -4463,7 +4551,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     if (alive) {
         for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
-            s3d_life_step(sc, at, side, rain_amt, world ? NULL : room_at);
+            s3d_life_step(sc, at, side, rain_amt, world ? NULL : sc->battle && math_on ? lit_at : room_at);
     }
     for (int set = 0; set < 6; set++) {
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)

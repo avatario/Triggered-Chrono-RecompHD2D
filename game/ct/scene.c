@@ -597,6 +597,13 @@ static void iced_blade(ct_scene *out)
     }
 }
 
+/* One of the corners that frame whoever is being picked: one picture turned
+   four ways, before everything. */
+static int is_mark(const ct_scene *out, int e)
+{
+    return (out->oam[2 * e + 1] & 0x31FF) == 0x3006;
+}
+
 static int battle_scene(const uint8_t *w, ct_scene *out)
 {
     if (!have_field || u16at(w, LOCATION) != field_scene.map_id || !out->oam)
@@ -653,10 +660,13 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         moved = 0;
         for (int a = 0; a < 128; a++)
             for (int b = a + 1; bs[a] && b < 128; b++) {
-                if (!bs[b] || group[a] == group[b] ||
-                    ((out->oam[2 * a + 1] ^ out->oam[2 * b + 1]) & 0x0E00) ||
+                int marks = is_mark(out, a) + is_mark(out, b);
+                /* (one lit up by a hit has the colors of the blow's own picture) */
+                unsigned wa = out->oam[2 * a + 1], lit = (wa & 0x0E00) == 0x0800 && ((wa ^ out->oam[2 * b + 1]) & 0x0100);
+                if (!bs[b] || group[a] == group[b] || marks == 1 || lit || (marks && a / 4 != b / 4) ||
+                    (!marks && ((out->oam[2 * a + 1] ^ out->oam[2 * b + 1]) & 0x0E00) ||
                     bx[a] > bx[b] + bs[b] || bx[b] > bx[a] + bs[a] ||
-                    by[a] > by[b] + bs[b] || by[b] > by[a] + bs[a])
+                    by[a] > by[b] + bs[b] || by[b] > by[a] + bs[a]))
                     continue;
                 group[a] = group[b] = group[a] < group[b] ? group[a] : group[b];
                 moved = 1;
@@ -713,10 +723,11 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         /* An attack's pictures, a spell's (their own characters, in two sets
            of colors), and the numbers and markers: things of their own, by
            whoever they are at, in their full colors. */
-        int made = chr >= 0x100 && (pal == 0 || pal == 4);
+        int mark = is_mark(out, g), over = chr >= 0x190 || mark;
+        int made = !pal || (chr >= 0x100 && pal == 4) || mark;   /* (a blade's sweep: pal 0) */
         /* A number belongs to whoever it is over, friend or enemy, however
            tall: it rises and falls, so the column counts for most. */
-        if (made && chr >= 0x190) {
+        if (made && over) {
             int best = 1 << 30;
             n = 0;
             for (int k = 0; k < FIGHTERS; k++) {
@@ -733,7 +744,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             ct_scene_object *o = &out->object[out->n_objects];
             o->x = out->camera_x + (x0 + x1) / 2;
             o->y = n ? out->object[whose[0]].y + 1 : out->camera_y + y1;
-            if (chr < 0x190) {
+            if (!over) {
                 /* As deep as whoever it is at; between them, in between: so
                    it ends up on the one it hits, and flies there smoothly. */
                 float sum = 0, at = 0;
@@ -749,11 +760,13 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                 }
                 if (sum > 0)
                     o->y = out->camera_y + (int)(at / sum + 0.5f) + 1;
+                if (o->y < out->camera_y + y1 - 4)
+                    o->y = out->camera_y + y1 - 4;   /* reaching lower than their feet: nearer, not higher up */
             }
             o->facing = 0xFF;
             o->fx = CT_FX_SHINE;
-            o->lights = chr < 0x190;
-            o->top = chr >= 0x190;
+            o->lights = !over;
+            o->top = over;
             whose[0] = out->n_objects++;
             n = 1;
         }
@@ -789,14 +802,22 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                 o->piece[o->n_pieces++] = (uint8_t)e;
         }
     }
-    /* Someone all in the flash's colors is lit up. */
+    /* Someone all in the flash's colors is lit up; where those are not one
+       bright color but many (frozen blue, glowing like coals), they are seen. */
+    int dim = 31, bright = 0;
+    for (int c = 1; c < 13 && out->cgram; c++) {
+        int v = out->cgram[128 + 64 + c], l = ((v & 31) + 2 * (v >> 5 & 31) + (v >> 10 & 31)) / 4;
+        dim = l < dim ? l : dim;
+        bright = l > bright ? l : bright;
+    }
+    int plain = dim * 3 >= bright * 2;
     for (int k = 0; k < FIGHTERS; k++) {
         ct_scene_object *o = &out->object[k];
         int flash = o->n_pieces > 0;
         for (int j = 0; j < o->n_pieces; j++)
             flash &= (out->oam[2 * o->piece[j] + 1] >> 9 & 7) == 4;
         o->fx = flash && !set_of[k] ? CT_FX_SHINE : CT_FX_NONE;
-        o->hit = flash ? set_of[k] : 0;
+        o->hit = flash && plain ? set_of[k] : 0;
     }
     /* A giant is two of them, one exactly over the other: as the fight begins
        it shows who that is, and both stand where the lower one does. */

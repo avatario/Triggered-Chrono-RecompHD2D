@@ -361,8 +361,8 @@ static replay script;
 static long poke_frame = -1;   /* port: --poke-wram F:ADDR^M: XOR a WRAM byte at frame F's edge */
 static uint32_t poke_addr;
 static uint8_t poke_val;
-/* port: --set-wram F1-F2:ADDR=V: a WRAM byte held at each edge (up to 32 of them) */
-static struct { long from, to; uint32_t addr; uint8_t val; } set_wram[32];
+/* port: --set-wram F1-F2:ADDR=V: a WRAM byte held at each edge (up to 128 of them) */
+static struct { long from, to; uint32_t addr; uint8_t val; } set_wram[128];
 static int n_set_wram;
 static replay_rec rec;
 
@@ -1144,6 +1144,7 @@ static void aim_spell(const ct_scene *sc, uint8_t *mask)
    PIC_W x PIC_H, the screen in its middle; only what hangs together with what
    shows. NULL: its tiles aren't found (or bend from line to line). */
 enum { PIC_W = 2 * SCHED_WIDTH, PIC_H = 2 * SCHED_HEIGHT };
+static int sheet_cut;   /* the last one was: a sheet of color over it all, of which a window lets a shape show */
 static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, int below)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT, X0 = W / 2, Y0 = H / 2 };
@@ -1209,7 +1210,7 @@ static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, in
     }
     memset(out, 0, sizeof out);
     memset(cell, 0, sizeof cell);
-    int y_end = below < Y0 ? H + below : H + Y0, todos = 0;
+    int y_end = below < Y0 ? H + below : H + Y0, todos = 0, cut = 0;
     for (int y = -Y0; y < y_end; y++)
         for (int x = -X0; x < W + X0; x++) {
             int in = x >= 0 && y >= 0 && x < W && y < H, k = in ? y * W + x : 0;
@@ -1230,6 +1231,7 @@ static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, in
             int c = (int)((w & 1) | (w >> 8 & 1) << 1), i = (e >> 10 & 7) * 4 + c;
             if (!c)
                 continue;
+            cut += in && y < 144 && (q[k].layer & 7) < 2 && !(q[k].flags & SCHED_PROV_OBJ);
             for (int d = 0; d < 2 * H; d++) {   /* (a line that shows none of it: the nearest that does) */
                 int l = y + (d & 1 ? -(d + 1) / 2 : d / 2);
                 if (l < 0 || l >= H || !have[l][i])
@@ -1239,6 +1241,9 @@ static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, in
                 break;
             }
         }
+    sheet_cut = sc->battle && cut > 3000 && cut * 3 > n;
+    if (sheet_cut)
+        return NULL;
     for (int i = 0; i < todos; i++)
         for (int j = 0; j < 9; j++) {
             int x = todo[i] % (PIC_W / 8) + j % 3 - 1, y = todo[i] / (PIC_W / 8) + j / 3 - 1;
@@ -1334,17 +1339,41 @@ static const uint8_t *boxes_now(void)
     if ((fight && iced < 0) || vista) {   /* in one piece, if it is all at one place */
         static uint8_t mark[SCHED_WIDTH * SCHED_HEIGHT];
         unsigned parts = 0;
+        int all = 0, mixed = 0, black = 0;
+        const sched_ppu_state *pst = sched_ppu_state_get();
         for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
             mark[k] = mask[k] >= 4;
             parts |= mark[k] ? 1u << (mask[k] & 15) : 0;
+            if (mark[k] && (q[k].layer & 7) == 2 && !(q[k].flags & SCHED_PROV_OBJ))
+            {
+                all++, mixed += q[k].layer >> 3 & 1;
+                const uint8_t *c = (const uint8_t *)((const uint32_t *)sched_frame() + k);
+                black += c[0] + c[1] + c[2] < 150;
+            }
         }
         if (parts && (vista || !(parts & (parts - 1)))) {
             int part = 0;
             while (!(parts >> part & 1))
                 part++;
+            sheet_cut = 0;
             hd2d_set_picture(whole_picture(sc, mark, vista ? 40 : 999), part);
+            /* (a picture that is no light, and not a black hole either, stays one) */
+            mixed = pst && pst->add_subscreen && pst->sub_enabled ? mixed : 0;
+            sheet_cut = mixed * 10 > all * 9 ? sheet_cut || (part == 15 && all > 1500) : sheet_cut && black * 10 > all * 6;   /* (rings of light over them all) */
         }
     }
+    /* A shape cut out of a sheet of color by a window (a dome of light, a
+       great triangle) is light on the place, not a picture before it. */
+    static long sheet_at = -1000;
+    long now = sched_frame_count();
+    if (fight && sheet_cut)
+        sheet_at = now;
+    sheet_cut = 0;
+    int sheet = fight && now >= sheet_at && now - sheet_at < 40;
+    for (int k = 0; sheet && k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        if (mask[k] >= 4 && (q[k].layer & 7) == 2 && !(q[k].flags & SCHED_PROV_OBJ))
+            mask[k] = 2;
+    hd2d_set_sheet(sheet);
     return mask;
 }
 
@@ -4037,7 +4066,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[k], "--set-wram") && k + 1 < argc) {   /* port */
             unsigned a, v;
             long set_from, set_to;
-            if (n_set_wram >= 32 || sscanf(argv[++k], "%ld-%ld:%x=%x", &set_from, &set_to, &a, &v) != 4 ||
+            if (n_set_wram >= 128 || sscanf(argv[++k], "%ld-%ld:%x=%x", &set_from, &set_to, &a, &v) != 4 ||
                 set_from < 1 || set_to < set_from || a > 0x1FFFF || v > 0xFF) {
                 fprintf(stderr, "ct_sdl: --set-wram F1-F2:ADDR=V\n");
                 return 2;

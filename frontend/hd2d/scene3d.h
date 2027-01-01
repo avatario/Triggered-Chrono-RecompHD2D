@@ -42,6 +42,7 @@
 #define S3D_EFFECT      (1u << 30)   /* and that effect alone (its colors from S3D_FX_COLOR) */
 #define S3D_BACK        (1u << 30)   /* (not S3D_OBJ) of the back layer */
 #define S3D_FX_COLOR    13
+#define S3D_SUNK        (1u << 31)   /* (S3D_OBJ, in a fight) seen only in a hole in the place */
 #define S3D_ALONE       (1u << 31)   /* always lit: nothing darkens it, not its own other half */
 /* Bits 29-31 are free, for asset packs: a pack's sampling hook (the
    shader's tileTexel(), shaders/scene3d.frag) gets the whole value, so it
@@ -78,6 +79,10 @@ typedef struct {
     int guess;       /* build maps without shapes tile by tile too (else by cells) */
     float tilt;      /* the camera's, from straight down (radians; 0: the usual) */
 } s3d_params;
+
+/* A fight's place has a hole in it where the map isn't shown: who is drawn
+   under the map (priorities 0 and 1) is seen in the hole alone (S3D_SUNK). */
+extern int s3d_hole;
 
 void s3d_mesh_free(s3d_mesh *m);
 
