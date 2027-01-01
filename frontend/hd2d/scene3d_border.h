@@ -1,0 +1,208 @@
+/* SPDX-FileCopyrightText: 2026 avatario
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Part of scene3d.c: the wood goes on past a map's edge. Where its border is
+ * trees, others stand behind them, no two alike and in no row, each a trunk
+ * and some round crowns, with the leaves and the bark of the map's own
+ * pictures: no straight cut where the map ends. */
+enum { LEAF_W = 4, LEAF_H = 3, MAX_LEAFY = 3, MAX_BORDER = 260 };
+typedef struct { int8_t l; int16_t x, y; } art_at;
+static art_at leafy[MAX_LEAFY], bark;
+static int n_leafy, has_bark;
+
+static float tree_rnd(uint32_t *s)
+{
+    *s ^= *s << 13;
+    *s ^= *s >> 17;
+    *s ^= *s << 5;
+    return (float)(*s >> 8) / 16777216.0f;
+}
+static float art_light(const ct_scene *s, int l, int x, int y)
+{
+    float sum = 0;
+    for (int k = 0; k < 8; k++) {
+        float c[3];
+        if (map_pixel(s, layer_of(s, l), 8 * x + (k * 3 & 7), 8 * y + k, c))
+            sum += c[0] + c[1] + c[2];
+    }
+    return sum / 8;
+}
+static void find_wood(const ct_scene *s)
+{
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    n_leafy = has_bark = 0;
+    for (; n_leafy < MAX_LEAFY; n_leafy++) {
+        float best = 0;
+        for (int l = 0; l < 2; l++)
+            for (int y = 0; layer_of(s, l) && y + LEAF_H <= H; y += 2)
+                for (int x = 0; x + LEAF_W <= W; x += 2) {
+                    float light = 0;
+                    int ok = leaves[l][y][x] == 1;
+                    for (int k = 0; k < n_leafy && ok; k++)
+                        ok = leafy[k].l != l || abs(leafy[k].x - x) >= LEAF_W || abs(leafy[k].y - y) >= LEAF_H;
+                    for (int k = 0; k < LEAF_W * LEAF_H && ok; k++) {
+                        int u = x + k % LEAF_W, v = y + k / LEAF_W;
+                        ok = leaves[l][v][u] == 1 && coverage(s, l, u, v) == 64;
+                        light += ok ? art_light(s, l, u, v) : 0;
+                    }
+                    if (ok && light > best)
+                        best = light, leafy[n_leafy] = (art_at){(int8_t)l, (int16_t)x, (int16_t)y};
+                }
+        if (best <= 0)
+            break;
+    }
+    float best = 0;
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; layer_of(s, l) && y + 2 <= H; y++)
+            for (int x = 0; x + 2 <= W; x++) {
+                float light = 0;
+                int ok = 1;
+                for (int k = 0; k < 4 && ok; k++) {
+                    ok = leaves[l][y + k / 2][x + k % 2] == 2 && coverage(s, l, x + k % 2, y + k / 2) == 64;
+                    light += ok ? art_light(s, l, x + k % 2, y + k / 2) : 0;
+                }
+                if (ok && light > best)
+                    best = light, bark = (art_at){(int8_t)l, (int16_t)x, (int16_t)y}, has_bark = 1;
+            }
+}
+
+static void wood_quad(build_ctx *c, int l, int tx, int ty, float p[4][3], float n[4][3])
+{
+    const ct_scene_layer *L = layer_of(c->s, l);
+    uint16_t e = L->tiles[ty * CT_SCENE_STRIDE + tx];
+    if (s3d_emit_corners(c->m, p, pack(L, e, S3D_N_TERRAIN, S3D_RAISED), 0, 0))
+        return;
+    s3d_vertex *w = &c->m->v[c->m->nv - 4];
+    for (int j = 0; j < 4; j++) {
+        float u = j & 1 ? 7.98f : 0.02f, v = j >> 1 ? 7.98f : 0.02f;
+        w[j].u = e & 0x4000 ? 8 - u : u;
+        w[j].v = e & 0x8000 ? 8 - v : v;
+        w[j].side = n[j][0];
+        w[j].up = n[j][2] + 8;   /* (8: outside the map, and meant to be) */
+    }
+}
+
+/* A crown of leaves: round, but lumpy: a net of tiles, bent over the half
+   that is seen from before and above (no point where they all meet). */
+static void crown(build_ctx *c, const float at[3], float r, float flat, const art_at *a, uint32_t *s)
+{
+    int n_ = (int)(2.9f * r / 10 + 0.5f);
+    float w0 = 6.28f * tree_rnd(s), w1 = 6.28f * tree_rnd(s);
+    n_ = n_ < 4 ? 4 : n_;
+    int off = (int)(tree_rnd(s) * LEAF_W), row = (int)(tree_rnd(s) * LEAF_H);
+    const float ey = 0.77f, ez = 0.64f;   /* towards the eye */
+    for (int j = 0; j < n_; j++)
+        for (int i = 0; i < n_; i++) {
+            float p[4][3], n[4][3];
+            for (int k = 0; k < 4; k++) {
+                float u = 2 * (float)(i + (k & 1)) / (float)n_ - 1, v = 2 * (float)(j + (k >> 1)) / (float)n_ - 1;
+                float x = u * sqrtf(1 - v * v / 2), y = -v * sqrtf(1 - u * u / 2);   /* (an even net, bent to a disc) */
+                float q = fminf(sqrtf(x * x + y * y), 1), b = 1.75f * q, m = q > 0.001f ? sinf(b) / q : 1.75f, e = cosf(b);   /* (a little past its rim) */
+                x *= m, y *= m;
+                n[k][0] = x, n[k][1] = y * ez + e * ey, n[k][2] = e * ez - y * ey;
+                float d = r * (1 + 0.10f * sinf(4 * x + w0) * cosf(3 * y + w1) + 0.07f * sinf(6 * y + 3 * x + w1));
+                p[k][0] = at[0] + d * n[k][0];
+                p[k][1] = at[1] + d * flat * n[k][1];
+                p[k][2] = at[2] + d * n[k][2];
+            }
+            wood_quad(c, a->l, a->x + (i + off) % LEAF_W, a->y + (j + row) % LEAF_H, p, n);
+        }
+}
+static void border_tree(build_ctx *c, float x, float z, float tall, uint32_t *s)
+{
+    const art_at *a = &leafy[(int)(tree_rnd(s) * (float)n_leafy) % n_leafy];
+    float r = tall * (0.27f + 0.09f * tree_rnd(s)), lean = 5 * (tree_rnd(s) - 0.5f), foot = ground_at(c->s, x, z);
+    float stem = 0.5f * tall, thick = 3.4f + 0.045f * tall + 1.5f * tree_rnd(s);
+    if (has_bark)
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++) {   /* (the near half) */
+                float p[4][3], n[4][3];
+                for (int k = 0; k < 4; k++) {
+                    float w = 3.1416f * (1 - (float)(i + (k & 1)) / 4), t = 1 - (float)(j + (k >> 1)) / 4, d = thick * (0.72f + 0.75f * (1 - t) * (1 - t) * (1 - t) * (1 - t));
+                    n[k][0] = cosf(w), n[k][1] = 0, n[k][2] = sinf(w);
+                    p[k][0] = x + lean * t + d * n[k][0], p[k][1] = foot + stem * t, p[k][2] = z + d * n[k][2];
+                }
+                wood_quad(c, bark.l, bark.x + (i & 1), bark.y + (j & 1), p, n);
+            }
+    float top[3] = {x + lean, foot + tall - r * 0.85f, z};
+    crown(c, top, r, 0.85f, a, s);
+    int more = 3 + (int)(2.99f * tree_rnd(s));
+    float turn = 6.28f * tree_rnd(s);
+    for (int k = 0; k < more; k++) {
+        float w = turn + 6.2832f * (float)k / (float)more + 0.7f * (tree_rnd(s) - 0.5f), q = r * (0.56f + 0.26f * tree_rnd(s)), d = r * (0.72f + 0.25f * tree_rnd(s));
+        float at[3] = {top[0] + d * cosf(w), top[1] - r * (0.30f + 0.35f * tree_rnd(s)), top[2] + 0.8f * d * sinf(w)};
+        crown(c, at, q, 0.82f, a, s);
+    }
+}
+
+/* Whether the map's edge is trees there: (x, y) on it, (dx, dy) inwards. */
+static int wooded(int W, int H, int x, int y, int dx, int dy)
+{
+    for (int k = 0; k < 5; k++, x += dx, y += dy)
+        if (x >= 0 && y >= 0 && x < W && y < H && (leaves[0][y][x] || leaves[1][y][x]))
+            return 1;
+    return 0;
+}
+static void emit_border(build_ctx *c)
+{
+    const ct_scene *s = c->s;
+    int W = 2 * s->map_w, H = 2 * s->map_h, n = 0;
+    if (!have_trees || s->mode != CT_SCENE_FIELD || s->vista || s->back_tiles || s->front)
+        return;
+    find_wood(s);
+    if (!n_leafy)
+        return;
+    int x0 = 0, y0 = 0, x1 = W, y1 = H;
+    if (s->area[2] > 0) {
+        x0 = s->area[0] / 8, y0 = s->area[1] / 8;
+        x1 = s->area[2] / 8 < W ? s->area[2] / 8 : W, y1 = s->area[3] / 8 < H ? s->area[3] / 8 : H;
+    }
+    /* (a console picture is two rows shorter than the map it looks at) */
+    int south = y1 >= H - 4;
+    /* (not where the place only ends within its map: others are beside it) */
+    int ends[4] = {x0 < 2, y0 < 2, x1 > W - 2, south};
+    uint32_t r = s->map_id * 2654435761u | 1;
+    for (int k = 0; k < 6; k++)
+        tree_rnd(&r);
+    /* The ground goes on under them, and ends nowhere in a line. */
+    for (int y = y0 - 9; y < y1 + 12 && grass_x >= 0 && !have_terrain; y++)
+        for (int x = x0 - 11; x < x1 + 11; x++) {
+            int ox = x < x0 ? x0 - x : x >= x1 ? x - x1 + 1 : 0, oy = y < y0 ? y0 - y : y >= y1 ? y - y1 + 1 : 0;
+            int ix = x < x0 ? x0 : x >= x1 ? x1 - 1 : x, iy = y < y0 ? y0 : y >= y1 ? y1 - 1 : y;
+            if (!(ox | oy) || (x < x0 && !ends[0]) || (y < y0 && !ends[1]) || (x >= x1 && !ends[2]) || (y >= y1 && !ends[3]) || (float)(ox + oy) > 8 + 3 * sinf(0.9f * (float)x + 1.3f * (float)y) + 2 * sinf(0.37f * (float)(x - y)) ||
+                !wooded(W, H, ix, iy, ox ? x < x0 ? 1 : -1 : 0, oy ? y < y0 ? 1 : -1 : 0))
+                continue;
+            float p[4][3], up[4][3] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+            for (int k = 0; k < 4; k++)
+                p[k][0] = 8.0f * (float)(x + (k & 1)), p[k][1] = -0.1f, p[k][2] = 8.0f * (float)(y + (k >> 1));
+            for (int l = 1; l >= 0; l--)
+                if (spots[l][grass_y + (y & 1)][grass_x + (x & 1)].kind == '_') {
+                    wood_quad(c, l, grass_x + (x & 1), grass_y + (y & 1), p, up);
+                    break;
+                }
+        }
+    for (int row = 0; row < 3; row++) {
+        for (float x = 8.0f * (float)x0 - 30; x < 8.0f * (float)x1 + 30 && n < MAX_BORDER; x += 21 + 17 * tree_rnd(&r)) {
+            int tx = (int)x / 8 < x0 ? x0 : (int)x / 8 >= x1 ? x1 - 1 : (int)x / 8;
+            if (ends[1] && wooded(W, H, tx, y0, 0, 1) && tree_rnd(&r) > 0.12f * (float)row) {   /* behind */
+                float tall = 58 + 30 * tree_rnd(&r);
+                border_tree(c, x + 8 * (tree_rnd(&r) - 0.5f), 8.0f * (float)y0 + 34 - 25 * (float)row + 14 * (tree_rnd(&r) - 0.5f), tall, &r);
+                n++;
+            }
+            if (ends[3] && wooded(W, H, tx, y1 - 1, 0, -1)) {   /* before it: only their tops come up */
+                float tall = 76 + 16 * tree_rnd(&r);
+                border_tree(c, x + 8 * (tree_rnd(&r) - 0.5f), 8.0f * (float)y1 + 0.66f * tall - 4 + 15 * (float)row + 7 * tree_rnd(&r), tall, &r);
+                n++;
+            }
+        }
+        for (float y = 8.0f * (float)y0 + 20; y < 8.0f * (float)y1 + 70 && n < MAX_BORDER; y += 22 + 16 * tree_rnd(&r))
+            for (int side = 0; side < 2; side++) {
+                int ty = (int)(y - 24) / 8 < y0 ? y0 : (int)(y - 24) / 8 >= y1 ? y1 - 1 : (int)(y - 24) / 8;
+                if (!ends[2 * side] || !wooded(W, H, side ? x1 - 1 : x0, ty, side ? -1 : 1, 0) || tree_rnd(&r) < 0.1f * (float)row)
+                    continue;
+                float tall = 50 + 30 * tree_rnd(&r), out = 0.42f * tall + 27 * (float)row + 14 * tree_rnd(&r);
+                border_tree(c, side ? 8.0f * (float)x1 + out : 8.0f * (float)x0 - out, y + 12 * (tree_rnd(&r) - 0.5f), tall, &r);
+                n++;
+            }
+    }
+}

@@ -798,8 +798,12 @@ void main()
         if (int(vTile & 0x7FFFu) == uSkyGap || (uSkyArt[q >> 5u] >> (q & 31u) & 1u) != 0u)
             discard;
     }
+    bool outside = false;   // the wood around the place
+#if !defined(MODEL)
+    outside = ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && vRound.y > 6.0;
+#endif
     float open = 1.0;   // the rooms the game doesn't show just now: not there
-    if (uAround.w > 0.7) {
+    if (uAround.w > 0.7 && !outside) {
         open = texture(uRooms, vec2(vWorld.x, vWorld.z - vWorld.y - 0.05) / 1024.0).r;
         if (open < 0.02)
             discard;
@@ -808,6 +812,8 @@ void main()
     if (uArea.z > 0.0 && ((vTile >> 20u) & 7u) != 5u) {
         vec2 q = vec2(vWorld.x, vWorld.z - vWorld.y);
         vec2 far = max(uArea.xy - q, q - uArea.zw);
+        if (outside)
+            far = vec2(0.0);
         if ((uSides.x >= 0.0 && q.x < uSides.x) || (uSides.y >= 0.0 && q.x > uSides.y))
             discard;
         far.x = uSides.x >= 0.0 && q.x < uSides.x + 16.0 ? 0.0 : uSides.y >= 0.0 && q.x > uSides.y - 16.0 ? 0.0 : far.x;
@@ -961,11 +967,20 @@ void main()
     }
 
     int ni = int((vTile >> 20u) & 7u);
+#ifndef WORLD_MAP
+    // The same pictures again and again, in a row: each is a little lighter,
+    // darker, warmer or colder from place to place, in no pattern.
+    if (!obj && ni != 7 && uStage < 0.5 && (vTile & (3u << 27)) == 0u && vRound.x < 2.0) {
+        vec2 q = floor(vec2(vWorld.x + 0.37 * vWorld.z, vWorld.z - 0.9 * vWorld.y)) + 0.5;
+        float a = noise2(q / 41.0 + 3.0) + 0.5 * noise2(q / 15.0 + 40.0) - 0.75, b = noise2(q / 63.0 + 90.0) - 0.5;
+        col *= (1.0 + 0.17 * a + (ni < 5 ? vRound.x : 0.0)) * (1.0 + 0.09 * b * vec3(1.0, 0.1, -1.0));
+    }
+#endif
     vec3 n = ni == 7 ? vec3(0.0, 1.0, 0.0) : NORMALS[min(ni, 5)];
 #ifndef WORLD_MAP
     if (ni == 6) {   // a model's curved face: its slope, towards the eye
         if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
-            vec2 s = vec2(vRound.x, vRound.y - 4.0);
+            vec2 s = vec2(vRound.x, vRound.y - (vRound.y > 6.0 ? 8.0 : 4.0));
             n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)), s.y));
             vec4 own = !obj && vCell > 0 ? landAt(n) : vec4(0.0);
             if (own.a > 0.5)

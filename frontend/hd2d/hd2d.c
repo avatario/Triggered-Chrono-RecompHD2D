@@ -349,7 +349,7 @@ static double ms_since(uint64_t t0)
 
 typedef struct {
     float relief, shadow, ao, rim, haze, point_light;
-    float dof_tilt, dof_depth, focus_band, focus_ramp, dof_radius;
+    float dof_tilt, dof_depth, dof_radius;
     float bloom, bloom_threshold;
     float exposure, saturation, contrast, vignette, grain, split;
     float side_dim;
@@ -368,12 +368,12 @@ typedef struct {
 static const settings presets[HD2D_PRESETS] = {
     [HD2D_OFF] = {.exposure = 1.0f, .saturation = 1.0f, .contrast = 1.0f, .side_dim = 0.45f},
     [HD2D_SUBTLE] = {.relief = 0.3f, .shadow = 0.5f, .ao = 0.4f, .rim = 0.3f, .haze = 0.25f, .point_light = 0.6f,
-                     .dof_tilt = 0.45f, .dof_depth = 0.25f, .focus_band = 0.2f, .focus_ramp = 0.4f,
+                     .dof_tilt = 0.45f, .dof_depth = 0.25f,
                      .dof_radius = 4.0f, .bloom = 0.25f, .bloom_threshold = 0.78f,
                      .exposure = 1.03f, .saturation = 1.06f, .contrast = 1.02f, .vignette = 0.2f,
                      .grain = 0.01f, .split = 0.2f, .side_dim = 0.42f, .tilt = 0.0f, .effects = 1},
     [HD2D_FULL] = {.relief = 0.55f, .shadow = 0.85f, .ao = 0.7f, .rim = 0.6f, .haze = 0.5f, .point_light = 1.2f,
-                   .dof_tilt = 0.9f, .dof_depth = 0.5f, .focus_band = 0.18f, .focus_ramp = 0.34f,
+                   .dof_tilt = 0.9f, .dof_depth = 0.5f,
                    .dof_radius = 6.0f, .bloom = 0.45f, .bloom_threshold = 0.7f,
                    .exposure = 1.06f, .saturation = 1.12f, .contrast = 1.04f, .vignette = 0.35f,
                    .grain = 0.018f, .split = 0.35f, .side_dim = 0.42f, .tilt = 0.022f,
@@ -382,14 +382,14 @@ static const settings presets[HD2D_PRESETS] = {
        1/4 one, read for both of the final pass's bloom taps) and, at
        16:10, black bars without the side fill. */
     [HD2D_DECK] = {.relief = 0.55f, .shadow = 0.85f, .ao = 0.7f, .rim = 0.6f, .haze = 0.5f, .point_light = 1.2f,
-                   .dof_tilt = 0.9f, .dof_depth = 0.5f, .focus_band = 0.18f, .focus_ramp = 0.34f,
+                   .dof_tilt = 0.9f, .dof_depth = 0.5f,
                    .dof_radius = 3.5f, .bloom = 0.4f, .bloom_threshold = 0.7f,
                    .exposure = 1.06f, .saturation = 1.12f, .contrast = 1.04f, .vignette = 0.35f,
                    .grain = 0.018f, .split = 0.35f, .side_dim = 0.42f, .tilt = 0.022f,
                    .effects = 1, .bloom_quarter_only = 1, .side_fill_wide_only = 1},
     /* HD2D_FULL, with the 3D diorama in map views (the rest as HD2D_FULL). */
     [HD2D_3D] = {.relief = 0.55f, .shadow = 0.85f, .ao = 0.7f, .rim = 0.6f, .haze = 0.5f, .point_light = 1.2f,
-                 .dof_tilt = 0.9f, .dof_depth = 0.5f, .focus_band = 0.18f, .focus_ramp = 0.34f,
+                 .dof_tilt = 0.9f, .dof_depth = 0.5f,
                  .dof_radius = 6.0f, .bloom = 0.45f, .bloom_threshold = 0.7f,
                  .exposure = 1.06f, .saturation = 1.12f, .contrast = 1.04f, .vignette = 0.35f,
                  .grain = 0.018f, .split = 0.35f, .side_dim = 0.42f, .tilt = 0.022f,
@@ -397,7 +397,7 @@ static const settings presets[HD2D_PRESETS] = {
     /* HD2D_DECK with the 3D diorama: the surfaces at 67% of the picture's
        size and FSR 1 up to it, the ambient occlusion at a quarter. */
     [HD2D_DECK3D] = {.relief = 0.55f, .shadow = 0.85f, .ao = 0.7f, .rim = 0.6f, .haze = 0.5f, .point_light = 1.2f,
-                     .dof_tilt = 0.9f, .dof_depth = 0.5f, .focus_band = 0.18f, .focus_ramp = 0.34f,
+                     .dof_tilt = 0.9f, .dof_depth = 0.5f,
                      .dof_radius = 3.5f, .bloom = 0.4f, .bloom_threshold = 0.7f,
                      .exposure = 1.06f, .saturation = 1.12f, .contrast = 1.04f, .vignette = 0.35f,
                      .grain = 0.018f, .split = 0.35f, .side_dim = 0.42f, .tilt = 0.022f,
@@ -448,7 +448,6 @@ static int ice_who = -1;
 void hd2d_set_ice(int who) { ice_who = who; }
 static const uint32_t *whole_px;
 static int lens_off;          /* a place painted as seen from the front: no near and far in it */
-static float lens_sharp[2];   /* eased: in a fight, how far the lens is sharp before and behind its focus */
 static int whole_part;
 void hd2d_set_picture(const uint32_t *px, int part) { whole_px = px, whole_part = part; }
 static int ui_mode;
@@ -1511,17 +1510,19 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         pf = threeD ? P3_FINAL : P_FINAL;
     pic3d = threeD;
     const float fore_depth = 0.22f;   /* light.frag's depthOf(C_FORE) */
+    /* What is out of focus: a strip along the top and one along the foot. */
+    const float BLUR_STRIP = 1.0f / 12, mid = 0.5f, band = 0.5f - BLUR_STRIP;
     dof_tilt *= side_px && !threeD && px > 0 ? 0.0f : user_blur;   /* (one picture from side to side) */
     dof_depth *= threeD && lens_off ? 0.0f : user_blur;
     float lens = threeD ? dof_depth : 0.0f;   /* (its blur setting is in it) */
+    dof_depth = threeD ? dof_depth : 0.0f;
     if (s->effects && threeD) {
         /* 3: the lens. */
         float R = 0.013f * (float)ph * (s->bloom_quarter_only ? 0.75f : 1.0f);   /* half-size texels */
         p_glUseProgram(g.prog[P3_LENSPREP]);
         bind_picture(P3_LENSPREP, pw, ph, tilt);
         p_glUniform3f(U(P3_LENSPREP, "uLens"), 3.2f * g.s3.lens * lens, 0.045f, 1.6f);
-        p_glUniform1f(U(P3_LENSPREP, "uInFocus"), lens_sharp[1]);
-        p_glUniform2f(U(P3_LENSPREP, "uFoot"), 0.16f, 0.16f);
+        p_glUniform2f(U(P3_LENSPREP, "uFoot"), BLUR_STRIP, 0.2f);
         draw_to(g.fbo_dof[0], g.half[0].w, g.half[0].h);
         p_glUseProgram(g.prog[P3_LENS]);
         p_glUniform1i(U(P3_LENS, "uSrc"), 0);
@@ -1538,7 +1539,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         /* 3: blur amount, then the variable blur, H and V, both planes. */
         p_glUseProgram(g.prog[pc]);
         bind_picture(pc, pw, ph, tilt);
-        p_glUniform4f(U(pc, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
+        p_glUniform4f(U(pc, "uFocus"), mid, band, BLUR_STRIP, 0.5f);
         p_glUniform3f(U(pc, "uDof"), dof_tilt, dof_depth, fore_depth);
         draw_to(g.fbo_dof[0], g.half[0].w, g.half[0].h);
         prof_mark("coc");
@@ -1546,7 +1547,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         p_glUseProgram(g.prog[P_DOFBLUR]);
         p_glUniform1i(U(P_DOFBLUR, "uSrc"), 0);
         p_glUniform1i(U(P_DOFBLUR, "uFg"), 1);
-        p_glUniform4f(U(P_DOFBLUR, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
+        p_glUniform4f(U(P_DOFBLUR, "uFocus"), mid, band, BLUR_STRIP, 0.5f);
         p_glUniform3f(U(P_DOFBLUR, "uDof"), dof_tilt, dof_depth, fore_depth);
         float radius = s->dof_radius * (float)ph / 1080.0f * 2.0f;
         p_glUniform1f(U(P_DOFBLUR, "uRadius"), radius);
@@ -1635,7 +1636,7 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     p_glUniform1i(U(pf, "uHeld"), 8);
     bind_tex(8, g.have_held && g.page_amt > 0.0f ? g.held.tex : g.t_color);
     bind_tex(9, g.fgh[0].tex);
-    p_glUniform4f(U(pf, "uFocus"), g.focus_y, s->focus_band, s->focus_ramp, 0.5f);
+    p_glUniform4f(U(pf, "uFocus"), mid, band, BLUR_STRIP, 0.5f);
     p_glUniform3f(U(pf, "uDof3"), dof_tilt, dof_depth, fore_depth);
     p_glUniform1i(U(pf, "uLens"), threeD);
     p_glUniform4f(U(pf, "uRect"), (float)px, (float)py, (float)pw, (float)ph);
@@ -3720,7 +3721,6 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (!world && !vista) {
         static float way, far_ = 1, speed[2];
         static uint32_t fight_map;
-        float reach[2] = {0, 0};
         static int bar[2], still[11];
         static int16_t stood[11][4];
         float to_way = 0, to_far = 1;
@@ -3778,14 +3778,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 else
                     to_way += high ? -3.0f : 3.0f;
             }
-            for (int k = 0; k < n; k++) {   /* how far out of the focus they are, near and far */
-                float z = 1 - (foot[k] + 6 - at[2] - to_way) * st / (dist * to_far), c = 1 - 1 / fmaxf(z, 0.2f);
-                reach[0] = fmaxf(reach[0], -c);
-                reach[1] = fmaxf(reach[1], c);
-            }
         }
-        for (int k = 0; k < 2; k++)
-            lens_sharp[k] += (fminf(reach[k], 0.4f) - lens_sharp[k]) * 0.05f;
         if (fight_map != sc->map_id && !sc->battle)   /* another place */
             way = speed[0] = speed[1] = 0, far_ = 1;
         fight_map = sc->map_id;

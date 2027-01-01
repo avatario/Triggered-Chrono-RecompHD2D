@@ -2393,8 +2393,8 @@ static void register_settings(void)
                                  .type = SETTING_INT, .min = 0, .max = 150, .step = 5,
                                  .format = "%d%%", .get = get_blur, .set = set_blur,
                                  .enabled = on_hd2d,
-                                 .help = "How much the lens blurs what is nearer or farther than the "
-                                         "party, as in a photo of a model (0%: off, all sharp)."});
+                                 .help = "How much the lens blurs the strips along the picture's top and "
+                                         "foot: most at the edge, none towards the middle."});
     settings_register(&(setting){.key = "weather3d", .label = "3D weather", .category = "Look",
                                  .type = SETTING_BOOL, .get = get_weather, .set = set_weather,
                                  .enabled = on_3d,

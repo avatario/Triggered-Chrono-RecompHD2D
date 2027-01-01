@@ -700,6 +700,7 @@ typedef struct {
     uint8_t loose;   /* a decal (1) or a cutout (2): no part of the box */
     int16_t h, z;    /* its height (lower edge); an upright one's plane, a
                         leaning one's lower edge */
+    uint16_t one;    /* the free-standing thing it is part of (ones), 0: none */
 } spot;
 static spot spots[2][T][T];   /* [layer][row][column], 8 px units */
 /* The floor's height at each tile's south and north edge (scene3d_levels.h). */
@@ -799,6 +800,69 @@ static void stand_solids(int W, int H)
                     p->h = (int16_t)(p->z - 8 * (from[k] / T));
                 }
             }
+}
+
+/* No two of a kind are quite alike: each free-standing thing is a little
+   taller or smaller, leans a little, and is a shade lighter or darker than
+   the next one of the same picture. Its foot stays where it is. */
+enum { MAX_ONES = 2048 };
+static struct { int16_t x0, x1, y0, foot; } ones[MAX_ONES];
+static int n_ones;
+static int alone(const spot *p) { return SOLID(p->kind) || (p->kind == 'f' && p->loose == 2); }
+static void find_ones(int W, int H)
+{
+    static uint16_t from[1024];
+    n_ones = 1;
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                if (!alone(&spots[l][y][x]) || spots[l][y][x].one || n_ones >= MAX_ONES)
+                    continue;
+                int head = 0, tail = 0, a = x, b = x, foot = y;
+                from[tail++] = (uint16_t)(y * T + x);
+                spots[l][y][x].one = (uint16_t)n_ones;
+                while (head < tail) {
+                    int ty = from[head] / T, tx = from[head] % T;
+                    head++;
+                    a = tx < a ? tx : a, b = tx > b ? tx : b, foot = ty > foot ? ty : foot;
+                    for (int k = 0; k < 9; k++) {
+                        int v = ty + k / 3 - 1, u = tx + k % 3 - 1;
+                        if (v < 0 || u < 0 || v >= H || u >= W || tail >= 1024 || !alone(&spots[l][v][u]) || spots[l][v][u].one)
+                            continue;
+                        spots[l][v][u].one = (uint16_t)n_ones;
+                        from[tail++] = (uint16_t)(v * T + u);
+                    }
+                }
+                ones[n_ones].x0 = (int16_t)(8 * a), ones[n_ones].x1 = (int16_t)(8 * b + 8);
+                ones[n_ones].y0 = (int16_t)(8 * y), ones[n_ones++].foot = (int16_t)(8 * foot + 8);
+            }
+}
+static float one_rand(int k, int n)   /* -1 to 1 */
+{
+    uint32_t h = (uint32_t)ones[k].x0 * 374761393u + (uint32_t)ones[k].foot * 668265263u + (uint32_t)n * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h ^ (h >> 16)) & 0xFFFF) / 32767.5f - 1;
+}
+/* What was made of it since vertex v0. */
+static void unlike(s3d_mesh *m, int v0, const spot *p)
+{
+    int k = p->one;
+    if (!k)
+        return;
+    float wide = (float)(ones[k].x1 - ones[k].x0), mid = 0.5f * (float)(ones[k].x0 + ones[k].x1), foot = (float)ones[k].foot;
+    int free_ = wide <= 48 && ones[k].foot - ones[k].y0 <= 64;   /* (a fence's or a counter's pieces meet others) */
+    float size = free_ ? 1 + 0.085f * one_rand(k, 0) : 1, broad = free_ ? size + 0.04f * one_rand(k, 1) : 1;
+    float lean = free_ ? 0.055f * one_rand(k, 2) : 0, shade = 0.09f * one_rand(k, 3);
+    float base = (float)p->z - foot;   /* (the height of the ground it is on) */
+    base = base > 0 ? base : 0;
+    for (int i = v0; i < m->nv; i++) {
+        s3d_vertex *v = &m->v[i];
+        float h = v->y - base;
+        h = h > 0 ? h : 0;
+        v->x = mid + (v->x - mid) * broad + lean * h;
+        v->y += h * (size - 1);
+        v->side = shade;
+    }
 }
 
 /* A room's outline beside a wall stands up with it; else it is on the floor. */
@@ -921,6 +985,7 @@ static void place_shapes(build_ctx *c)
         }
     }
     stand_solids(2 * c->s->map_w, 2 * c->s->map_h);
+    find_ones(2 * c->s->map_w, 2 * c->s->map_h);
     stand_edges(c, 2 * c->s->map_w, 2 * c->s->map_h);
     /* A cutout's columns that end higher (a flag beside its pole) stand
        where the longest one does. */
@@ -1964,6 +2029,8 @@ static void emit_beyond(build_ctx *c)
         }
 }
 
+#include "scene3d_border.h"
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1989,12 +2056,14 @@ static void build_shaped(build_ctx *c)
                     emit_rail(c, l, x, y);
                     continue;
                 }
+                int v0 = c->m->nv;
                 if (SOLID(p->kind)) {   /* slices of its picture, front to back */
                     int thick = p->kind == CT_SHAPE_THIN ? 7 : p->kind == CT_SHAPE_THICK ? 10 : 15;
                     for (int k = 0; k <= thick; k++) {
                         float o[3] = {8.0f * (float)x, (float)p->h, (float)p->z - 8.5f + 0.5f * (float)thick - (float)k};
                         emit_tile(c, l, x, y, o, X, DOWN, !k ? S3D_N_SOUTH : k < thick ? S3D_N_UP : S3D_N_NORTH, S3D_RAISED | S3D_ALONE);
                     }
+                    unlike(c->m, v0, p);
                     continue;
                 }
                 if (p->kind == 'f') {
@@ -2006,6 +2075,7 @@ static void build_shaped(build_ctx *c)
                         float b[3] = {o[0], o[1], o[2] - (float)k};
                         emit_tile(c, l, x, y, b, X, DOWN, k < thick ? S3D_N_UP : S3D_N_NORTH, S3D_RAISED);
                     }
+                    unlike(c->m, v0, p);
                 } else if (p->kind == 's' || p->kind == 'r') {
                     static const float LEAN[3] = {0, -0.5f, 0.5f};
                     float o[3] = {8.0f * (float)x, (float)(p->h + 4), (float)(p->z - 4)};
@@ -2100,7 +2170,10 @@ static void build_shaped(build_ctx *c)
                 for (int l = 1; f >= 0 && f < W && l >= 0; l--)
                     if (spots[l][y][f].kind == '_' && !spots[l][y][f].loose) {
                         float up = have_levels ? lv_lo[y][x] : 0, o[3] = {8.0f * (float)x, up, 8.0f * (float)y + up};
-                        emit_tile(c, l, f, y, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
+                        if (have_terrain)
+                            emit_skin(c, l, f, y, x, y, ground ? 0 : S3D_OPAQUE);
+                        else
+                            emit_tile(c, l, f, y, o, X, Z, S3D_N_UP, ground ? 0 : S3D_OPAQUE);
                         ground = 1;
                     }
             }
@@ -2111,6 +2184,7 @@ static void build_shaped(build_ctx *c)
     emit_tents(c);
     emit_trees(c);
     emit_beyond(c);
+    emit_border(c);
 }
 
 /* What is under map pixel (x, y): the raised tile drawn there, or NULL. */
