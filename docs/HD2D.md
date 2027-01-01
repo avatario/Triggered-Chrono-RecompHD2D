@@ -707,6 +707,16 @@ Fires move every frame and ease from one size, place and brightness to the
 next, whatever steps the art takes. Now and then one throws off a spark that
 falls and cools, or an ember that the wind carries off (`embers`, `wind`);
 each has a little glow, and lights the ground it comes near.
+What goes out of the picture is found pixel by pixel (`mark_flame`): a flame's
+colors, joined, and whatever moves about it; the place is filled smoothly from
+the still pixels round it (`fill_flame`), or what is behind shows.
+`CT_HD2D_3D=fx=2` leaves the new fires out, to see that.
+
+**Shadows of the lamps.** Everything that stands throws its own outline away
+from each lamp, fire, effect and window (`pastThem`, `outline`; the outlines
+are drawn under the map seen from above, `draw_top`), sharp at its feet and
+softer further off, and it sways as the flame does. `torch=90,whom=3` puts a
+light beside one of the people, to try it.
 
 **Vistas.** A map that is one picture of something tall from its front
 (`ct_scene.vista`: the castle under the moon) stands up instead of lying on its

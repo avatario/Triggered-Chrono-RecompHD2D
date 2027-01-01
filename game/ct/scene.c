@@ -108,7 +108,7 @@ static const struct {
     {0x23, 0x051, 8, 8, 150, CANDLES}, {0x23, 0x0D4, 8, 9, 150, CANDLES},   /* candle stands, wall torches */
     {0x23, 0x085, 8, 4, 80, FIRE},                               /* the fire in a statue */
     {0x23, 0x165, 8, 10, 110, FIRE}, {0x23, 0x185, 8, 2, 110, FIRE},  {0x23, 0x177, 0, 4, 110, FIRE},
-    {0x0F, 0x15A, 9, 9, 120, PIT},  {0x0F, 0x170, 8, 10, 90, FIRE},  {0x0F, 0x1AB, 0, 12, 80, FIRE},
+    {0x0F, 0x15A, 9, 9, 120, PIT},  {0x0F, 0x170, 8, 10, 90, FIRE},  {0x0F, 0x1AB, 0, 12, 80, LIGHT},
     {0x32, 0x051, 8, 9, 80, CANDLES},                            /* candles */
     {0x21, 0x125, 14, 12, 44, LIGHT},                            /* lit windows, lamps */
     {0x0B, 0x0F5, 14, 8, 60, GLOW},

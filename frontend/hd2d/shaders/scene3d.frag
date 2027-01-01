@@ -324,6 +324,58 @@ float cloudAt(vec3 p, vec3 L, float time)
 // Bright windows (s3d_windows): each x0, x1, h0, h1 on a wall at z. The sun
 // comes in through them along uBeam: how much of it passes through p.
 uniform int uWins;
+// Who stands about, for the lights' shadows: their feet, half their width and
+// their height; their outlines lie under the map seen from above (uTop).
+uniform highp sampler2D uTop;
+uniform int uStands;
+uniform vec3 uStand[16];
+uniform vec3 uStandSize[16];
+float outline(int k, vec2 q, float r)   // q: across, up, px; r: how blurred, px
+{
+    vec2 size = uStandSize[k].xy, cell = vec2(64.0, 128.0);
+    if (abs(q.x) > size.x + r || q.y < -r || q.y > size.y + r)
+        return 0.0;
+    float sum = 0.0, n = 0.0;
+    for (int j = 0; j < 25; j++) {
+        vec2 o = vec2(float(j % 5) - 2.0, float(j / 5) - 2.0) * 0.5;
+        float w = exp(-1.6 * dot(o, o));
+        vec2 a = vec2((q.x + o.x * r) / size.x * 0.5 + 0.5, max(q.y + o.y * r, 0.3) / size.y);
+        n += w;
+        if (all(greaterThan(a, vec2(0.0))) && all(lessThan(a, vec2(1.0))))
+            sum += texelFetch(uTop, ivec2(64 * k, 1024) + ivec2(a * cell), 0).r < 0.99 ? w : 0.0;
+    }
+    return sum / n;
+}
+// How much of a light of that size (px across), `to` from p, gets past them:
+// each throws its own outline, turned to the light, sharp at its feet and
+// softer the further it falls.
+float pastThem(vec3 p, vec3 to, float wide, bool obj)
+{
+    float open = 1.0;
+    for (int k = 0; k < 16; k++) {
+        if (k >= uStands)
+            break;
+        vec2 c = uStand[k].xz - p.xz, D = c - to.xz, size = uStandSize[k].xy;   // D: from the light to it
+        float far_ = length(D);
+        if (far_ < 5.0 || (obj && abs(c.y) < 4.0 && abs(c.x) < size.x + 3.0))   // (in the fire; itself)
+            continue;
+        D /= far_;
+        float d = dot(to.xz, D);
+        if (d > -0.5)
+            continue;
+        float t = dot(c, D) / d;
+        if (t < 0.0 || t > 0.97)
+            continue;
+        vec3 hit = to * t;
+        float up = p.y + hit.y - uStand[k].y, side = dot(hit.xz - c, vec2(D.y, -D.x));
+        float r = 0.45 + wide * t, turn = smoothstep(-0.3, 0.3, D.y);   // (seen from behind: the other way round)
+        if (abs(side) > size.x + r || up > size.y + r || up < -r - 1.0)
+            continue;
+        float v = (turn > 0.0 ? turn * outline(k, vec2(side, up), r) : 0.0) + (turn < 1.0 ? (1.0 - turn) * outline(k, vec2(-side, up), r) : 0.0);
+        open = min(open, 1.0 - 0.88 * v);
+    }
+    return open;
+}
 uniform vec4 uWin[8];
 uniform float uWinZ[8];
 uniform vec3 uBeam;
@@ -518,11 +570,10 @@ vec4 landAt(vec3 n)
 
 // The lamps, torches and fires near: where, their color, how far they
 // reach. What stands between one and p is found going along the way over
-// the map as seen from above (uTop: how high it is); the people and things
-// that are sprites (uStand: their feet) count as posts.
-uniform int uLamps, uStands;
-uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12], uStand[16];
-uniform highp sampler2D uTop;
+// the map as seen from above (uTop: how high it is); people: pastThem. A
+// flame is no point: a shadow is sharp by what throws it, then ever softer.
+uniform int uLamps;
+uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 uniform vec3 uRoom;              // how much darker the rest is, the dark art's power, amount
 uniform vec3 uVoid;              // what is no place at all, in the art
 uniform vec3 uTint;              // the place's
@@ -542,26 +593,16 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
         if (face * fall < 0.004)
             continue;
         float open = 1.0;
-        for (int j = 1; j <= 18; j++) {
-            float t = float(j) / 19.0, way = t * d;
+        for (int j = 1; j <= 28; j++) {
+            float t = float(j) / 29.0, way = t * d;
             if (way < 2.5 || d - way < 8.0)
                 continue;
             vec3 q = p + n * 1.5 + to * t;
-            float h = (1.0 - texture(uTop, q.xz / 1024.0).r) * 272.0 - 16.0;
-            open = min(open, 1.0 - smoothstep(0.5, 4.5, h - q.y));
+            float h = (1.0 - texture(uTop, q.xz / vec2(1024.0, 1152.0)).r) * 272.0 - 16.0;
+            open = min(open, 1.0 - smoothstep(0.4, 1.6 + 7.0 * t, h - q.y));
         }
-        if (!obj)
-            for (int j = 0; j < 16; j++) {
-                if (j >= uStands)
-                    break;
-                vec2 c = uStand[j].xz - p.xz, w = to.xz;
-                float t = clamp(dot(c, w) / max(dot(w, w), 1.0), 0.0, 1.0), y = p.y + to.y * t - uStand[j].y;
-                if (y > 30.0 || t > 0.93)
-                    continue;
-                float wide = 5.5 * (1.0 - 0.3 * smoothstep(16.0, 28.0, y)), soft = 1.0 + 3.0 * t;
-                open = min(open, 1.0 - 0.8 * (1.0 - smoothstep(wide - soft, wide + soft, length(c - w * t))) *
-                                           (1.0 - smoothstep(22.0, 30.0, y)));
-            }
+        if (open > 0.02)
+            open = min(open, pastThem(p, to, 5.0, obj));
         sum += uLampCol[k] * face * fall * open;
     }
     float most = max(sum.r, max(sum.g, sum.b));   // close by, no brighter than the art can take
@@ -586,25 +627,45 @@ float shadowAt(vec3 n, vec3 L)
 // A flame in the map's picture: out, as what is about it (a fire with depth
 // burns there, drops.frag). Which tiles have one: scene3d_flames.h.
 uniform float uFlames;
+uint flameAt(ivec2 p)
+{
+    ivec2 t = p >> 3, q = p & 7;
+    int top = textureSize(uPlain, 0).y - 5120;   // (S3D_FLAME_WORDS / 16)
+    uint e = texelFetch(uPlain, ivec2(t.x & 15, top + t.y * 8 + (t.x >> 4)), 0).r;
+    int k = int(((vTile >> 30u) & 1u) != 0u ? (e >> 10u) & 1023u : e & 1023u);
+    if (k == 0 && (vTile & (1u << 29u)) == 0u)   // (rooms built the plain way don't say which layer)
+        k = int((e >> 10u) & 1023u);
+    return k == 0 ? 0u : texelFetch(uPlain, ivec2((q.x + q.y * 8) & 15, top + 1024 + k * 4 + (q.y >> 1)), 0).r;
+}
 vec3 flameless(vec3 c)
 {
-    ivec2 p = ivec2(floor(vec2(vWorld.x, vWorld.z - vWorld.y)));
-    if (uFlames < 0.5 || any(lessThan(p, ivec2(0))) || any(greaterThan(p, ivec2(1023))))
+    vec2 at = vec2(vWorld.x, vWorld.z - vWorld.y);
+    // (the very pixel, by the tile's own: what stands is a little off its place)
+    vec2 ax = dFdx(at), ay = dFdy(at), ux = dFdx(vUV), uy = dFdy(vUV), way = ux * ax + uy * ay;
+    vec2 in_ = clamp(vec2(way.x < 0.0 ? 8.0 - vUV.x : vUV.x, way.y < 0.0 ? 8.0 - vUV.y : vUV.y), 0.0, 7.99);
+    at = 8.0 * floor((at - in_) / 8.0 + 0.5) + in_;
+    if (uFlames < 0.5 || any(lessThan(at, vec2(1.0))) || any(greaterThan(at, vec2(1022.0))))
         return c;
-    ivec2 t = p >> 3;
-    uint f = texelFetch(uPlain, ivec2(t.x & 15, textureSize(uPlain, 0).y - 1024 + t.y * 8 + (t.x >> 4)), 0).r;
-    int hue = int(f >> 28u) & 3;
-    bool mine = (f >> 31u) == ((vTile >> 30u) & 1u);
-    if (hue == 0 || (p.y & 7) >= int((f >> 24u) & 15u) || (!mine && (f & 1u) == 0u))
+    uint own = flameAt(ivec2(floor(at)));
+    if (own == 0u)
         return c;
-    float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b));
-    bool hot = (lo > 0.6 && hi > 0.85) || (hue == 1 ? (c.r > 0.60 && c.r - c.b > 0.32) || (c.r > 0.42 && c.r - c.b > 0.30 && c.g > 0.35 * c.r) || (c.r > 0.36 && c.g < 0.3 * c.r && c.b < 0.3 * c.r) :
-                                           hue == 2 ? c.b > 0.45 && c.b - c.r > 0.22 : c.g > 0.28 && c.g - c.r > 0.13);
-    if (mine && (f & (1u << 30)) != 0u) {   // (its rim, too)
-        if (hot || (hue == 1 ? c.r > 0.2 && c.g < 0.45 * c.r && c.b < 0.45 * c.r : hue == 2 ? c.b > 0.3 && c.b > 1.7 * c.r : c.g > 0.16 && c.g > 1.6 * c.r && c.g > 1.3 * c.b))
-            discard;
+    if ((own & (3u << 24)) == (3u << 24))
+        discard;
+    vec2 g = at - 0.5, f = fract(g);
+    vec3 sum = vec3(0.0);
+    float n = 0.0, cover = 0.0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        uint v = flameAt(ivec2(floor(g)) + o);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        cover += (v & (1u << 24)) != 0u ? w : 0.0;
+        w *= (v & (1u << 26)) != 0u ? 1.0 : 0.0;
+        sum += w * vec3(v & 255u, (v >> 8u) & 255u, (v >> 16u) & 255u) / 255.0;
+        n += w;
     }
-    return hot ? vec3(f & 255u, (f >> 8u) & 255u, (f >> 16u) & 255u) / 255.0 * (0.82 + 0.3 * hash2(vec2(p))) : c;
+    if (n < 0.01)
+        return c;
+    return mix(c, sum / n, (own & (1u << 24)) != 0u ? 1.0 : smoothstep(0.0, 0.5, cover));
 }
 #endif
 
@@ -914,6 +975,8 @@ void main()
     // The sun through the windows, where it falls.
     if (uWins > 0) {
         float b = beamAt(at_);
+        if (b > 0.01)   // (the sun is far: its shadows stay clear)
+            b *= pastThem(at_, -normalize(uBeam) * 200.0, 6.0, obj);
         lit += (col * 0.95 + 0.03) * vec3(1.0, 0.84, 0.55) * b *
                (obj ? 0.7 * clamp(0.6 * dot(n, -normalize(uBeam)) + 0.4, 0.0, 1.0) : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
     }

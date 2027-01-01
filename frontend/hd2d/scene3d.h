@@ -95,6 +95,10 @@ void s3d_vista_view(const ct_scene *s, float cy, float at[3], float *tilt);
    their own bottom edge). Returns the number of quads. */
 /* How high the floor lies under object k, and at map px (x, y). */
 float s3d_ground(const ct_scene *s, int k);
+/* Who stands k-th in the last sprite mesh: its feet, half its width and its
+   height, its part of the index list. 1: it is solid, 0: an effect or a
+   light, -1: no more. */
+int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first, int *count);
 float s3d_floor_at(const ct_scene *s, float x, float y);
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 
@@ -202,10 +206,11 @@ typedef struct {
 } s3d_flame;
 int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh);
 const s3d_flame *s3d_flame_at(int k);   /* NULL: no more */
-/* A map tile's flame pixels, CT_SCENE_STRIDE a row: what to show instead
-   (r, g, b), its first rows they are in (bits 24-27), their hue (28-29,
-   0: none), bit 30: nothing at all, what is behind shows; bit 31: the
-   layer; bit 0: the other layer has it, too. */
+/* The map's tiles, CT_SCENE_STRIDE a row: which patch says what to show
+   where the art has a flame (bits 0-9 layer 0's, 10-19 layer 1's, 0: none).
+   Then the patches, 8 x 8 each: r, g, b, bit 24: a flame's pixel, bit 25:
+   nothing at all, what is behind shows; bit 26: known. */
+enum { S3D_FLAME_PATCHES = 1024, S3D_FLAME_WORDS = CT_SCENE_STRIDE * CT_SCENE_STRIDE + 64 * S3D_FLAME_PATCHES };
 const uint32_t *s3d_flame_map(void);
 /* Burn it, this frame. */
 void s3d_fx_flame(const s3d_flame *f, float on, float stretch);

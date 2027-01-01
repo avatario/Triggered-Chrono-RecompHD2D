@@ -2349,7 +2349,7 @@ static void emit_cover(const ct_scene *s, s3d_mesh *m, const ct_scene_object *o,
 }
 
 /* The objects in the last sprite mesh, for s3d_snap_sprites. */
-static struct { int v0, v1; float x, y, z, stretch; } stood[CT_SCENE_MAX_OBJECTS];
+static struct { int v0, v1, solid; float x, y, z, stretch; } stood[CT_SCENE_MAX_OBJECTS];
 static int n_stood;
 
 static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float stretch)
@@ -2372,10 +2372,26 @@ static void stand(int v0, const s3d_mesh *m, float x, float y, float z, float st
         return;
     stood[n_stood].v0 = v0;
     stood[n_stood].v1 = m->nv;
+    stood[n_stood].solid = figure_on;
     stood[n_stood].x = x;
     stood[n_stood].y = y;
     stood[n_stood].z = z;
     stood[n_stood++].stretch = stretch;
+}
+
+int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first, int *count)
+{
+    if (k >= n_stood)
+        return -1;
+    at[0] = stood[k].x, at[1] = stood[k].y, at[2] = stood[k].z;
+    size[0] = 6, size[1] = 12;
+    for (int i = stood[k].v0; i < stood[k].v1 && i < m->nv; i++) {
+        size[0] = fmaxf(size[0], fabsf(m->v[i].x - at[0]) + 1);
+        size[1] = fmaxf(size[1], m->v[i].y - at[1] + 1);
+    }
+    *first = stood[k].v0 / 4 * 6;
+    *count = (stood[k].v1 - stood[k].v0) / 4 * 6;
+    return stood[k].solid && *first + *count <= m->ni;
 }
 
 void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)

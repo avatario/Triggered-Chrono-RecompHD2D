@@ -12,13 +12,13 @@
 static struct {
     s3d_flame f;
     int16_t x0, y0, x1, y1;
-    uint8_t lamp, layer;
+    uint8_t lamp, layer, hue, stale, looks;
     int16_t lx, ly;          /* its lamp */
     float want, w, h, at[3];
 } flames[MAX_FLAMES];
 static int n_flames, flames_tick, grounded;
 static uint8_t flame_looks[CT_SCENE_MAX_LAMPS];
-static uint32_t flame_map[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+static uint32_t flame_map[S3D_FLAME_WORDS];
 
 /* Of a flame's own colors? 1 warm, 2 blue, 3 green; 0: any, its hottest
    (as in scene3d.frag). */
@@ -35,43 +35,188 @@ static int flameish(const float *c, int hue)
                                                                      : c[1] > 0.5f && c[1] - c[0] > 0.25f;
 }
 
-static void mark_flame(const ct_scene *s, const ct_scene_layer *L, int k, int hue)
+/* The rim of one: the same color, darker. */
+static int rimish(const float *c, int hue)
 {
-    const ct_scene_layer *other = layer_of(s, !flames[k].layer);
-    float sum[3] = {0}, n = 0, c[3], clear = 0, all = 0;
-    for (int y = flames[k].y0 - 6; y <= flames[k].y1 + 6; y++)
-        for (int x = flames[k].x0 - 8; x <= flames[k].x1 + 8; x++) {
-            int has = map_pixel(s, L, x, y, c);
-            all++;
-            if (!has && other && other->bpp == 4 && map_pixel(s, other, x, y, c)) {
-                clear++;
-                has = 1;
+    return hue == 1 ? c[0] > 0.18f && c[1] < 0.62f * c[0] && c[2] < 0.5f * c[0]
+         : hue == 2 ? c[2] > 0.25f && c[2] > 1.6f * c[0] : c[1] > 0.14f && c[1] > 1.5f * c[0] && c[1] > 1.2f * c[2];
+}
+
+/* The art's flame out, pixel by pixel: what has a flame's color and is joined
+   to it, and what of its rim moves or is next to it. What goes there instead
+   runs smoothly from the still pixels about it, sooty towards the middle. */
+enum { FLAME_PX = 8 * CT_SCENE_STRIDE, FILL_W = 112 };
+static uint16_t flame_seen[2][FLAME_PX * FLAME_PX];   /* its color, the last time (bit 15: any) */
+static uint8_t flame_px[2][FLAME_PX * FLAME_PX];      /* 1: a flame's */
+static int n_patches, changed_px;
+
+static int raw_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, float *c)
+{
+    if (!map_pixel(s, L, x, y, c))
+        return c[0] = c[1] = c[2] = 0, 0x8000;
+    return 0x8000 | (int)(c[0] * 31 + 0.5f) | (int)(c[1] * 31 + 0.5f) << 5 | (int)(c[2] * 31 + 0.5f) << 10;   /* (black: as none) */
+}
+
+static void fill_flame(const ct_scene *s, int coals, int l, int X0, int Y0, int X1, int Y1)
+{
+    static float v[FILL_W * FILL_W][3];
+    static uint8_t d[FILL_W * FILL_W];   /* how far in, 0: known; 255: nothing there */
+    const ct_scene_layer *L = layer_of(s, l), *other = layer_of(s, !l);
+    int w = X1 - X0 + 1, h = Y1 - Y0 + 1;
+    float avg[3] = {0}, n = 0, c[3];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int q = y * w + x, X = X0 + x, Y = Y0 + y, m = flame_px[l][Y * FLAME_PX + X];
+            int has = !m && map_pixel(s, L, X, Y, c);
+            if (!has && !m)
+                has = other && other->bpp == 4 && !flame_px[!l][Y * FLAME_PX + X] && map_pixel(s, other, X, Y, c);
+            d[q] = m ? 100 : has ? 0 : 255;
+            for (int i = 0; i < 3; i++) {
+                v[q][i] = has ? c[i] : 0;
+                avg[i] += v[q][i];
             }
-            if (has && !flameish(c, hue)) {
+            n += (float)has;
+        }
+    for (int q = 0; q < w * h; q++)
+        for (int i = 0; i < 3 && d[q]; i++)
+            v[q][i] = n > 0 ? avg[i] / n : 0.05f;
+    for (int t = 0; t < 90; t++)
+        for (int k = 0; k < w * h; k++) {
+            int q = t & 1 ? w * h - 1 - k : k, x = q % w, y = q / w, m = 0, in = 100;
+            if (!d[q] || d[q] == 255)
+                continue;
+            float sum[3] = {0};
+            const int at[4] = {x ? q - 1 : -1, x < w - 1 ? q + 1 : -1, y ? q - w : -1, y < h - 1 ? q + w : -1};
+            for (int a = 0; a < 4; a++)
+                if (at[a] >= 0 && d[at[a]] != 255) {
+                    for (int i = 0; i < 3; i++)
+                        sum[i] += v[at[a]][i];
+                    m++;
+                    in = d[at[a]] < in ? d[at[a]] : in;
+                }
+            for (int i = 0; i < 3 && m; i++)
+                v[q][i] = sum[i] / (float)m;
+            d[q] = (uint8_t)(in < 99 ? in + 1 : 100);
+        }
+    for (int ty = Y0 >> 3; ty <= Y1 >> 3; ty++)
+        for (int tx = X0 >> 3; tx <= X1 >> 3; tx++) {
+            int any = 0;
+            for (int k = 0; k < 100 && !any; k++) {   /* (one more to each side: they blend) */
+                int X = 8 * tx - 1 + k % 10, Y = 8 * ty - 1 + k / 10;
+                any = X >= X0 && Y >= Y0 && X <= X1 && Y <= Y1 && flame_px[l][Y * FLAME_PX + X];
+            }
+            if (!any)
+                continue;
+            uint32_t *e = &flame_map[ty * CT_SCENE_STRIDE + tx];
+            int at = (int)(*e >> (10 * l) & 1023);
+            if (!at) {
+                if (n_patches >= S3D_FLAME_PATCHES - 1)
+                    continue;
+                at = ++n_patches;
+                *e |= (uint32_t)at << (10 * l);
+                memset(&flame_map[CT_SCENE_STRIDE * CT_SCENE_STRIDE + 64 * at], 0, 64 * sizeof *flame_map);
+            }
+            uint32_t *to = &flame_map[CT_SCENE_STRIDE * CT_SCENE_STRIDE + 64 * at];
+            for (int k = 0; k < 64; k++) {
+                int X = 8 * tx + (k & 7), Y = 8 * ty + (k >> 3);
+                if (X < X0 || Y < Y0 || X > X1 || Y > Y1)
+                    continue;
+                int q = (Y - Y0) * w + X - X0, m = flame_px[l][Y * FLAME_PX + X];
+                float in = d[q] == 255 ? 0 : fminf((float)d[q], 5) / 5, dark = 1 - 0.72f * in;
+                uint32_t o = 1u << 26 | (uint32_t)m << 24;
+                /* (layer 0 gives way to whatever layer 1 has: the same with its flame there or not) */
+                if (m && other && other->bpp == 4 && (!l || !flame_px[!l][Y * FLAME_PX + X]) && map_pixel(s, other, X, Y, c))
+                    o |= 1u << 25;
+                static const float ember[3] = {0.34f, 0.09f, 0.04f};
                 for (int i = 0; i < 3; i++)
-                    sum[i] += c[i];
-                n++;
+                    o |= (uint32_t)(255 * fminf(coals ? v[q][i] + (ember[i] - v[q][i]) * fminf(2 * in, 1) : v[q][i] * dark, 1)) << (8 * i);
+                to[k] = o;
             }
         }
-    uint32_t col = clear > 0.3f * all ? 1u << 30 : 0;   /* it stands before the other layer: that shows */
-    for (int i = 0; i < 3; i++)
-        col |= (uint32_t)(n > 0 ? 235.0f * sum[i] / n : 20.0f) << (8 * i);
-    int own = 0, too = 0;   /* drawn on both layers? */
-    for (int y = flames[k].y0; y <= flames[k].y1; y++)
-        for (int x = flames[k].x0; x <= flames[k].x1; x++) {
-            own += map_pixel(s, L, x, y, c) && flameish(c, hue);
-            too += other && other->bpp == 4 && map_pixel(s, other, x, y, c) && flameish(c, hue) && fmaxf(c[1], c[2]) > 0.6f;
-        }
-    col = (col & ~1u) | (own > 0 && too > own / 3 ? 1u : 0);
-    col |= (uint32_t)(flames[k].layer & 1) << 31;
-    int end = flames[k].y1 + 2;
-    for (int y = (flames[k].y0 - 7) >> 3; y <= (end - 1) >> 3; y++)
-        for (int x = (flames[k].x0 - 3) >> 3; x <= (flames[k].x1 + 3) >> 3; x++)
-            if (x >= 0 && y >= 0 && x < CT_SCENE_STRIDE && y < CT_SCENE_STRIDE) {
-                uint32_t *m = &flame_map[y * CT_SCENE_STRIDE + x];
-                int rows = end - 8 * y < 8 ? end - 8 * y : 8, had = (int)(*m >> 24 & 15);
-                *m = col | (uint32_t)(rows > had ? rows : had) << 24 | (uint32_t)hue << 28;
+}
+
+/* 1: something new of it seen, and out. */
+static int mark_flame(const ct_scene *s, int j)
+{
+    int hue = flames[j].hue, small = flames[j].f.kind == CT_LAMP_CANDLES, new_ = 0;
+    int mx = small ? 1 : 9, up = small ? 2 : 12, down = small ? 1 : 22;
+    int X0 = flames[j].x0 - mx, X1 = flames[j].x1 + mx, Y0 = flames[j].y0 - up, Y1 = flames[j].y1 + down;
+    X0 = X0 < 0 ? 0 : X0, Y0 = Y0 < 0 ? 0 : Y0;
+    X1 = X1 > FLAME_PX - 1 ? FLAME_PX - 1 : X1, Y1 = Y1 > FLAME_PX - 1 ? FLAME_PX - 1 : Y1;
+    int w = X1 - X0 + 1, h = Y1 - Y0 + 1;
+    if (w < 1 || h < 1 || w > FILL_W - 8 || h > FILL_W - 8)
+        return 0;
+    static uint8_t may[FILL_W * FILL_W];
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = layer_of(s, l);
+        if (!L || L->bpp != 4)
+            continue;
+        int all = 0, other_ = 0;
+        float c[3];
+        int own = 0, twice = 0;   /* the same flame drawn on both layers? */
+        for (int y = Y0; y <= Y1 && l != flames[j].layer; y++)
+            for (int x = X0; x <= X1; x++)
+                if (flame_px[!l][y * FLAME_PX + x] || (map_pixel(s, layer_of(s, !l), x, y, c) && flameish(c, hue))) {
+                    own++;
+                    twice += map_pixel(s, L, x, y, c) && flameish(c, hue) && fmaxf(c[1], c[2]) > 0.55f;
+                }
+        twice = 2 * twice > own;
+        for (int y = Y0; y <= Y1; y++)
+            for (int x = X0; x <= X1; x++) {
+                uint16_t *was = &flame_seen[l][y * FLAME_PX + x];
+                int now = raw_pixel(s, L, x, y, c), moved = *was && *was != now, hot = now != 0x8000 && flameish(c, hue);
+                int rim = now != 0x8000 && rimish(c, hue);
+                if (y > flames[j].y1 + 7 && !moved)
+                    hot = rim = 0;
+                if (y > flames[j].y1 + 1 && hue == 1 && !small && !moved && !(c[1] < 0.36f * c[0]))
+                    hot = rim = 0;   /* (the bowl it burns in stays; the edge of the embers doesn't) */
+                int in = x >= flames[j].x0 - 1 && x <= flames[j].x1 + 1 && y >= flames[j].y0 - 1 && y <= flames[j].y1 + 1;
+                int out = x < flames[j].x0 - 3 || x > flames[j].x1 + 3 || y < flames[j].y0 - 5 || y > flames[j].y1 + 3;
+                all += out, other_ += out && moved;
+                /* 3 a flame's, 2 if joined, 1 if next to it */
+                if (l != flames[j].layer && !moved && !twice && !(hue == 1 && c[1] < 0.36f * c[0]))
+                    hot = 0;   /* (the wall behind a fire, lit by it, stays) */
+                rim = rim && (moved || twice || l == flames[j].layer);
+                may[(y - Y0) * w + x - X0] = hot ? (moved || (in && (twice || l == flames[j].layer)) ? 3 : 2) : moved ? 3 : rim ? ( hue != 1 || (c[1] < 0.45f * c[0] && c[2] < 0.45f * c[0]) ? 1 : 0) : 0;   /* (what moves here is the flame, whatever its color) */
+                if (flames[j].f.kind == CT_LAMP_PIT) {   /* the hole in the coals, all of it; they stay */
+                    int dx = x - (flames[j].x0 + 11), dy = y - (flames[j].y0 + 9);
+                    may[(y - Y0) * w + x - X0] = l == flames[j].layer && dx * dx + dy * dy <= 110 ? 3 : 0;
+                }
+                *was = (uint16_t)now;
             }
+        if (flames[j].f.kind == CT_LAMP_PIT ? 10 * other_ > 9 * all : other_ > all / 3) {   /* the whole place got lighter or darker: that is no flame */
+            flames[j].stale = 1;
+            continue;
+        }
+        for (int pass = 0; pass < 24; pass++) {
+            int more = 0;
+            for (int k = 0; k < w * h; k++) {
+                int q = pass & 1 ? w * h - 1 - k : k, x = X0 + q % w, y = Y0 + q / w;
+                uint8_t *m = &flame_px[l][y * FLAME_PX + x];
+                if (*m || !may[q] || (may[q] == 1 && pass > 2))
+                    continue;
+                int by = may[q] == 3;
+                for (int k2 = 0; k2 < 9 && !by; k2++) {
+                    int x2 = x + k2 % 3 - 1, y2 = y + k2 / 3 - 1;
+                    by = x2 >= 0 && y2 >= 0 && x2 < FLAME_PX && y2 < FLAME_PX && (flame_px[l][y2 * FLAME_PX + x2] || flame_px[!l][y2 * FLAME_PX + x2]);
+                }
+                if (by)
+                    *m = 1, more++;
+            }
+            new_ += more;
+            if (!more && pass > 2)
+                break;
+        }
+    }
+    if (!new_ && !flames[j].stale)
+        return 0;
+    flames[j].stale = 0;
+    X0 = X0 > 2 ? X0 - 2 : 0, Y0 = Y0 > 2 ? Y0 - 2 : 0;
+    X1 = X1 < FLAME_PX - 3 ? X1 + 2 : FLAME_PX - 1, Y1 = Y1 < FLAME_PX - 3 ? Y1 + 2 : FLAME_PX - 1;
+    for (int l = 0; l < 2; l++)
+        if (layer_of(s, l) && layer_of(s, l)->bpp == 4)
+            fill_flame(s, flames[j].f.kind == CT_LAMP_PIT, l, X0, Y0, X1, Y1);
+    return 1;
 }
 
 /* What glows about lamp k, piece by piece. */
@@ -104,7 +249,9 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
         f->seed = (float)(n_flames * 7 % 31) * 0.37f;
         memcpy(f->col, glow, sizeof f->col);
         f->there = (uint8_t)s3d_find_point(map, f->px, f->py, f->at);
-        flames[n_flames].x0 = flames[n_flames].x1 = flames[n_flames].y0 = flames[n_flames].y1 = -99;
+        flames[n_flames].x0 = (int16_t)(l->x - 11), flames[n_flames].x1 = (int16_t)(l->x + 11);
+        flames[n_flames].y0 = (int16_t)(l->y - 11), flames[n_flames].y1 = (int16_t)(l->y + 6);
+        flames[n_flames].hue = 1;
         memcpy(flames[n_flames].at, f->at, sizeof f->at);
         flames[n_flames].lx = l->x, flames[n_flames].ly = l->y;
         flames[n_flames].lamp = (uint8_t)k, flames[n_flames++].layer = l->layer;
@@ -139,6 +286,8 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
                     }
             }
             if (px < 4 || (l->kind == CT_LAMP_CANDLES && x1 - x0 > 7))
+                continue;
+            if (l->kind == CT_LAMP_FIRE && y1 - y0 < 6 && x1 - x0 > 8)   /* the bowl it burns in, all aglow */
                 continue;
             x0 += l->x - FLAME_BOX, x1 += l->x - FLAME_BOX, y0 += l->y - FLAME_BOX, y1 += l->y - FLAME_BOX;
             int j = 0;   /* the one it was the last time */
@@ -181,8 +330,9 @@ static int look_at_lamp(const ct_scene *s, const s3d_mesh *map, int k)
                     memcpy(f->at, at, sizeof at);
                 f->there = 1;
             }
+            flames[j].hue = (uint8_t)hue;
             if (l->kind != CT_LAMP_GLOW)
-                mark_flame(s, L, j, hue);
+                changed_px |= mark_flame(s, j);
             found = 1;
         }
     return found;
@@ -202,6 +352,9 @@ int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh)
         n_flames = flames_tick = grounded = 0;
         memset(flame_looks, 0, sizeof flame_looks);
         memset(flame_map, 0, sizeof flame_map);
+        memset(flame_seen, 0, sizeof flame_seen);
+        memset(flame_px, 0, sizeof flame_px);
+        n_patches = 0;
         changed = 1;
     }
     int t = flames_tick++;
@@ -210,6 +363,13 @@ int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh)
             flame_looks[k]++;
             changed = 1;
         }
+    for (int j = 0; j < n_flames; j++)   /* all of it, whatever it does: often at first */
+        if (flames[j].f.kind != CT_LAMP_GLOW && (flames[j].looks < 60 ? t % 3 == j % 3 : t % 30 == j % 30)) {
+            flames[j].looks += flames[j].looks < 60;
+            changed_px |= mark_flame(s, j);
+        }
+    changed |= changed_px;
+    changed_px = 0;
     for (int j = 0; j < n_flames; j++)   /* burning now? */
         if (t % 4 == j % 4 || !flames[j].f.seen) {
             float c[3];

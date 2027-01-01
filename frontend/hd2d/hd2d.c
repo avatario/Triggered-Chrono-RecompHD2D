@@ -41,7 +41,7 @@
 #include "hd2d_shaders.h"   /* generated: tools/embed_text.py */
 #include "osd_text.h"   /* port: the message mask, with glyphs */
 #include "scene3d.h"
-#define FLAME_ROWS (CT_SCENE_STRIDE * CT_SCENE_STRIDE / 16)
+#define FLAME_ROWS (S3D_FLAME_WORDS / 16)
 
 /* ---- the GL subset used here (values from the Khronos registry) ---- */
 typedef unsigned int GLenum, GLuint, GLbitfield;
@@ -1650,6 +1650,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
 #define S3D_FADE_STEP   0.125f   /* 8 frames */
 #define S3D_AO_RADIUS   12.0f    /* ambient occlusion's reach, map px (a cell is 16) */
 
+static float try_torch = -1;   /* degrees round this one of the people */
+static int try_whom;
 static void s3d_params_init(void)
 {
     g.s3.tilt = user_tilt;   /* degrees from looking straight down (40; port: hd2d_set_camera) */
@@ -1687,6 +1689,8 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "water")) g.s3.water = v;
             else if (!strcmp(key, "lamps")) g.s3.lamps = v;
             else if (!strcmp(key, "fx")) g.s3.fx = v;
+            else if (!strcmp(key, "torch")) try_torch = v;
+            else if (!strcmp(key, "whom")) try_whom = (int)v;
             else if (!strcmp(key, "lens")) g.s3.lens = v;
             else if (!strcmp(key, "rooms")) g.s3.rooms = v;   /* 0: all of a map's at once */
             else if (!strcmp(key, "lava")) g.s3.lava = v;
@@ -1777,7 +1781,7 @@ static int s3d_init(void)
     g.s3.t_shore = make_tex(CT_SCENE_WORLD_STRIDE, CT_SCENE_WORLD_STRIDE, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
     int rows;
     s3d_plain_map(&rows);
-    /* (and the map's flames under them, scene3d_flames.h: 128 x 128, 16 a row) */
+    /* (and the map's flames under them, scene3d_flames.h: 16 a row) */
     g.s3.t_plain = make_tex(16, rows + FLAME_ROWS, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
     g.s3.t_flow = make_tex(CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
@@ -2043,6 +2047,9 @@ static int n_lit;
 static float lamp_amt;          /* eased: 1 with lamps in view */
 static float art_lift = 1.0f;   /* eased: dark art is shown at this power */
 #define TOP_SIZE 1024
+#define WHO_TALL 128   /* under it, a row of the outlines of who stands about, 64 wide each */
+static float who[16][3], who_size[16][3];
+static int n_who;
 static GLuint t_top, fbo_top;   /* the map from above: how high each px is */
 
 /* The light of each kind of place (CT_MOOD_*): the key light's color, the
@@ -2291,8 +2298,20 @@ static void light_lamps(const ct_scene *sc, const float *at)
                 c[1] = fminf(c[1], 0.62f);
                 c[2] = fminf(c[2], 0.24f);
             }
-            add_lamp(d, q, lamp_at[k], c, on * (1.0f + mood_now.fire), (float)sc->lamp[k].reach,
+            float from[3] = {lamp_at[k][0], lamp_at[k][1], lamp_at[k][2]};
+            if (sc->lamp[k].flicker) {   /* a flame leans this way and that: the shadows with it */
+                from[0] += 1.1f * sinf(t * 2.9f + h) + 0.6f * sinf(t * 7.3f + 1.9f * h);
+                from[1] += 0.9f * sinf(t * 4.3f + 2.1f * h);
+                from[2] += 0.7f * sinf(t * 3.7f + 0.7f * h);
+            }
+            add_lamp(d, q, from, c, on * (1.0f + mood_now.fire), (float)sc->lamp[k].reach,
                      red ? 1.0f : 0.0f);
+        }
+        if (try_torch >= 0 && try_whom < sc->n_objects) {   /* to try the shadows */
+            const ct_scene_object *o = &sc->object[try_whom];
+            float g_ = s3d_ground(sc, try_whom), way = try_torch * 0.0174533f;
+            const float by[3] = {(float)o->x + 34 * sinf(way), g_ + 26, (float)o->y + g_ + 34 * cosf(way)}, warm[3] = {1.0f, 0.62f, 0.24f};
+            add_lamp(d, 0, by, warm, 1.0f, 130, 0);
         }
         fixed = n_lit;
         float pos[3], c[3], reach;   /* and the effects' */
@@ -2318,10 +2337,10 @@ static void light_lamps(const ct_scene *sc, const float *at)
 static void s3d_draw(int casters, int prog);
 
 /* The map from straight above, for what stands in the lamps' way. */
-static void draw_top(void)
+static void draw_top(const float *look)
 {
     if (!t_top) {
-        t_top = make_tex(TOP_SIZE, TOP_SIZE, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,
+        t_top = make_tex(TOP_SIZE, TOP_SIZE + WHO_TALL, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,
                          GL_NEAREST);
         p_glGenFramebuffers(1, &fbo_top);
         p_glBindFramebuffer(GL_FRAMEBUFFER, fbo_top);
@@ -2342,6 +2361,28 @@ static void draw_top(void)
     p_glViewport(0, 0, TOP_SIZE, TOP_SIZE);
     p_glClear(GL_DEPTH_BUFFER_BIT);
     s3d_draw(1, P3_SHADOW);
+    /* Each one near, seen straight from the front, as large as fits. */
+    float at[3], size[2];
+    int first, count, solid;
+    n_who = 0;
+    p_glBindVertexArray(g.s3.vao[1]);
+    for (int k = 0; n_who < 16 && (solid = s3d_stands(&g.s3.spr, k, at, size, &first, &count)) >= 0; k++) {
+        if (!solid || !count || fabsf(at[0] - look[0]) > 300 || fabsf(at[2] - look[2]) > 260)
+            continue;
+        memcpy(who[n_who], at, sizeof at);
+        who_size[n_who][0] = size[0] * 1.08f;
+        who_size[n_who][1] = size[1] * 1.04f;
+        memset(m, 0, sizeof m);
+        m[0] = 1 / who_size[n_who][0];
+        m[12] = -at[0] * m[0];
+        m[5] = 2 / who_size[n_who][1];
+        m[13] = -1 - at[1] * m[5];
+        m[15] = 1;
+        p_glUniformMatrix4fv(U(P3_SHADOW, "uMVP"), 1, GL_FALSE, m);
+        p_glViewport(64 * n_who++, TOP_SIZE, 64, WHO_TALL);
+        p_glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, (const void *)(sizeof(uint32_t) * (size_t)first));
+    }
+    p_glBindVertexArray(g.vao);
 }
 static uint32_t fog_gen, fog_id = ~0u;
 
@@ -2563,7 +2604,8 @@ static void s3d_update(const ct_scene *sc)
         s3d_build_sprites(sc, &p, &g.s3.spr);
         const s3d_flame *f;
         for (int k = 0; p.fx && (f = s3d_flame_at(k)); k++)
-            s3d_fx_flame(f, f->on * room_at(f->px, f->py), p.stretch);
+            if (g.s3.fx < 1.5f)   /* (2: only the art's out, to see that) */
+                s3d_fx_flame(f, f->on * room_at(f->px, f->py), p.stretch);
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
@@ -2677,20 +2719,11 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3fv(U(P, "uLampPos"), lit, lamp_pos[0]);
         p_glUniform3fv(U(P, "uLampCol"), lit, lamp_col[0]);
         p_glUniform3fv(U(P, "uLampEtc"), lit, lamp_etc[0]);
-        float who[16][3];
-        int m = 0;
-        for (int k = 0; k < sc->n_objects && m < 16; k++) {
-            const ct_scene_object *o = &sc->object[k];
-            float dx = (float)(o->x - sc->camera_x - 128), dy = (float)(o->y - sc->camera_y - 112);
-            if (fabsf(dx) > 260 || fabsf(dy) > 200 || !(o->n_pieces || o->n_parts))
-                continue;
-            who[m][0] = (float)o->x;
-            who[m][1] = (float)o->z + s3d_ground(sc, k);
-            who[m++][2] = (float)o->y + s3d_ground(sc, k);
-        }
-        p_glUniform1i(U(P, "uStands"), m);
-        if (m)
-            p_glUniform3fv(U(P, "uStand"), m, who[0]);
+    }
+    p_glUniform1i(U(P, "uStands"), world ? 0 : n_who);
+    if (n_who && !world) {
+        p_glUniform3fv(U(P, "uStand"), n_who, who[0]);
+        p_glUniform3fv(U(P, "uStandSize"), n_who, who_size[0]);
     }
 }
 
@@ -3078,9 +3111,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     light_lamps(sc, at);
     mood_now = moods[world ? CT_MOOD_DAY : dim_sky ? CT_MOOD_NIGHT
                      : sc->mood < CT_MOOD_COUNT ? sc->mood : CT_MOOD_PLAIN];
-    if (n_lit && !world) {
+    n_who = 0;
+    if ((n_lit || n_beams) && !world) {
         p_glUseProgram(g.prog[PS]);
-        draw_top();
+        draw_top(at);
     }
     prof_mark("s3d_shadow");
 
