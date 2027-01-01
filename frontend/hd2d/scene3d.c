@@ -2363,6 +2363,11 @@ static void build_shaped(build_ctx *c)
         for (int u = 0; u <= W; u++)
             void_low = ter_h[v][u] < void_low ? ter_h[v][u] : void_low;
     void_low -= 1;
+    int dark_l = -1, dark_at = 0;   /* a tile of the dark itself */
+    for (int i = 0; have_terrain && dark_l < 0 && i < W * H; i++)
+        for (int l = 0; ter_void[i / W][i % W] && dark_l < 0 && l < 2; l++)
+            if (layer_of(s, l) && !tile_empty(s, layer_of(s, l), layer_of(s, l)->tiles[i / W * CT_SCENE_STRIDE + i % W]))
+                dark_l = l, dark_at = i / W * CT_SCENE_STRIDE + i % W;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int ground = 0;
@@ -2427,18 +2432,17 @@ static void build_shaped(build_ctx *c)
                         top_h[y + p->h / 8][x] = p->h;
                 }
             }
-            if (have_terrain && s->rocky && !s->sky) {
+            if (have_terrain && s->rocky && !s->sky && dark_l >= 0) {
                 /* The dark between caves: a ground far enough down to hide
                    nothing, for what the shader shows in it. */
-                int l = tile_empty(s, layer_of(s, 0), layer_of(s, 0)->tiles[0]);
-                const ct_scene_layer *D = layer_of(s, l);
+                const ct_scene_layer *D = layer_of(s, dark_l);
                 float c4[4][3];
                 for (int j = 0; j < 4; j++) {
                     c4[j][0] = 8.0f * (float)(x + (j & 1));
                     c4[j][1] = void_low;
                     c4[j][2] = 8.0f * (float)(y + (j >> 1)) + void_low;
                 }
-                s3d_emit_corners(c->m, c4, pack(D, D->tiles[0], S3D_N_UP, S3D_OPAQUE), 0, 0);
+                s3d_emit_corners(c->m, c4, pack(D, D->tiles[dark_at], S3D_N_UP, S3D_OPAQUE), 0, 0);
                 if (ter_void[y][x])
                     continue;
             }
@@ -2482,6 +2486,15 @@ static void build_shaped(build_ctx *c)
                     continue;
                 /* Not the edge of the void, which would repeat its outline. */
                 dark |= spots[0][r][x].kind && spots[0][r][x].loose && !spots[1][r][x].kind;
+                int black = 0;
+                for (int q = 0; q < 5 && s->mood == CT_MOOD_HOME && k <= 24; q++) {   /* (or painted so) */
+                    int c5 = s3d_color_at(s, 8 * x + (q * 3 & 7), 8 * r + (q * 5 & 7));
+                    black += c5 < 0 || (c5 & 31) + (c5 >> 5 & 31) + (c5 >> 10 & 31) < 9;
+                }
+                if (black > 2) {   /* (the next room's, past the dark: not its) */
+                    k = 24;
+                    continue;
+                }
                 if (spots[0][r][x].kind == '_' && spots[0][r][x].loose &&
                     !(r >= 4 && spots[0][r - 4][x].kind == '_' && spots[0][r - 4][x].loose))
                     continue;
@@ -2511,6 +2524,18 @@ static void build_shaped(build_ctx *c)
                     }
             }
         }
+    /* (to look at how a place was understood: kind, height, plane of each tile) */
+    const char *dump = getenv("CT_HD2D_SPOTS");
+    FILE *df = dump ? fopen(dump, "w") : NULL;
+    if (df) {
+        fprintf(df, "view %d %d area %d %d %d %d\n", s->camera_x, s->camera_y, s->area[0], s->area[1], s->area[2], s->area[3]);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                fprintf(df, "%d %d %c %d %d %d %c %d %d %d %.0f %.0f %d\n", x, y, spots[0][y][x].kind ? spots[0][y][x].kind : '.', spots[0][y][x].loose, spots[0][y][x].h, spots[0][y][x].z,
+                        spots[1][y][x].kind ? spots[1][y][x].kind : '.', spots[1][y][x].loose, spots[1][y][x].h, spots[1][y][x].z,
+                        have_levels ? lv_lo[y][x] : 0, have_levels ? lv_hi[y][x] : 0, have_terrain);
+        fclose(df);
+    }
     emit_fringe(c);
     emit_shape_sides(c);
     emit_level_sides(c);
@@ -2518,6 +2543,7 @@ static void build_shaped(build_ctx *c)
     emit_trees(c);
     emit_beyond(c);
     emit_border(c);
+    emit_foot(c);
 }
 
 /* What is under map pixel (x, y): the raised tile drawn there, or NULL. */

@@ -185,6 +185,10 @@ void s3d_no_torches(void);
    blood, where bloody) where there is room for them, always the same in the
    same place. out: x, y, reach, kind, seed; how many. */
 int s3d_wear(const ct_scene *s, int bloody, float out[][5], int max);
+/* In hills and caves: whether (x, y) is level ground, r px about it too. */
+int s3d_level_floor(const ct_scene *s, float x, float y, float r);
+/* Whether a wood goes on past that side of the map (then nothing else has to). */
+int s3d_wood_side(int right);
 /* Where a place's sand sinks away (x, y, reach), and its color; how many.
    s3d_below_map, asked before, holds which of its ground is sand: r 180. */
 #define S3D_MAX_SINKS 6

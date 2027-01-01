@@ -122,6 +122,8 @@ static void find_accent(const ct_scene *sc, int day)
             ok = fabsf(shaft[i].x - px) + fabsf(shaft[i].z - pz) > d;
         for (int i = 0; i < sc->n_lamps && ok; i++)   /* (a flame has the place to itself) */
             ok = abs(sc->lamp[i].x - (int)px) + abs(sc->lamp[i].y - (int)pz) > 76;
+        if (ok && accent != ACC_CANOPY && !s3d_level_floor(sc, px, pz, 12))   /* (what falls in from above lies on the ground) */
+            continue;
         int c = ok ? s3d_color_at(sc, (int)px, (int)pz) : -1;   /* (nothing is there to be lit) */
         if (c < 0 || (c & 31) + (c >> 5 & 31) + (c >> 10 & 31) < (accent >= ACC_SEARCH ? 20 : 9))
             continue;
@@ -177,7 +179,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
         else if (sc->sand)
             lit *= shaft[use[k]].lit;
         else
-            lit *= 0.9f + 0.1f * sinf(t * 0.31f + b);
+            lit *= (0.9f + 0.1f * sinf(t * 0.31f + b)) * (sc->mood == CT_MOOD_CAVE ? 0.5f : 1);
         /* (what goes past the ends of the view comes and goes gently) */
         float d = sqrtf(far_[k]);
         lit *= clampf((330.0f - d) / 70.0f, 0, 1);

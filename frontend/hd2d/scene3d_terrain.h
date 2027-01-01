@@ -284,7 +284,7 @@ static void settle(int W, int H, int passes)
                         if (x + i >= 0 && x + i < W && t < H)
                             face += ter_art[t][x + i] == A_ROCK || ter_art[t][x + i] == A_FALL;
                     float k = face ? 1.0f : 0.5f;
-                    v += k * (ter_h[y + d][x] - 4.0f * (float)(face * d));   /* (north: higher) */
+                    v += k * (ter_h[y + d][x] + 4.0f * (float)(face * d));   /* (north: higher) */
                     w += k;
                 }
                 for (int d = -1; d <= 1; d += 2)

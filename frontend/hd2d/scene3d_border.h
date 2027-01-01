@@ -8,7 +8,7 @@
 enum { LEAF_W = 4, LEAF_H = 3, MAX_LEAFY = 3, MAX_BORDER = 260 };
 typedef struct { int8_t l; int16_t x, y; } art_at;
 static art_at leafy[MAX_LEAFY], bark;
-static int n_leafy, has_bark;
+static int n_leafy, has_bark, wood_side[2];   /* (the last: left, right: a wood closes that side) */
 
 static float tree_rnd(uint32_t *s)
 {
@@ -147,6 +147,7 @@ static void emit_border(build_ctx *c)
 {
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, n = 0;
+    wood_side[0] = wood_side[1] = 0;
     if (!have_trees || s->mode != CT_SCENE_FIELD || s->vista || s->back_tiles || s->front)
         return;
     find_wood(s);
@@ -164,17 +165,29 @@ static void emit_border(build_ctx *c)
     uint32_t r = s->map_id * 2654435761u | 1;
     for (int k = 0; k < 6; k++)
         tree_rnd(&r);
-    /* The ground goes on under them, and ends nowhere in a line. */
-    for (int y = y0 - 9; y < y1 + 12 && grass_x >= 0 && !have_terrain; y++)
+    for (int k = 0; k < 2; k++) {
+        int got = 0, all = 0;
+        for (int y = y0; y < y1; y++)
+            got += wooded(W, H, k ? x1 - 1 : x0, y, k ? -1 : 1, 0), all++;
+        wood_side[k] = ends[2 * k] && all && 5 * got > 2 * all;
+    }
+    /* The ground goes on under them, and ends nowhere in a line; without
+       grass it is undergrowth. */
+    for (int y = y0 - 9; y < y1 + 12 && !have_terrain; y++)
         for (int x = x0 - 11; x < x1 + 11; x++) {
             int ox = x < x0 ? x0 - x : x >= x1 ? x - x1 + 1 : 0, oy = y < y0 ? y0 - y : y >= y1 ? y - y1 + 1 : 0;
             int ix = x < x0 ? x0 : x >= x1 ? x1 - 1 : x, iy = y < y0 ? y0 : y >= y1 ? y1 - 1 : y;
             if (!(ox | oy) || (x < x0 && !ends[0]) || (y < y0 && !ends[1]) || (x >= x1 && !ends[2]) || (y >= y1 && !ends[3]) || (float)(ox + oy) > 8 + 3 * sinf(0.9f * (float)x + 1.3f * (float)y) + 2 * sinf(0.37f * (float)(x - y)) ||
-                !wooded(W, H, ix, iy, ox ? x < x0 ? 1 : -1 : 0, oy ? y < y0 ? 1 : -1 : 0))
+                !((ox && wood_side[x >= x1]) || wooded(W, H, ix, iy, ox ? x < x0 ? 1 : -1 : 0, oy ? y < y0 ? 1 : -1 : 0)))
                 continue;
             float p[4][3], up[4][3] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
             for (int k = 0; k < 4; k++)
                 p[k][0] = 8.0f * (float)(x + (k & 1)), p[k][1] = -0.1f, p[k][2] = 8.0f * (float)(y + (k >> 1));
+            if (grass_x < 0) {
+                const art_at *a = &leafy[((x >> 2) * 7 + (y >> 1) * 5 & 63) % n_leafy];
+                wood_quad(c, a->l, a->x + (x & 3) % LEAF_W, a->y + ((y % LEAF_H) + LEAF_H) % LEAF_H, p, up);
+                continue;
+            }
             for (int l = 1; l >= 0; l--)
                 if (spots[l][grass_y + (y & 1)][grass_x + (x & 1)].kind == '_') {
                     wood_quad(c, l, grass_x + (x & 1), grass_y + (y & 1), p, up);
@@ -198,11 +211,73 @@ static void emit_border(build_ctx *c)
         for (float y = 8.0f * (float)y0 + 20; y < 8.0f * (float)y1 + 70 && n < MAX_BORDER; y += 22 + 16 * tree_rnd(&r))
             for (int side = 0; side < 2; side++) {
                 int ty = (int)(y - 24) / 8 < y0 ? y0 : (int)(y - 24) / 8 >= y1 ? y1 - 1 : (int)(y - 24) / 8;
-                if (!ends[2 * side] || !wooded(W, H, side ? x1 - 1 : x0, ty, side ? -1 : 1, 0) || tree_rnd(&r) < 0.1f * (float)row)
+                if (!ends[2 * side] || !(wood_side[side] || wooded(W, H, side ? x1 - 1 : x0, ty, side ? -1 : 1, 0)) || tree_rnd(&r) < 0.1f * (float)row)
                     continue;
                 float tall = 50 + 30 * tree_rnd(&r), out = 0.42f * tall + 27 * (float)row + 14 * tree_rnd(&r);
                 border_tree(c, side ? 8.0f * (float)x1 + out : 8.0f * (float)x0 - out, y + 12 * (tree_rnd(&r) - 0.5f), tall, &r);
                 n++;
             }
     }
+}
+/* Hills and cliffs go on past the map's foot: level where they are level
+   there, a face further down; with the last rows' pictures, to and fro. */
+static void emit_foot(build_ctx *c)
+{
+    enum { OUT = 16, BACK = 5 };
+    const ct_scene *s = c->s;
+    int W = 2 * s->map_w, H = 2 * s->map_h, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
+    if (!have_terrain || s->mode != CT_SCENE_FIELD || s->vista || s->front || s->mood == CT_MOOD_CAVE || y1 < 2 * BACK || (!s->back_tiles && y1 < H - 4))
+        return;
+    for (int x = 0; x < W; x++) {
+        int free = 1;   /* (not over what lies below) */
+        for (int y = y1; y < H && y < y1 + 3 && y1 < H - 4; y++)
+            free &= ter_void[y][x] || !((layer_of(s, 0) && coverage(s, 0, x, y)) || (layer_of(s, 1) && coverage(s, 1, x, y)));
+        int any = (layer_of(s, 0) && coverage(s, 0, x, y1 - 1) > 20) || (layer_of(s, 1) && coverage(s, 1, x, y1 - 1) > 20);
+        if (!free || !any || ter_void[y1 - 1][x] || (x > 0 && ter_void[y1 - 1][x - 1]) || (x + 1 < W && ter_void[y1 - 1][x + 1]))
+            continue;
+        float down[2];
+        for (int k = 0; k < 2; k++) {   /* per row, at its left and right edge */
+            int rock = 0;
+            for (int i = -1; i <= 0; i++) {
+                int u = x + k + i;
+                u = u < 0 ? 0 : u >= W ? W - 1 : u;
+                rock += ter_art[y1 - 1][u] == A_ROCK || ter_art[y1 - 1][u] == A_FALL;
+            }
+            down[k] = 4.0f * (float)rock;
+        }
+        for (int out = 0; out < OUT; out++) {
+            int at = out % (2 * BACK), y = y1 - 1 - (at < BACK ? at : 2 * BACK - 1 - at);
+            float p[4][3], n[4][3];
+            for (int k = 0; k < 4; k++) {
+                float d = down[k & 1], r = (float)(out + (k >> 1)), h = ter_h[y1][x + (k & 1)] - d * r;
+                p[k][0] = 8.0f * (float)(x + (k & 1)), p[k][1] = h, p[k][2] = 8.0f * (float)y1 + 8 * r + h;
+                n[k][0] = 0, n[k][1] = 1 - d / 8, n[k][2] = d / 8;
+            }
+            for (int l = 1; l >= 0; l--)
+                if (layer_of(s, l) && coverage(s, l, x, y))
+                    wood_quad(c, l, x, y, p, n);
+        }
+    }
+}
+/* In hills and caves: whether (x, y) is level ground, r px about it too. */
+int s3d_level_floor(const ct_scene *s, float x, float y, float r)
+{
+    int W = 2 * s->map_w, H = 2 * s->map_h;
+    if (!have_terrain)
+        return 1;
+    float lo = 1e6f, hi = -1e6f;
+    for (int k = 0; k < 9; k++) {
+        int u = (int)(x + r * (float)(k % 3 - 1)) >> 3, v = (int)(y + r * (float)(k / 3 - 1)) >> 3;
+        if (u < 0 || v < 0 || u >= W || v >= H || ter_void[v][u] || ter_art[v][u] != A_GROUND)
+            return 0;
+        for (int j = 0; j < 4; j++) {
+            float h = ter_h[v + (j >> 1)][u + (j & 1)];
+            lo = fminf(lo, h), hi = fmaxf(hi, h);
+        }
+    }
+    return hi - lo < 7;
+}
+int s3d_wood_side(int right)
+{
+    return wood_side[!!right];
 }

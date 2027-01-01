@@ -1693,7 +1693,7 @@ void main()
             } else
             b *= pastThem(at_, uShaftDir * 200.0, 6.0, obj);
             lit += (pow(col, vec3(0.85)) * 0.95 + 0.012) * uShaftCol * b * (1.0 - 0.72 * dot(col, vec3(0.3, 0.6, 0.1))) *
-                   (obj ? 0.7 * clamp(0.6 * dot(n, uShaftDir) + 0.4, 0.0, 1.0) : max(dot(n, uShaftDir), 0.0) + 0.08);
+                   (obj ? 0.7 * clamp(0.6 * dot(n, uShaftDir) + 0.4, 0.0, 1.0) : (max(dot(n, uShaftDir), 0.0) + 0.08) * mix(0.22, 1.0, smoothstep(0.25, 0.85, n.y)));   // (a wall is only grazed)
         }
     }
 #endif

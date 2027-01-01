@@ -3842,7 +3842,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 float need = fmaxf(w_far / w, (z_near - z_far) / h);
                 float may = fminf(w_near / (fminf(iw, 256) + 4), (z_near - z_far) / (0.95f * fminf(ih, 224)));
                 to = sc->back_tiles ? clampf(may, 1, 1.3f) : clampf(need, 1, fmaxf(1, may));   /* (a backdrop fills it already) */
-                beyond[0] = side[0], beyond[1] = side[1];
+                beyond[0] = s3d_wood_side(0) ? -1 : side[0], beyond[1] = s3d_wood_side(1) ? -1 : side[1];
                 if (sc->front == 2) {   /* a picture: as the console frames it, on past its sides */
                     to = 1;
                     beyond[0] = box[0], beyond[1] = box[2];

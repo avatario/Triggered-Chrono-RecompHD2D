@@ -991,6 +991,8 @@ int ct_game_scene(ct_scene *out)
     h = fnv(h, w + PROPS, 64 * 256);
     h = fnv(h, w + LOCATION, 2);
     h = fnv(h, w + L1_W, 12);
+    if (bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1] == 0x2F)   /* (its ledges go on past the camera's limits) */
+        h = fnv(h, w + AREA, 4);
     if (h != last_hash || !generation) {
         last_hash = h;
         generation++;
@@ -1075,7 +1077,14 @@ int ct_game_scene(ct_scene *out)
     /* A back layer of 256 x 256 px under a larger place, or under one that
        moves on its own. (Not the castle under the moon: night_castle.) */
     out->back_tiles = NULL;
-    if (out->layer[1].present && !out->vista && w[L2_W] == 16 && w[L2_H] == 16 && (mw > 16 || mh > 16)) {
+    int all_of_it = out->area[2] > 0 && out->area[2] <= 256 && out->area[3] <= 256;   /* (one never leaves it: it is the ground) */
+    if (out->layer[1].present && !out->vista && !all_of_it && w[L2_W] == 16 && w[L2_H] == 16 && (mw > 16 || mh > 16)) {
+        out->back_tiles = out->layer[1].tiles;
+        out->back_w = out->back_h = 32;
+        out->back_chr = out->layer[1].chr_base;
+        out->layer[1].present = 0;
+    }
+    if (ts == 0x2F && out->layer[1].present) {   /* the snow bridges: far mountains behind them, one screen of them */
         out->back_tiles = out->layer[1].tiles;
         out->back_w = out->back_h = 32;
         out->back_chr = out->layer[1].chr_base;
