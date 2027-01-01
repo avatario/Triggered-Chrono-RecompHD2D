@@ -338,7 +338,8 @@ typedef struct {
     uint8_t fill_view;       /* a thing seen from the front, as wide as the console's picture and no
                                 more: in a wide view it is made wider (final.frag uFill) */
     uint8_t front;           /* CT_SCENE_FIELD: the whole place is painted as seen from the front
-                                (a stage): looked at straight, sharp all over, people flat on it */
+                                (a stage): looked at straight, sharp all over, people flat on it;
+                                2: one whole picture, framed as the console does */
     uint8_t afar;            /* CT_SCENE_FIELD: looked at from this much further off, percent */
     int8_t south;            /* ... and this many px further down the map */
     uint8_t ice;             /* CT_SCENE_FIELD: the picture a fight paints on the third layer, if it does,

@@ -981,6 +981,38 @@ static const uint8_t *boxes_found(void)
             }
             fog += is_fog[k];
         }
+        /* The tile the map's empty places are full of may be a letter by now:
+           there is hardly any of it where there should be plenty. */
+        static uint16_t due[0x1000];
+        memset(due, 0, sizeof due);
+        for (int y = 0; y < 28; y++)
+            for (int x = 0; x < 32; x++) {
+                int tx = ((((x * 8 + sc->overlay_x) >> 3) % ow) + ow) % ow, ty = ((((y * 8 + sc->overlay_y) >> 3) % oh) + oh) % oh;
+                due[((sc->layer[2].chr_base >> 3) + (sc->layer[2].tiles[ty * CT_SCENE_STRIDE + tx] & 0x3FF)) & 0xFFF]++;
+            }
+        static uint16_t px[0x1000];
+        memset(px, 0, sizeof px);
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            px[q[k].chr >> 3 & 0xFFF] += is_fog[k];
+        static uint8_t dots[0x1000];
+        for (int c = 0; c < 0x1000 && sc->vram; c++)
+            for (int v = dots[c] = 0; v < 8 && px[c]; v++)
+                for (unsigned w = sc->vram[(c * 8 + v) & 0x7FFF], b = (w | w >> 8) & 255; b; b &= b - 1)
+                    dots[c]++;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT && fog; k++) {
+            int c = q[k].chr >> 3 & 0xFFF;
+            if (is_fog[k] && px[c] * 4 < dots[c] * due[c])
+                is_fog[k] = 0, fog--;
+        }
+        /* And while some of it is there, what is blended like it is more of it
+           (shifted line by line): words are laid on as they are. */
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT && fog > 2000; k++)
+            if ((q[k].layer & 15) == 10 && !is_fog[k] && q[k].chr >> 8 != 0x1F)
+                is_fog[k] = 1;
+        /* (the rows the game keeps black at the foot are no text either) */
+        for (int k = 200 * SCHED_WIDTH; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            if (!q[k].flags)
+                fog += !is_fog[k], is_fog[k] = 1;
     }
     if (n < 256 && fog) {
         for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
@@ -1261,8 +1293,18 @@ static const uint8_t *boxes_now(void)
     hd2d_set_ice(-1);
     if (!n_flat_px && !fight && !loose && !vista)
         return b;
+    /* (the rows the game keeps black at the foot, and what is left of its
+       boxes' tiles right over them, are not there) */
+    int foot = SCHED_HEIGHT;
+    for (int dark = 1; dark && foot > 190; foot -= dark)
+        for (int x = 0; q && x < SCHED_WIDTH && dark; x += 5)
+            dark = !q[(foot - 1) * SCHED_WIDTH + x].flags;
     for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
         mask[k] = b ? b[k] : 0;
+        if (k >= (foot - 4) * SCHED_WIDTH && foot < SCHED_HEIGHT && !fight) {
+            mask[k] = b && b[(foot - 12) * SCHED_WIDTH + k % SCHED_WIDTH] == 1 ? 1 : 2;
+            continue;
+        }
         if (n_flat_px && flat_px[k])
             mask[k] = fight ? 4 : 3;
         else if (fight && !mask[k] && (q[k].layer & 7) == 2 && q[k].layer >> 4 == 15)

@@ -3170,7 +3170,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     float fire[4] = {0};
     fire[3] = world && g.s3.fx > 0 ? s3d_pits_fire(fire) * g.s3.lamps : 0;
     p_glUniform4f(U(P, "uFire"), fire[0], fire[1], fire[2], fire[3]);
-    p_glUniform1f(U(P, "uStage"), sc->front ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uStage"), sc->front == 1 ? 1.0f : 0.0f);
     p_glUniform2f(U(P, "uSides"), (float)beyond[0], (float)beyond[1]);
     p_glUniform1f(U(P, "uLava"), sc->lava ? clampf(a * g.s3.lava, 0, 1) : 0.0f);
     p_glUniform1i(U(P, "uWins"), n);
@@ -3359,6 +3359,13 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
             lev[c] = (uint8_t)(v << 3 | v >> 2);
         }
         int tw = 2 * sc->map_w, th = 2 * sc->map_h, cx = sc->camera_x, cy = sc->camera_y;
+        int foot = SCHED_HEIGHT;   /* (the last rows may be kept black: no box) */
+        for (int dark = 1; dark && foot > 190; foot -= dark)
+            for (int x = 0; x < SCHED_WIDTH && dark; x++) {
+                const uint8_t *p = &bgrx[((foot - 1) * SCHED_WIDTH + x) * 4];
+                dark = !(p[0] | p[1] | p[2] | layers[(foot - 1) * SCHED_WIDTH + x]);
+            }
+        foot -= foot < SCHED_HEIGHT ? 4 : 0;
         for (int ty = cy >> 3; ty * 8 - cy < SCHED_HEIGHT; ty++)
             for (int tx = cx >> 3; tx * 8 - cx < SCHED_WIDTH; tx++) {
                 uint16_t e = tx >= 0 && ty >= 0 && tx < tw && ty < th
@@ -3367,7 +3374,7 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
                 int seen = 0, diff = 0;
                 for (int v = 0; v < 8; v++) {
                     int y = ty * 8 - cy + v;
-                    if (y < 0 || y >= SCHED_HEIGHT)
+                    if (y < 0 || y >= foot)
                         continue;
                     int r = e & 0x8000 ? 7 - v : v;
                     uint16_t w0 = sc->vram[(a + (uint32_t)r) & 0x7FFF],
@@ -3390,7 +3397,7 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
                                 abs(p[0] - lev[c >> 10 & 31]) > 8;
                     }
                 }
-                if (diff < 6 || diff * 2 < seen)
+                if ((ty + 1) * 8 - cy > foot || diff < 6 || diff * 2 < seen)
                     continue;
                 mk[ty - (cy >> 3)][tx - (cx >> 3)] = 1;
             }
@@ -3534,7 +3541,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     tilt_deg = tilt_deg < 0 ? 0 : tilt_deg > 80 ? 80 : tilt_deg;
     int front = !world && sc->front;
     if (front)
-        tilt_deg = 8, zoom *= 1.33f;
+        tilt_deg = 8, zoom *= sc->front == 2 ? 1.2f : 1.33f;
     if (!world && sc->afar)
         zoom *= 100.0f / (100.0f + (float)sc->afar);
     float tilt = tilt_deg * 3.14159265f / 180.0f, fovy = g.s3.fov * 3.14159265f / 180.0f;
@@ -3620,6 +3627,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 float may = fminf(w_near / (fminf(iw, 256) + 4), (z_near - z_far) / (0.95f * fminf(ih, 224)));
                 to = sc->back_tiles ? clampf(may, 1, 1.3f) : clampf(need, 1, fmaxf(1, may));   /* (a backdrop fills it already) */
                 beyond[0] = side[0], beyond[1] = side[1];
+                if (sc->front == 2) {   /* a picture: as the console frames it, on past its sides */
+                    to = 1;
+                    beyond[0] = box[0], beyond[1] = box[2];
+                }
                 if (box[0] > x0) x0 = box[0], m_left = 0;
                 if (box[1] > z0) z0 = box[1], m_top = 0;
                 if (box[2] < x1) x1 = box[2], m_right = 0;
@@ -3670,6 +3681,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 off[k] = fresh ? now : off[k] + clampf(now - off[k], -most, most);
             }
             fresh -= fresh > 0;
+            if (sc->front == 2)
+                off[0] = 0, off[1] = (float)sc->camera_y + 109.0f - want[1];
             map = sc->map_id, cam[0] = sc->camera_x, cam[1] = sc->camera_y;
             at[0] = want[0] + off[0];
             at[2] = want[1] + off[1];
@@ -4121,6 +4134,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float mist[3] = {0}, thick = !world && fog_mode && sc->vapor && sc->vapor != CT_VAPOR_LIGHTS && !(falling(sc) && !weather_on()) ? vapor_color(sc, mist) * a : 0.0f;
     if (falling(sc))   /* (most of it is the flakes; rain leaves the air grey) */
         thick *= sc->vapor == CT_VAPOR_SNOW ? 0.55f : 0.0f;
+    else if (fmaxf(mist[0], fmaxf(mist[1], mist[2])) < 0.3f)   /* (the shade of something far up: it lies on the ground, no smoke) */
+        thick *= 0.35f;
     if (out_ > 0.0f || in_ > 0.0f || (n_lit && !world) || thick > 0.0f) {
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         p_glUseProgram(g.prog[P3_RAYS]);

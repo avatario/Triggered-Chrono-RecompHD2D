@@ -985,7 +985,10 @@ void main()
     {
         vec3 texel = tex.rgb;
         float m = dot(col, vec3(0.3, 0.55, 0.15));   // (what is meant to be black stays so)
-        col *= mix(1.0, pow(max(m, 0.02), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.05, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+        float by = mix(1.0, pow(max(m, 0.085), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+        // (a trace of blue or red in the dark is no bright blue or red in the light)
+        float pale = obj ? 0.0 : mix(0.62, 0.06, smoothstep(0.3, 0.65, (col.r - max(col.g, col.b)) / max(m, 0.004))) * smoothstep(1.0, 2.4, by) * (1.0 - smoothstep(0.05, 0.26, m));
+        col = mix(col, vec3(m) * vec3(1.02, 1.0, 1.06), pale) * by;
     }
 #ifdef MODEL
     vec3 at_ = vWorld;

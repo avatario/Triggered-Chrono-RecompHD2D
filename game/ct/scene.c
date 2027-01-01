@@ -977,7 +977,7 @@ int ct_game_scene(ct_scene *out)
         out->life = CT_LIFE_FIREFLIES;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
-    out->front = ts == 0x1C;
+    out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 ? 2 : 0;
     lights_of(out);
     out->sky_art = 0;
     out->flying = ts == 0x1A || ts == 0x22 || ts == 0x2A;

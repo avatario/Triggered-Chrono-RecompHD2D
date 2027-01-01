@@ -26,6 +26,14 @@ const char *ct_shapes_of(int tileset, int row)
     for (size_t k = 0; k < sizeof sheets / sizeof *sheets; k++)
         if (sheets[k].tileset == tileset)
             return sheets[k].row[row & 31];
+    /* Painted as one picture, or a craft seen from above: nothing on it
+       stands up from the rest. The picture from above orbit, the beast and
+       its insides, the speed lines, the frozen peak; the winged ships, the
+       hangar. */
+    static const unsigned char flat[] = {0x17, 0x1D, 0x2E, 0x35, 0x30, 0x22, 0x1A, 0x27};
+    for (size_t k = 0; k < sizeof flat; k++)
+        if (flat[k] == tileset)
+            return "________________________________";
     return NULL;
 }
 

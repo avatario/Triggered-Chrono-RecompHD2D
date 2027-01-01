@@ -196,13 +196,48 @@ static void find_void(const ct_scene *s, int W, int H)
     }
 }
 
+/* A dark color much of the map is filled with, tile after tile, and no more
+   in them: no floor anyone painted. */
+static int filled_dark(const ct_scene *s, uint16_t *color)
+{
+    static uint32_t map = ~0u, gen;
+    static uint16_t was;
+    static int found;
+    if (s->mode != CT_SCENE_FIELD || !s->vram || !s->cgram || s->front || s->battle)
+        return 0;
+    if (map != s->map_id || gen != s->map_generation) {
+        static uint16_t n[0x8000 / 8];   /* by address and palette */
+        memset(n, 0, sizeof n);
+        map = s->map_id, gen = s->map_generation, found = 0;
+        int most = 0, all = 4 * s->map_w * s->map_h;
+        for (int l = 0; l < 2; l++)
+            for (int i = 0; i < all; i++) {
+                const ct_scene_layer *L = layer_of(s, l);
+                uint16_t e = L ? L->tiles[i / (2 * s->map_w) * CT_SCENE_STRIDE + i % (2 * s->map_w)] : 0;
+                int k = (e & 0x3FF) | (e >> 10 & 3) << 10;
+                if (!L || ++n[k] <= most || n[k] < 64 || tile_empty(s, L, e) || !plain_under(s, L, e, 16))
+                    continue;
+                uint32_t a = tile_addr(L, e);
+                unsigned c = 0;
+                for (int p = 0; p < 4; p++)
+                    c |= (s->vram[(a + (p >> 1) * 8u) & S3D_ADDR_MASK] >> (8 * (p & 1)) & 1u) << p;
+                uint16_t v = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
+                if ((v & 31) + (v >> 5 & 31) + (v >> 10 & 31) < 12)
+                    most = n[k], was = v;
+            }
+        found = most * 9 > all;
+    }
+    *color = was;
+    return found;
+}
+
 /* The color around the map: as its void is. */
 int s3d_around_color(const ct_scene *s, uint16_t *color)
 {
     if (s3d_void_color(s, color))
         return 1;
     if (!have_terrain || s->mode != CT_SCENE_FIELD || !s->vram || !s->cgram)
-        return 0;
+        return filled_dark(s, color);
     for (int y = 0; y < 2 * s->map_h; y++)
         for (int x = 0; x < 2 * s->map_w; x++)
             for (int l = 0; ter_void[y][x] && l < 2; l++) {
@@ -217,7 +252,7 @@ int s3d_around_color(const ct_scene *s, uint16_t *color)
                 *color = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
                 return 1;
             }
-    return 0;
+    return filled_dark(s, color);
 }
 
 /* Whether the void is within r tiles. */
