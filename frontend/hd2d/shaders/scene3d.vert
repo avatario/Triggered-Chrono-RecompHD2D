@@ -30,8 +30,13 @@ uniform mat4 uLightMVP;
 #if defined(WORLD_MAP) || defined(MODEL)
 uniform vec3 uOffset;
 #define POS (aPos + uOffset)
+#define SHOWN POS
 #else
 #define POS aPos
+// Past a side of the place its ground goes on, mirrored there (on, twice the
+// side's x): lit as the piece it is a picture of.
+uniform vec2 uMirror;
+#define SHOWN (uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos)
 #endif
 out vec2 vUV;
 out vec3 vWorld;
@@ -53,10 +58,10 @@ void main()
 #endif
     vWorld = POS;
     vShadow = uLightMVP * vec4(POS, 1.0);
-    gl_Position = uMVP * vec4(POS, 1.0);
+    gl_Position = uMVP * vec4(SHOWN, 1.0);
 #ifndef MODEL
     if (aNear > 0.0 && uNearEye.w > 0.5) {
-        vec4 q = uMVP * vec4(POS + normalize(uNearEye.xyz - POS) * aNear, 1.0);
+        vec4 q = uMVP * vec4(SHOWN + normalize(uNearEye.xyz - SHOWN) * aNear, 1.0);
         gl_Position.z = q.z / q.w * gl_Position.w;
     }
 #endif

@@ -40,6 +40,12 @@ static PpuProv fb_prov[SCHED_WIDTH * SCHED_HEIGHT];
 static sched_prov_px present_prov[SCHED_WIDTH * SCHED_HEIGHT];
 static sched_vmem present_vmem;
 static int present_prov_valid;
+/* port: past a mode 7 picture's sides */
+static int16_t present_wipe[SCHED_HEIGHT][2];
+static int present_wiped;
+static int sides_on, mode7_lines, painted, present_sides_valid;
+static uint8_t fb_sides[2 * SCHED_SIDE * SCHED_HEIGHT * 4], present_sides[2 * SCHED_SIDE * SCHED_HEIGHT * 4];
+_Static_assert(SCHED_SIDE == PPU_SIDE && SCHED_SIDE_IN == PPU_SIDE_IN, "SCHED_SIDE is the PPU's");
 _Static_assert(sizeof(PpuProv) == sizeof(sched_prov_px), "sched_prov_px mirrors PpuProv");
 _Static_assert(offsetof(PpuProv, layer) == offsetof(sched_prov_px, layer), "sched_prov_px layout");
 static int line;
@@ -564,7 +570,7 @@ void sched_init(CPU *c)
     memset(fb_behind_layers, 0, sizeof fb_behind_layers);
     memset(present_behind_layers, 0, sizeof present_behind_layers);
     present_behind_valid = 0;
-    present_prov_valid = 0;   /* port */
+    present_prov_valid = present_sides_valid = 0;   /* port */
     memset(&present_state, 0, sizeof present_state);
     bus_hook(0x4200, bus_open_bus, nmitimen_write);   /* write-only: open bus */
     bus_hook(0x4201, bus_open_bus, wrio_write);
@@ -611,9 +617,34 @@ static void start_line(void)
             PpuSetBehindBuffer(ppu, NULL, 0, NULL, 0);
         PpuSetProvBuffer(ppu, prov_on ? fb_prov : NULL, SCHED_WIDTH);   /* port */
         dma_initHdma(dma);
+        ppu_side_px = sides_on && mode7_lines > 16 ? fb_sides : NULL;   /* port */
+        mode7_lines = 0;
     }
+    if (line && line <= SCHED_HEIGHT)
+        mode7_lines += ppu->mode == 7;
     if (line == SCHED_VBLANK_LINE) {
         ppu_drawTo(ppu, 256);   /* the last line's rest */
+        {   /* port: painted out to a side (once it was, it stays so: it may be wiped away) */
+            int lit[2] = {SCHED_HEIGHT, SCHED_HEIGHT};   /* in every column of a band there */
+            for (int k = 0; k < 16; k++) {
+                int x = k < 8 ? 9 + 4 * k : 246 - 4 * (k - 8), n = 0;   /* (one color all the way down is none) */
+                for (int y = 1; y < SCHED_HEIGHT; y++)
+                    n += memcmp(&fb[(y * SCHED_WIDTH + x) * 4], &fb[((y - 1) * SCHED_WIDTH + x) * 4], 3) != 0;
+                lit[k / 8] = n < lit[k / 8] ? n : lit[k / 8];
+            }
+            if (ppu->forcedBlank || mode7_lines <= 16)
+                painted = 0;
+            else if (lit[0] > 30 || lit[1] > 30)
+                painted = 1;
+        }
+        present_sides_valid = ppu_side_px && mode7_lines > 16 && painted;
+        if (present_sides_valid)
+            memcpy(present_sides, fb_sides, sizeof present_sides);
+        ppu_side_px = NULL;
+        memcpy(present_wipe, ppu_left, sizeof present_wipe);
+        present_wiped = 0;
+        for (int y = 0; y < SCHED_HEIGHT; y++)
+            present_wiped |= present_wipe[y][0] > 0 || present_wipe[y][1] < SCHED_WIDTH;
         memcpy(present, fb, sizeof present);   /* rows 0-223 are final */
         memcpy(present_layers, fb_layers, sizeof present_layers);   /* port */
         present_behind_valid = ppu->behindColor != NULL;   /* port */
@@ -1779,6 +1810,9 @@ const uint8_t *sched_behind_layers(void)
 const sched_ppu_state *sched_ppu_state_get(void) { return &present_state; }
 /* port: provenance G-buffer */
 void sched_set_prov(int on) { prov_on = on; }
+void sched_set_sides(int on) { sides_on = on; }
+const uint8_t *sched_sides(void) { return present_sides_valid ? present_sides : NULL; }
+const int16_t (*sched_wipe(void))[2] { return present_wiped ? present_wipe : NULL; }
 int sched_prov_on(void) { return prov_on; }
 const sched_prov_px *sched_prov(void) { return present_prov_valid ? present_prov : NULL; }
 const sched_vmem *sched_prov_mem(void) { return present_prov_valid ? &present_vmem : NULL; }

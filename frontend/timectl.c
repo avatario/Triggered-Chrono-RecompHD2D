@@ -19,7 +19,7 @@ static const int speeds[] = {25, 50, 100, 200, 300, 400};
 
 static timectl_host host;
 static int speed_pct = 100;
-static int rewind_secs = 5;
+static int rewind_secs = 60;
 static tcr *ring;
 static long last_cap = -1000, last_seen = -1000;
 static int rewinding, rew_first, rew_ticks, rew_end, rew_loaded;
@@ -317,7 +317,7 @@ void timectl_init(void)
         .help = "Slow motion or faster than normal; the sound is off unless 1x."});
     settings_register(&(setting){
         .key = "rewind_seconds", .label = "Rewind", .category = "Controls",
-        .type = SETTING_INT, .min = 0, .max = TIMECTL_REWIND_MAX_SECONDS, .step = 1,
+        .type = SETTING_INT, .min = 0, .max = TIMECTL_REWIND_MAX_SECONDS, .step = 5,
         .format = "%d s", .get = get_secs, .set = set_secs,
         .help = "Seconds of play kept to rewind through (hold Backspace); 0 is off. Not "
                 "while recording."});

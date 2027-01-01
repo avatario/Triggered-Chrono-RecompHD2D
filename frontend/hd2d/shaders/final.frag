@@ -27,6 +27,11 @@ uniform vec4 uGrade2;        // grain, split-tone amount, contrast, effects on (
 uniform vec3 uShadowTint;
 uniform vec3 uHighTint;
 uniform float uSideDim;
+uniform int uWiped;          // 1: a wipe is on: per two rows, from and to where the picture still shows
+uniform vec3 uWipe[112];
+uniform sampler2D uSides;    // what the console's picture shows past its sides (.bgr), left half, right half
+uniform float uSideIn;       // of them, so many lie on the picture itself
+uniform float uSideW;        // pixels of it on each side; 0: nothing known
 uniform float uTime;
 uniform sampler2D uOsd;      // message mask, nearest
 uniform vec4 uOsdRect;       // its rectangle in output pixels (top-left origin)
@@ -84,11 +89,60 @@ vec3 grade(vec3 c, vec2 uv)
     return c;
 }
 
+uniform int uFill;           // 1: one thing seen from the front, made as wide as the window
+
+// The console column that shows d columns from the thing's middle, where
+// `wide` of them lie to the window's side and `own` were painted: its middle
+// as it is, its arms further out, what lies between most of all.
+float reach(float d, float own, float wide)
+{
+    const vec4 to = vec4(30.0, 46.0, 88.0, 128.0), by = vec4(0.0, 1.2, 0.35, 1.3);
+    float sum = 0.0, from = 0.0;
+    for (int k = 0; k < 4; k++) {
+        sum += by[k] * max(min(to[k], own) - from, 0.0);
+        from = to[k];
+    }
+    float more = max(wide - own, 0.0) / sum, at = 0.0;
+    from = 0.0;
+    for (int k = 0; k < 4; k++) {
+        float scale = 1.0 + more * by[k], len = (to[k] - from) * scale;
+        if (d < at + len || k == 3)
+            return min(from + (d - at) / scale, own);
+        at += len;
+        from = to[k];
+    }
+    return own;
+}
+
 vec3 shade(vec2 fc)
 {
     vec2 uv = (fc - uRect.xy) / uRect.zw;   // picture coordinates, 0..1 inside
     bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
 
+    if (uFill == 1) {
+        float x = (uv.x - 0.5) * 256.0, half_ = 0.5 * uOut.x / uRect.z * 256.0;   // the middle is at 136
+        if (uv.y < 40.0 / 224.0)   // the sky over it
+            x = clamp(x, -118.0, 118.0);
+        else
+            x = x < 8.0 ? 8.0 - reach(8.0 - x, 127.0, half_ + 8.0) : 8.0 + reach(x - 8.0, 111.0, half_ - 8.0);
+        uv.x = x / 256.0 + 0.5;
+        inside = true;
+    }
+    vec2 whole = uSideW > 0.0 || uFill == 1 ? fc / uOut : uv;   // (the vignette is the window's then)
+    if (uSideW > 0.0 && abs(uv.x - 0.5) > 0.5 - uSideIn / 256.0 && uv.y >= 0.0 && uv.y < 1.0) {
+        vec2 per = uRect.zw / vec2(256.0, 224.0);   // output pixels per console pixel
+        vec2 t = vec2(uv.x < 0.5 ? uSideW - uSideIn + uv.x * 256.0 : uSideW + uSideIn + (uv.x - 1.0) * 256.0, uv.y * 224.0);
+        t.x = uv.x < 0.5 ? clamp(t.x, 0.5, uSideW - 0.5) : clamp(t.x, uSideW + 0.5, 2.0 * uSideW - 0.5);
+        vec2 base = floor(t), cd = t - base - 0.5, range = max(0.5 - 0.5 / per, 0.0);
+        t = base + 0.5 + (cd - clamp(cd, -range, range)) * per;
+        vec3 c = texture(uSides, t / vec2(2.0 * uSideW, 224.0)).bgr;
+        if (uGrade2.w < 0.5)
+            return c;
+        vec2 e = vec2(clamp(uv.x, 0.002, 0.998), uv.y);
+        c += uGrade.x * (texture(uBloomA, e).rgb * 0.6 + texture(uBloomB, e).rgb * 0.8);
+        c = grade(c, whole) + (hash(fc + fract(uTime) * 61.0) - 0.5) * uGrade2.x;
+        return clamp(c, 0.0, 1.0);
+    }
     if (!inside) {
         // Side fill: the soft copy mirrored at the picture's edge (a blurred
         // reflection, not stretched edge columns), dimmed with distance.
@@ -147,7 +201,7 @@ vec3 shade(vec2 fc)
     c = bg * (1.0 - fg.a) + fg.rgb;
     }
     c += uGrade.x * (texture(uBloomA, uv).rgb * 0.6 + texture(uBloomB, uv).rgb * 0.8);
-    c = grade(c, uv);
+    c = grade(c, whole);
     c += (hash(fc + fract(uTime) * 61.0) - 0.5) * uGrade2.x;
     return clamp(c, 0.0, 1.0);
 }
@@ -156,6 +210,11 @@ void main()
 {
     vec2 fc = vec2(gl_FragCoord.x, uFlip == 1 ? uOut.y - gl_FragCoord.y : gl_FragCoord.y);
     vec3 c = uPage.x < 1.0 ? shade(fc) : vec3(0.0);
+    if (uWiped == 1) {
+        vec2 r = uWipe[clamp(int(fc.y / uOut.y * 112.0), 0, 111)].xy;
+        float x = fc.x / uOut.x;
+        c *= step(r.x, x) * step(x, r.y);
+    }
     if (uPage.x > 0.0) {
         vec2 q = fc / uOut;
         vec3 far = mix(vec3(0.050, 0.075, 0.130), vec3(0.012, 0.016, 0.034), smoothstep(0.0, 1.0, q.y));

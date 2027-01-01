@@ -257,7 +257,7 @@ static void test_controls(void)
 
     CHECK(settings_find("slow_speed") && settings_find("rewind_seconds"), "settings registered");
     CHECK(timectl_speed_pct() == 100 && !timectl_audio_muted(), "starts at 100%%, with sound");
-    CHECK(settings_get_value(settings_find("rewind_seconds")) == 5, "rewind: 5 s by default");
+    CHECK(settings_get_value(settings_find("rewind_seconds")) == 60, "rewind: 60 s by default");
 
     timectl_speed_step(-1);
     CHECK(timectl_speed_pct() == 50 && timectl_audio_muted(), "step down: 50%%, muted");

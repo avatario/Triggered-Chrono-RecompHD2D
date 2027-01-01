@@ -127,6 +127,17 @@ typedef struct {
     uint16_t oam[0x110];
 } sched_vmem;
 void sched_set_prov(int on);
+/* port: what a mode 7 picture shows past the screen's sides: SCHED_SIDE pixels
+   on each (SCHED_SIDE_IN of them the screen's own outermost), rows of 2 * SCHED_SIDE (the left side first, B G R 0); NULL
+   when not asked for, or the last frame had none in it, or a
+   picture not painted out to its sides (a thing on black). */
+#define SCHED_SIDE            128
+#define SCHED_SIDE_IN         16
+void sched_set_sides(int on);
+const uint8_t *sched_sides(void);
+/* port: a wipe over the last frame: per row, from and to (past the last) where it
+   still shows; NULL: it all does. */
+const int16_t (*sched_wipe(void))[2];
 int sched_prov_on(void);
 const sched_prov_px *sched_prov(void);
 const sched_vmem *sched_prov_mem(void);

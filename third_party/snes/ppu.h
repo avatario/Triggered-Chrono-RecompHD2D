@@ -188,7 +188,17 @@ void ppu_handleVblank(Ppu* ppu);
 void ppu_runLine(Ppu* ppu, int line);
 /* ct-recomp: per line of the picture, how many pixels of both BG1 and BG2 a
    window cuts away on the main screen (an iris that shows what is behind). */
+// ct-recomp: a mode 7 plane goes on past the screen's sides. When set, every
+// line is also drawn further out on both sides, into this buffer alone: rows
+// of 2 * PPU_SIDE pixels (B G R 0), the left side first. Of each side's,
+// PPU_SIDE_IN are the screen's own outermost, without the windows that cover
+// its edge columns.
+enum { PPU_SIDE = 128, PPU_SIDE_IN = 16 };
+extern uint8_t *ppu_side_px;
 extern uint8_t ppu_cut_width[240];
+// ct-recomp: what the windows leave of each line where they cover every layer
+// (a wipe): from, to (past the last).
+extern int16_t ppu_left[240][2];
 void ppu_drawTo(Ppu *ppu, int x);   // ct-recomp: draw the current line up to pixel x (exclusive)
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);

@@ -139,6 +139,122 @@ void main()
     int kind = int(vWhat.w + 0.5);
     float behind = texture(uDepth, gl_FragCoord.xy * uProj.zw).r * 2.0 - 1.0;
     float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd);
+    if (kind == 44) {             // the shadow of one who stands in the shaft, away from it
+        float d = 0.5 - 0.5 * vUV.y, w = mix(0.62, 0.92, d);
+        float al = vWhat.x * (1.0 - smoothstep(0.25, 1.0, abs(vUV.x) / w)) * smoothstep(0.0, 0.10, d) * (1.0 - smoothstep(0.35, 1.0, d));
+        oLit = vec4(0.0, 0.0, 0.0, al);
+        return;
+    }
+    if (kind == 43) {             // daylight through a painted window (scene3d_stage.c); vCol: where it is, where the floor is
+        vec2 p = vWorld.xz;
+        float t = (p.y - vCol.y) / (vCol.z - vCol.y), wide = mix(21.0, 50.0, clamp(t, 0.0, 1.1));
+        float u = (p.x - vCol.x) / wide, at = uAir.y;
+        vec3 hue = mix(vec3(0.42, 0.62, 1.0), vec3(1.0, 0.80, 0.40), smoothstep(-1.0, -0.35, u));
+        hue = mix(hue, vec3(0.55, 1.0, 0.62), 0.55 * smoothstep(0.10, 0.45, u));
+        hue = mix(hue, vec3(1.0, 0.48, 0.42), 0.8 * smoothstep(0.50, 0.95, u));
+        // rays, each of the glass it came through, that come and go
+        float ray = 0.45 * noise2(vec2(u * 4.5 + 3.0, at * 0.11)) + 0.35 * noise2(vec2(u * 10.0 - 7.0, at * 0.17 + 5.0)) + 0.20 * noise2(vec2(u * 21.0, at * 0.23));
+        float haze = 0.75 + 0.5 * (noise2(p * 0.045 + vec2(at * 0.10, -at * 0.16)) - 0.5);
+        float shaft = smoothstep(1.02, 0.25, abs(u)) * smoothstep(0.10, 0.42, t) * (1.0 - smoothstep(0.72, 1.06, t)) * mix(0.85, 1.0, t) * smoothstep(0.24, 0.72, ray) * haze;
+        // the window itself, lit from behind
+        vec2 w = (p - vCol.xy) / vec2(40.0, 52.0);
+        float glow = exp(-2.6 * dot(w, w));
+        // and its picture on the floor, out of focus
+        vec2 f = (p - vec2(vCol.x, vCol.z)) / vec2(47.0, 31.0);
+        float on = 1.0 - smoothstep(0.55, 1.02, length(f));
+        vec2 g = vec2(f.x * 3.4 + 0.4 * sin(f.y * 3.0), f.y * 3.0), c = floor(g), e = abs(fract(g) - 0.5);
+        float pick = hash2(c + 11.0), pane = smoothstep(0.50, 0.30, max(e.x, e.y));
+        vec3 glass = pick < 0.34 ? vec3(1.0, 0.78, 0.34) : pick < 0.56 ? vec3(0.40, 0.62, 1.0) : pick < 0.78 ? vec3(0.45, 0.95, 0.55) : vec3(1.0, 0.42, 0.36);
+        vec3 sum = mix(hue, vec3(1.0, 0.93, 0.74), 0.45) * shaft * 0.32 + vec3(1.0, 0.82, 0.45) * glow * 0.07 +
+                   (mix(vec3(1.0, 0.9, 0.7), glass, 0.75) * pane * 0.13 + vec3(0.05, 0.045, 0.035)) * on;
+        oLit = vec4(sum * vWhat.x * uAir.x, 0.0);
+        return;
+    }
+    if (kind == 42) {             // a ball of an explosion (scene3d_bolt.c); vCol.x: how old, 0-1
+        float age = vCol.x, t = uAir.y * 1.2 + vWhat.z * 31.0;
+        vec2 q = vUV * 1.7 + vWhat.z * vec2(17.0, 9.0);
+        float n = 0.62 * noise3(vec3(q * 1.3, t)) + 0.38 * noise3(vec3(q * 3.1, t * 1.7));
+        float body = smoothstep(0.0, 0.34, 1.0 - r - 0.75 * (n - 0.30) - 0.35 * age);
+        float heat = clamp(0.62 * (1.0 - r) + 0.85 * n + 0.24 - 1.45 * age, 0.0, 1.05);
+        vec3 c = mix(vec3(0.075, 0.062, 0.058) * (0.7 + 0.6 * n), fireColor(heat, vec3(1.0, 0.6, 0.2)), smoothstep(0.02, 0.30, heat));
+        float al = body * vWhat.x * mix(0.50, 0.88, smoothstep(0.0, 0.4, heat)) * (1.0 - smoothstep(0.55, 1.0, age)) * smoothstep(-3.0, 1.0, gap);
+        if (al < 0.004)
+            discard;
+        oLit = vec4(c * uAir.x * al, al);
+        return;
+    }
+    if (kind == 41) {             // lightning: a piece of a stroke (scene3d_bolt.c); vUV.x: across it
+        if (gap < -1.5)
+            discard;
+        float x = abs(vUV.x), hot = 1.0 - smoothstep(0.10, 0.24, x), glow = exp(-5.0 * x * x) - exp(-5.0);
+        oLit = vec4((vec3(0.95, 0.98, 1.0) * hot * 1.25 + vCol * glow * 0.38) * uAir.x * vWhat.x, 0.5 * hot * vWhat.x);
+        return;
+    }
+    if (kind == 40) {             // ice: a facet (scene3d_ice.c); vUV: where between its corners, .y: which edges are edges
+        if (gap < -0.5)
+            discard;
+        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))), V = normalize(uEye - vWorld);
+        bool front = dot(n, V) > 0.0;
+        n = front ? n : -n;
+        vec3 b = vec3(vUV, 1.0 - vUV.x - vUV.y), w = max(fwidth(b), vec3(1e-4));
+        int real = int(vWhat.y + 0.5);
+        vec3 line = 1.0 - smoothstep(vec3(0.6) * w, 2.0 * w, b), soft = 1.0 - smoothstep(0.0, 0.16, b) ;
+        vec3 is = vec3(real & 1, (real >> 1) & 1, (real >> 2) & 1);
+        float edge = max(line.x * is.x, max(line.y * is.y, line.z * is.z)), near_ = max(soft.x * is.x, max(soft.y * is.y, soft.z * is.z));
+        float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.5);
+        vec3 h = normalize(V + uLightDir);
+        float shine = pow(max(dot(n, h), 0.0), 38.0) + 0.22 * pow(max(dot(n, normalize(V + vec3(-0.5, 0.7, 0.4))), 0.0), 16.0);
+        // cloudy veins and a few trapped bubbles in it
+        float vein = noise3(vWorld * vec3(0.16, 0.055, 0.16) + vWhat.z * 7.0), fine = noise3(vWorld * vec3(0.45, 0.20, 0.45));
+        float cloud = smoothstep(0.52, 0.82, vein) * 0.5 + smoothstep(0.60, 0.85, fine) * 0.25;
+        float deep = 0.58 + 0.42 * clamp(0.5 + 0.6 * dot(n, normalize(vec3(-0.35, 0.8, 0.5))), 0.0, 1.0);
+        edge *= 1.0 - 0.75 * smoothstep(0.05, 0.16, max(w.x, max(w.y, w.z)));   // (a small piece is no outline)
+        vec3 c = mix(vec3(0.09, 0.17, 0.52), vec3(0.34, 0.58, 1.0), clamp(deep * deep + 0.45 * vWhat.z - 0.25, 0.0, 1.0));
+        c += vec3(0.30, 0.42, 0.55) * cloud + vec3(0.72, 0.86, 1.0) * (0.50 * edge + 0.10 * near_) + vec3(0.55, 0.72, 0.95) * rim * 0.35 + vec3(1.0) * shine * 0.7;
+        float alpha = (front ? 0.50 : 0.34) + 0.35 * cloud + 0.30 * edge + 0.12 * near_ + 0.35 * rim + 0.7 * shine;
+        alpha = clamp(alpha, 0.0, 0.96) * vWhat.x * smoothstep(-0.5, 1.5, gap);
+        oLit = vec4(min(c, vec3(1.0)) * uAir.x * alpha, alpha);
+        return;
+    }
+    if (kind >= 20) {             // what boils (scene3d_pits.c): 20 a bubble, 21 a splash, 22 a ring, 23 smoke; 10 more: lava
+        bool hot = kind >= 30;
+        int k = hot ? kind - 10 : kind;
+        vec3 n = vec3(vUV, sqrt(max(1.0 - r * r, 0.0))), c = vCol;
+        if (k == 20) {
+            float shine = smoothstep(0.22, 0.0, length(vUV - vec2(-0.32, 0.38)));
+            a = (1.0 - smoothstep(0.88, 1.0, r)) * (0.72 + 0.28 * r * r) * smoothstep(-0.75, -0.2, vUV.y);
+            c = c * (0.72 + 0.40 * max(n.y, -0.5) + 0.22 * smoothstep(0.55, 0.9, r)) + (hot ? vec3(0.9, 0.7, 0.25) : vec3(0.75)) * shine * 0.7;
+        } else if (k == 21) {
+            a = 1.0 - smoothstep(0.65, 1.0, r);
+            c = c * (0.85 + 0.35 * n.y) + 0.3 * smoothstep(0.35, 0.0, length(vUV - vec2(-0.25, 0.3)));
+        } else if (k == 22) {
+            a = (1.0 - smoothstep(0.0, 0.2, abs(r - 0.78))) * 0.85;
+            c *= 1.12;
+        } else {
+            vec2 q = vUV * 1.5 + vWhat.z * vec2(17.0, 9.0);
+            float m = 0.6 * noise2(q + 0.25 * uAir.y) + 0.4 * noise2(q * 2.4 - 0.3 * uAir.y);
+            a = smoothstep(0.0, 0.8, 1.0 - r - 0.6 * (m - 0.35)) * smoothstep(0.0, 4.0, gap);
+            c *= 0.85 + 0.3 * vUV.y + 0.2 * m;
+        }
+        a *= vWhat.x * (k == 23 ? 1.0 : smoothstep(-2.5, -1.0, gap));
+        if (a < 0.006)
+            discard;
+        vec3 light = vec3(1.05);
+        if (!hot) {
+            vec4 m = uLightMVP * vec4(vWorld, 1.0);
+            m.xyz = m.xyz / m.w * 0.5 + 0.5;
+            float day = any(lessThan(m.xy, vec2(0.0))) || any(greaterThan(m.xy, vec2(1.0))) ? 1.0 : texture(uShadowMap, vec3(m.xy, m.z - 0.004));
+            light = mix(1.0 - uAir.z, 1.0, day) * uTint * (1.0 - uRoom.x);
+            for (int i = 0; i < 12; i++) {
+                if (i >= uLamps)
+                    break;
+                float d = max(1.0 - length(uLampPos[i] - vWorld) / uLampEtc[i].x, 0.0);
+                light += uLampCol[i] * 0.7 * d * d;
+            }
+        }
+        oLit = vec4(min(c * light, vec3(0.94)) * uAir.x * a, a);
+        return;
+    }
     if (kind >= 11) {             // a shade on the ground
         float dark;
         if (kind == 12) {

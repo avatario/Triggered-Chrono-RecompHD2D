@@ -19,6 +19,8 @@ layout(location = 0) out vec4 oBg;   // rgb, a = disc
 layout(location = 1) out vec4 oFg;   // premultiplied rgb, a = coverage
 
 #ifdef LENS_PREP
+uniform float uInFocus;  // and that much more behind it
+uniform vec2 uFoot;      // the strip along the foot that is out of focus: how tall (1: the picture), how much
 uniform vec3 uLens;   // disc at 1 / z = 0, sharp about the focus, depth range over focus distance
 
 void main()
@@ -27,7 +29,12 @@ void main()
     planesLinear(vUV, s, b);
     float z = max(1.0 + (texture(uLitBack, vUV).a - 0.5) * uLens.z, 0.05);
     float c = 1.0 - 1.0 / z;
-    c = sign(c) * max(abs(c) - uLens.y, 0.0) * uLens.x;
+    c = max(c - uLens.y - uInFocus, 0.0) * uLens.x;
+    // (what is near: a strip along the picture's foot, always as tall, over
+    // the ground and whoever stands in it alike)
+    float foot = clamp((vUV.y - 1.0 + uFoot.x) / uFoot.x, 0.0, 1.0);
+    if (foot > 0.0)
+        c = max(c * (1.0 - foot), 0.0) - uFoot.y * uLens.x * foot * (2.0 - foot);
     if (matAt(vUV).r > 0.5)   // the interface is no part of the scene
         c = 0.0;
     oBg = vec4(min(s.rgb, vec3(4.0)), clamp(c, -1.0, 1.0));

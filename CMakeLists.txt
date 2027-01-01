@@ -270,7 +270,7 @@ if(SDL2_FOUND)
     # through SDL; shaders are embedded as strings at build time.
     set(CT_HD2D_SHADERS fullscreen.vert emit.frag light.frag upscale.frag coc.frag dofblur.frag
         bright.frag gauss.frag final.frag
-        scene3d.vert scene3d.frag scene3d_pic.frag ui3d.frag   # the 3D diorama (scene3d.h)
+        scene3d.vert scene3d.frag scene3d_pic.frag ui3d.frag back.frag below.frag   # the 3D diorama (scene3d.h)
         aoprep.frag ssao.frag rays.frag drops.vert drops.frag weather.vert weather.frag flash.frag sky.frag add.frag lens.frag aoblur.frag fsr_easu.frag)   # its ambient occlusion and FSR 1 upscale
     list(TRANSFORM CT_HD2D_SHADERS PREPEND ${CMAKE_SOURCE_DIR}/frontend/hd2d/shaders/)
     # AMD FidelityFX FSR 1 and CAS, ported to GLSL 3.30 / ES 3.00 (MIT).
@@ -297,7 +297,8 @@ if(SDL2_FOUND)
     endif()
     add_library(ct_hd2d STATIC frontend/hd2d/hd2d.c frontend/hd2d/scene3d.c
         frontend/hd2d/scene3d_world.c frontend/hd2d/scene3d_fx.c
-        frontend/hd2d/scene3d_life.c ${CT_HD2D_GEN})
+        frontend/hd2d/scene3d_life.c frontend/hd2d/scene3d_pits.c
+        frontend/hd2d/scene3d_ice.c frontend/hd2d/scene3d_bolt.c frontend/hd2d/scene3d_stage.c ${CT_HD2D_GEN})
     target_include_directories(ct_hd2d PUBLIC frontend PRIVATE ${CMAKE_BINARY_DIR}/hd2d_gen)
     target_link_libraries(ct_hd2d PUBLIC SDL2::SDL2 ct_runtime ct_input m)   # port: ct_input: osd_text.h
     target_compile_options(ct_hd2d PRIVATE ${CT_WARN} -Wno-overlength-strings)

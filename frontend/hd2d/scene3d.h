@@ -37,6 +37,7 @@
                                         object's own colors (part_pal), not a VRAM tile */
 #define S3D_SHINE       (1u << 28)   /* gives light: as bright as its colors in any dark */
 #define S3D_BODY        (1u << 29)   /* a fighter without the effect drawn into its picture, */
+#define S3D_HIT         (3u << 29)   /* (S3D_OBJ) struck: light bursts on it (neither of those two) */
 #define S3D_MIXED       (1u << 29)   /* (not S3D_OBJ) a front tile the back one may be added to (uMix) */
 #define S3D_EFFECT      (1u << 30)   /* and that effect alone (its colors from S3D_FX_COLOR) */
 #define S3D_BACK        (1u << 30)   /* (not S3D_OBJ) of the back layer */
@@ -95,6 +96,13 @@ void s3d_vista_view(const ct_scene *s, float cy, float at[3], float *tilt);
    their own bottom edge). Returns the number of quads. */
 /* How high the floor lies under object k, and at map px (x, y). */
 float s3d_ground(const ct_scene *s, int k);
+/* What there is to see of the place (the map, or its area): the box around
+   every tile of it that isn't black or the void, as far as they hang
+   together with what the console shows now, map px. side: where its left and
+   right side are painted from top to bottom right to the end of the map or
+   its area (no room with a wall there), so that it can go on
+   (-1: nowhere). 0: nothing yet. */
+int s3d_content(const ct_scene *s, int box[4], int side[2]);
 /* Who stands k-th in the last sprite mesh: its feet, half its width and its
    height, its part of the index list. 1: it is solid, 0: an effect or a
    light, -1: no more. */
@@ -259,6 +267,11 @@ enum { S3D_W_FLOOR, S3D_W_WATER, S3D_W_SHORE, S3D_W_FOREST, S3D_W_MOUNTAIN, S3D_
 int s3d_world_class(int x, int y);
 /* The ground's height (px) at world point (x, z), wrapping. */
 float s3d_world_height(float x, float z);
+/* Where lava shows on it, k from 0 until it returns 0: its middle (the copy
+   nearest to near_), how many cells of it. */
+#define S3D_MAX_VENTS 24
+int s3d_world_lava(float x, float z);   /* there, and all about it */
+int s3d_world_vent(int k, const float near_[3], float at[3], float *size);
 /* Its normals: w x h RGBA8 texels, one per tile corner (x, z) / 8,
    wrapping; rgb = normal * 0.5 + 0.5, a = 255. */
 const uint8_t *s3d_world_normals(int *w, int *h);
@@ -285,7 +298,7 @@ typedef struct {
 /* The outline of the k-th flyer (ct_scene.flyer) as last built: 64 x 64 of
    0 / 255 into out (rows stride apart), its middle at (32, 32), and where it
    is; returns 0 where there is none. */
-int s3d_flyer_form(int k, uint8_t *out, int stride, float at[3]);
+int s3d_flyer_form(int k, uint8_t *out, int stride, float at[4]);
 int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d_mesh *m);
 
 /* The same steadiness for a room's: moves the corners of the objects the
@@ -293,5 +306,8 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
    pixels and every sprite pixel is the same whole number of them, near or
    far. They stay in their upright planes, so what hides what is as it was. */
 void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m);
+/* Where the sprite pixel x right of and y above foot is for one who stands
+   there, near_ px nearer the camera; returns how large such a pixel is. */
+float s3d_sprite_place(const s3d_view *v, float stretch, const float foot[3], float x, float y, float near_, float out[3]);
 
 #endif

@@ -312,6 +312,10 @@ static ct_ui_tile *tile_at(int l, int x, int y)
     return &tl[at[l][y + M][x + M] - 1];
 }
 
+/* Pixels that are no interface (4 and up): a spell's, in the interface's layer; 2: nothing to be seen. */
+static const uint8_t *not_ui;
+void hdui_set_mask(const uint8_t *mask) { not_ui = mask; }
+
 static void gather(const sched_prov_px *prov)
 {
     memset(at, 0, sizeof at);
@@ -322,7 +326,7 @@ static void gather(const sched_prov_px *prov)
         for (int x = 0; x < W; x++) {
             const sched_prov_px *p = &prov[y * W + x];
             of_px[y * W + x] = 0;
-            if (!(p->flags & SCHED_PROV_BPP))
+            if (!(p->flags & SCHED_PROV_BPP) || (not_ui && (not_ui[y * W + x] >= 4 || not_ui[y * W + x] == 2)))
                 continue;
             int o = p->flags & SCHED_PROV_OBJ, last = o ? p->size - 1 : 7;
             int tx = x - (p->flags & SCHED_PROV_HFLIP ? last - p->u : p->u);
@@ -469,6 +473,25 @@ static color ink(const sched_vmem *m, const ct_ui_tile *t)
 
 static int is_digit(uint32_t c) { return c >= '0' && c <= '9'; }
 
+/* A number that ends at x1: its digits all as wide as each other, so that the
+   rows of a column stand exactly under one another. */
+static void draw_number(const uint32_t *s, int n, float x, float x1, float by, float cap, color c)
+{
+    for (int k = 0; k < n; k++)
+        if (!is_digit(s[k])) {
+            draw_text(s, n, x, x1, by, cap, c, 1);
+            return;
+        }
+    float wide = 0;
+    for (uint32_t d = '0'; d <= '9'; d++) {
+        float w = advance(d, 0, cap * (float)S) / (float)S;
+        wide = w > wide ? w : wide;
+    }
+    wide = wide > 8 ? 8 : wide;
+    for (int k = 0; k < n; k++)
+        draw_text(&s[k], 1, x1 - wide * (float)(n - k), x1 - wide * (float)(n - k - 1), by, cap, c, 2);
+}
+
 static int panel_of(const ct_ui_tile *t)
 {
     for (int k = n_panels - 1; k >= 0; k--)
@@ -500,7 +523,11 @@ static void draw_run(const ct_ui_tile *const *t, int n, color c)
     int grid = words >= 3 && singles == words;   /* a table of letters */
     for (int a = 0; a < n;) {
         int b = a;
-        while (b + 1 < n && t[b + 1]->x == t[b]->x + 8)
+        if (t[a]->ch == ' ') {   /* between two columns */
+            a++;
+            continue;
+        }
+        while (b + 1 < n && t[b + 1]->x == t[b]->x + 8 && !(t[b + 1]->ch == ' ' && is_digit(t[b]->ch)))
             b++;
         int num = 0;
         for (int k = a; k <= b; k++)
@@ -524,13 +551,15 @@ static void draw_run(const ct_ui_tile *const *t, int n, color c)
         float x0 = t[a]->x, x1 = t[b]->x + 8;
         /* Digits next to some in another color: each in its place. */
         const ct_ui_tile *l = tile_at(t[a]->layer, t[a]->x - 8, t[a]->y), *r = tile_at(t[b]->layer, t[b]->x + 8, t[b]->y);
-        if (num && ((l && l->kind == CT_UI_TEXT) || (r && r->kind == CT_UI_TEXT))) {
+        if (num && ((l && l->kind == CT_UI_TEXT && l->ch != ' ') || (r && r->kind == CT_UI_TEXT && r->ch != ' '))) {
             for (int k = a; k <= b; k++)
                 draw_text(&t[k]->ch, 1, (float)t[k]->x - 1, (float)t[k]->x + 9, (float)t[k]->y + 7, cap, c, 2);
         } else if (grid)
             draw_text(s, m, x0 - 2, x1 + 2, (float)t[a]->y + 7, 7.0f, c, 2);
+        else if (num)
+            draw_number(s, m, x0, x1, (float)t[a]->y + 7, cap, c);
         else
-            draw_text(s, m, x0, x1, (float)t[a]->y + 7, cap, c, num ? 1 : 0);
+            draw_text(s, m, x0, x1, (float)t[a]->y + 7, cap, c, 0);
         a = b + 1;
     }
 }
@@ -551,7 +580,17 @@ static void draw_fixed(const sched_vmem *m)
             int n = 0;
             for (q = t; q && q->kind == CT_UI_SMALL && n < 4; q = tile_at(t->layer, t->x + 8 * n, t->y))
                 s[n++] = q->ch;
-            draw_text(s, n, t->x, t->x + 8 * n, (float)t->y + 7.5f, 4.6f, (color){0.90f, 0.78f, 0.52f, 1}, 1);
+            /* Over a column of numbers it ends where they do. */
+            const ct_ui_tile *under = NULL;
+            for (int d = 5; d <= 12 && !under; d++)
+                for (int i = 0; i < n && !under; i++) {
+                    under = tile_at(t->layer, t->x + 8 * i, t->y + d);
+                    under = under && under->kind == CT_UI_TEXT && is_digit(under->ch) ? under : NULL;
+                }
+            float end = (float)(t->x + 8 * n);
+            for (q = under; q && q->kind == CT_UI_TEXT && is_digit(q->ch); q = tile_at(q->layer, q->x + 8, q->y))
+                end = (float)q->x + 8;
+            draw_text(s, n, end - (float)(8 * n), end, (float)t->y + 7.5f, 4.6f, (color){0.90f, 0.78f, 0.52f, 1}, 1);
             continue;
         }
         if (t->kind != CT_UI_TEXT)

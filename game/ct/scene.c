@@ -25,6 +25,7 @@ enum {
     L1_W = 0x0BCB, L1_H = 0x0BCD, L2_W = 0x0BCF, L2_H = 0x0BD1, L3_W = 0x0BD3, L3_H = 0x0BD5,
     L3_ON = 0x0BCA,              /* bit 0 */
     CAM_TX = 0x1D0A, CAM_TY = 0x1D0E,   /* camera left / top, 8 px units */
+    AREA = 0x1D1A,               /* the camera's limits, cells: left, right, top, bottom (inclusive) */
     BG1_HOFS = 0x1D87, BG1_VOFS = 0x1D89,
     GRID = 0x3000,               /* rows of 256: L1 +$00, L2 +$40, L3 +$80, props +$C0 */
     PROPS = 0x7000,              /* rows of 256: A +$00, B +$40, exits +$80, zones +$C0 */
@@ -199,6 +200,37 @@ static uint32_t life_of(int tileset)
     return tileset < 64 ? life[tileset] : 0;
 }
 
+/* Its chests: in each set of tiles that has them one metatile of the front
+   layer, closed, and the next one open. */
+static ct_scene_chest chests[CT_SCENE_MAX_CHESTS];
+static int n_chests;
+static void find_chests(const uint8_t *w, int tileset, unsigned mw, unsigned mh)
+{
+    static const struct { uint8_t set, seam, dark; uint16_t tile; } kinds[] = {
+        {0x02, 9, 5, 0x1FE}, {0x03, 8, 4, 0x1FE}, {0x04, 11, 5, 0x1FE}, {0x05, 9, 5, 0x1FE}, {0x06, 8, 5, 0x1FE},
+        {0x07, 9, 7, 0x1FE}, {0x08, 9, 5, 0x1FE}, {0x09, 9, 6, 0x1FE}, {0x0B, 10, 6, 0x1FE}, {0x0C, 8, 5, 0x1E0},
+        {0x0E, 10, 7, 0x1FE}, {0x12, 8, 7, 0x1FE}, {0x14, 9, 8, 0x1FE}, {0x16, 9, 8, 0x1FE}, {0x19, 11, 5, 0x1FE},
+        {0x21, 9, 4, 0x1FE}, {0x23, 10, 8, 0x1FE},
+    };
+    n_chests = 0;
+    for (unsigned k = 0; k < sizeof kinds / sizeof *kinds; k++) {
+        if (kinds[k].set != tileset)
+            continue;
+        for (unsigned y = 0; y < mh; y++)
+            for (unsigned x = 0; x < mw && n_chests < CT_SCENE_MAX_CHESTS; x++) {
+                unsigned m = metatile_at(w, 0, x, y);
+                if ((m & ~1u) != kinds[k].tile)
+                    continue;
+                ct_scene_chest *c = &chests[n_chests++];
+                *c = (ct_scene_chest){(int16_t)(16 * x), (int16_t)(16 * y), m & 1, kinds[k].seam, kinds[k].dark, {0}, {0}};
+                for (int q = 0; q < 4; q++) {
+                    c->pic[q] = (uint16_t)u16at(w, META12 + m * 8 + 2 * (unsigned)q);
+                    c->shut[q] = (uint16_t)u16at(w, META12 + (m & ~1u) * 8 + 2 * (unsigned)q);
+                }
+            }
+    }
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -207,10 +239,11 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
     int tileset = bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1];
     have_shapes = ct_shapes_of(tileset, 0) != NULL;
     find_lamps(w, tileset, mw, mh);
+    find_chests(w, tileset, mw, mh);
     for (unsigned y = 0; y < mh; y++)
         for (unsigned x = 0; x < mw; x++) {
             unsigned g = GRID + y * 256 + x, pb = w[g + 0xC0];
-            unsigned over = 0;
+            unsigned over = 0, goo = 0, hot = 0;
             for (int l = 0; l < CT_SCENE_LAYERS; l++) {
                 unsigned base;
                 if (l < 2)   /* L1, L2: 9-bit index, bit 8 in the property byte */
@@ -233,14 +266,17 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                     t[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = e;
                     if (l < 2 && (e & 0x2000))
                         over = 1;
+                    /* the factories' acid: four rows of four tiles */
+                    hot += tileset == 0x29 && (l == 1 ? (e >> 10 & 7) == 3 : l == 0 && metatile_at(w, 0, x, y) != 0 ? 16 : 0);   /* lava, bare */
+                    goo += l == 1 && tileset == 0x06 && (e & 0x30C) == 0x204 && (e >> 4 & 15) - 1u < 4;
                 }
             }
             unsigned cls = pb >> 2, a = w[PROPS + y * 256 + x], b = w[PROPS + 0x40 + y * 256 + x];
             ct_scene_cell *c = &cells[y * CT_SCENE_MAX_CELLS + x];
-            c->cls = cell_class(cls);
+            c->cls = hot == 4 ? CT_CELL_FLAT : cell_class(cls);
             c->raw = (uint8_t)cls;
             c->plane = b & 3;
-            c->flags = (over ? CT_CELL_OVERHEAD : 0) |
+            c->flags = (over ? CT_CELL_OVERHEAD : 0) | (goo > 1 ? CT_CELL_BUBBLES : 0) |
                        ((a & 0x10) || w[PROPS + 0x80 + y * 256 + x] != 0x80 ? CT_CELL_EVENT : 0);
         }
 }
@@ -412,6 +448,125 @@ static int piece_box(const ct_scene *out, int e, int *x, int *y)
     return *y < 224 && *x + size > 0 && (*x || *y) ? size : 0;
 }
 
+/* ---- what bursts, strikes and freezes (ct_scene.effect) ---- */
+unsigned ct_sprite_px(const ct_scene *s, const uint16_t *vram, int e, int u, int v, unsigned *word, unsigned *bit);
+static int piece_box(const ct_scene *out, int e, int *x, int *y);
+
+static void effect(ct_scene *out, int kind, int who, int x, int y, int x2, int y2)
+{
+    if (out->n_effects == sizeof out->effect / sizeof *out->effect)
+        return;
+    int k = out->n_effects++;
+    out->effect[k].kind = (uint8_t)kind, out->effect[k].who = (uint8_t)who;
+    out->effect[k].x = (int16_t)x, out->effect[k].y = (int16_t)y;
+    out->effect[k].x2 = (int16_t)x2, out->effect[k].y2 = (int16_t)y2;
+}
+static void no_effects(ct_scene *out)
+{
+    out->n_effects = 0;
+    memset(out->sprite_gone, 0, sizeof out->sprite_gone);
+}
+
+/* The tank on the prison's bridge: its bolts (behind what is in front) and
+   its explosions are objects with characters of their own. */
+static void field_effects(ct_scene *out)
+{
+    no_effects(out);
+    if (out->map_id != 0x01C || !out->oam)
+        return;
+    int big = 0;
+    for (int k = 1; k < out->n_objects; k++)
+        big = out->object[k].n_pieces > out->object[big].n_pieces ? k : big;
+    for (int k = 0; k < out->n_objects; k++) {
+        ct_scene_object *o = &out->object[k];
+        int own = o->n_pieces > 0, front = 0;
+        for (int j = 0; j < o->n_pieces; j++) {
+            unsigned w1 = out->oam[2 * o->piece[j] + 1];
+            own &= (w1 & 0x1FF) >= 0x180 && !(w1 >> 9 & 7);
+            front |= w1 >> 12 & 1;
+        }
+        if (!own)
+            continue;
+        for (int j = 0; j < o->n_pieces; j++)
+            out->sprite_gone[o->piece[j] / 32] |= 1u << (o->piece[j] % 32);
+        o->n_pieces = 0;
+        effect(out, front ? CT_EFFECT_BURST : CT_EFFECT_BOLTS, big, o->x - out->camera_x, o->y - out->camera_y - 9, 30, 0);
+    }
+}
+
+/* A sword that freezes and the crescent it leaves: told by their characters.
+   Their sprites, before anything else is made of them. */
+static int star_x, star_y, star_on, iced, iced_left;   /* iced: whose blade it is, + 1, for so many frames more */
+static void battle_effects(ct_scene *out)
+{
+    no_effects(out);
+    star_on = 0;
+    uint32_t h[2] = {2166136261u, 2166136261u};
+    for (int k = 0; k < 0x40; k++)
+        h[0] = (h[0] ^ out->vram[0xC00 + k]) * 16777619u, h[1] = (h[1] ^ out->vram[0xEA0 + k]) * 16777619u;
+    if (h[0] != 0x792885AEu || h[1] != 0xC0789847u) {
+        iced = 0;
+        return;
+    }
+    int box[2][4] = {{999, 999, -999, -999}, {999, 999, -999, -999}};
+    for (int e = 0; e < 128; e++) {
+        int x, y, size = piece_box(out, e, &x, &y);
+        unsigned w1 = out->oam[2 * e + 1], c = w1 & 0x1FF;
+        if (!size || w1 >> 9 & 7 || c < 0x0C0 || c >= 0x130)
+            continue;
+        int *b = box[(c & 15) < 8 && c < 0x110];
+        b[0] = x < b[0] ? x : b[0], b[1] = y < b[1] ? y : b[1];
+        b[2] = x + size > b[2] ? x + size : b[2], b[3] = y + size > b[3] ? y + size : b[3];
+        out->sprite_gone[e / 32] |= 1u << (e % 32);
+    }
+    if (box[0][2] > box[0][0]) {
+        star_on = 1, star_x = (box[0][0] + box[0][2]) / 2, star_y = (box[0][1] + box[0][3]) / 2;
+        effect(out, CT_EFFECT_FROST, 0xFF, star_x, star_y, 0, 0);
+    }
+    if (box[1][2] > box[1][0])
+        iced_left = iced ? 20 : 0, effect(out, CT_EFFECT_SWEEP, 0xFF, box[1][0], box[1][1], box[1][2], box[1][3]);
+}
+/* ... and whose blade it is: the longest thin thing in their picture. */
+static void iced_blade(ct_scene *out)
+{
+    iced_left -= iced_left > 0;
+    iced = iced_left ? iced : 0;
+    for (int k = 0; (star_on || iced) && k < 3; k++) {
+        const ct_scene_object *o = &out->object[k];
+        int best = 4, at[4] = {0}, mx = 0, my = 0, n = 0;
+        for (int j = 0; j < o->n_pieces; j++) {
+            int e = o->piece[j], x, y, run = 0, from[2] = {0, 0};
+            unsigned w, b;
+            if (piece_box(out, e, &x, &y) != 16)
+                continue;
+            mx += x + 8, my += y + 8, n++;
+            for (int v = 0; v < 16; v++) {
+                int c = 0, sum = 0;
+                for (int u = 0; u < 16; u++)
+                    if (ct_sprite_px(out, out->vram, e, u, v, &w, &b))
+                        c++, sum += u;
+                if (c < 1 || c > 5) {
+                    run = 0;
+                    continue;
+                }
+                if (!run++)
+                    from[0] = x + sum / c, from[1] = y + v;
+                if (run > best)
+                    best = run, at[0] = from[0], at[1] = from[1], at[2] = x + sum / c, at[3] = y + v;
+            }
+        }
+        if (!n || (iced ? iced != k + 1 : abs(mx / n - star_x) > 34 || abs(my / n - star_y) > 44))
+            continue;
+        iced_left = iced ? iced_left : 45;
+        iced = k + 1;
+        if (best < 6)
+            continue;
+        int a = abs(at[0] - mx / n) + abs(at[1] - my / n), b = abs(at[2] - mx / n) + abs(at[3] - my / n);
+        effect(out, CT_EFFECT_ICED, k, at[a < b ? 0 : 2], at[a < b ? 1 : 3], at[a < b ? 2 : 0], at[a < b ? 3 : 1]);
+        return;
+    }
+}
+
 static int battle_scene(const uint8_t *w, ct_scene *out)
 {
     if (!have_field || u16at(w, LOCATION) != field_scene.map_id || !out->oam)
@@ -426,6 +581,25 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     out->brightness = con.brightness;
     out->iris = 0;
     out->battle = 1;
+    /* The ice's picture is in VRAM from $5270; its blue fades when it goes. */
+    out->ice = 0;
+    if (out->vram && out->cgram) {
+        uint32_t h = 2166136261u;
+        for (int k = 0; k < 0x400; k++)
+            h = (h ^ out->vram[0x5270 + k]) * 16777619u;
+        if (h == 0xA2DC9DFAu)
+            out->ice = (out->cgram[25] >> 10 & 31) < 30 ? 2 : 1;
+    }
+    battle_effects(out);
+    /* (the flat shadow of one who leaps over an enemy is no shade on them) */
+    for (int e = 0; e < 128; e++) {
+        int x, y;
+        if ((out->oam[2 * e + 1] & 0xFFF) != 0x202 || !piece_box(out, e, &x, &y))
+            continue;
+        for (int k = 3; k < FIGHTERS; k++)
+            if (w[FIGHTER_Y + k] && abs(w[FIGHTER_X + k] - x - 8) < 40 && w[FIGHTER_Y + k] - y > 34 && w[FIGHTER_Y + k] - y < 100)
+                out->sprite_gone[e / 32] |= 1u << (e % 32);
+    }
     out->overlay_w = out->overlay_h = 0;   /* (its layer is the windows' now) */
     out->player = 0xFF;
     out->n_objects = FIGHTERS;
@@ -442,7 +616,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     /* Entries that touch, in the same colors, are one picture. */
     int group[128], bx[128], by[128], bs[128];
     for (int e = 0; e < 128; e++) {
-        bs[e] = piece_box(out, e, &bx[e], &by[e]);
+        bs[e] = out->sprite_gone[e / 32] >> (e % 32) & 1 ? 0 : piece_box(out, e, &bx[e], &by[e]);
         group[e] = e;
     }
     for (int moved = 1; moved;) {
@@ -461,14 +635,19 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     /* Each fighter's pictures keep to characters of its own: whose they are is
        learned where only one can be meant, and holds where two overlap. */
     static int8_t char_of[0x100];   /* fighter + 1 */
-    static int stood_[FIGHTERS];
+    static int stood_[FIGHTERS], under[FIGHTERS], since;   /* under: whom it is on top of, + 1 */
+    static uint8_t set_of[FIGHTERS];                       /* its own colors, + 1 */
     int fresh = !in_battle;
     for (int k = 0; k < FIGHTERS; k++) {
         fresh |= stood_[k] != on[k] && on[k];
         stood_[k] = on[k];
     }
-    if (fresh)
+    if (fresh) {
         memset(char_of, 0, sizeof char_of);
+        memset(under, 0, sizeof under);
+        memset(set_of, 0, sizeof set_of);
+        since = 0;
+    }
     in_battle = 1;
     for (int g = 0; g < 128; g++) {
         int x0 = 999, y0 = 999, x1 = -999, y1 = -999, whose[FIGHTERS], n = 0;
@@ -505,13 +684,46 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
            of colors), and the numbers and markers: things of their own, by
            whoever they are at, in their full colors. */
         int made = chr >= 0x100 && (pal == 0 || pal == 4);
+        /* A number belongs to whoever it is over, friend or enemy, however
+           tall: it rises and falls, so the column counts for most. */
+        if (made && chr >= 0x190) {
+            int best = 1 << 30;
+            n = 0;
+            for (int k = 0; k < FIGHTERS; k++) {
+                int dx = (x0 + x1) / 2 - fx[k], dy = y1 - fy[k];
+                int cost = 4 * dx * dx + (dy > 0 ? 9 : 1) * dy * dy;
+                if (on[k] && cost < best) {
+                    best = cost;
+                    whose[0] = k;
+                    n = 1;
+                }
+            }
+        }
         if (made && out->n_objects < CT_SCENE_MAX_OBJECTS) {
             ct_scene_object *o = &out->object[out->n_objects];
             o->x = out->camera_x + (x0 + x1) / 2;
             o->y = n ? out->object[whose[0]].y + 1 : out->camera_y + y1;
+            if (chr < 0x190) {
+                /* As deep as whoever it is at; between them, in between: so
+                   it ends up on the one it hits, and flies there smoothly. */
+                float sum = 0, at = 0;
+                for (int k = 0; k < FIGHTERS; k++) {
+                    if (!on[k])
+                        continue;
+                    float dx = (float)((x0 + x1) / 2 - fx[k]), cy = (float)(y0 + y1) / 2, top = (float)(fy[k] - 44);
+                    float dy = cy > (float)fy[k] ? cy - (float)fy[k] : cy < top ? 0.5f * (top - cy) : 0;
+                    float near_ = 1.0f / (dx * dx + dy * dy + 30.0f);
+                    near_ *= near_;
+                    sum += near_;
+                    at += near_ * (float)fy[k];
+                }
+                if (sum > 0)
+                    o->y = out->camera_y + (int)(at / sum + 0.5f) + 1;
+            }
             o->facing = 0xFF;
             o->fx = CT_FX_SHINE;
             o->lights = chr < 0x190;
+            o->top = chr >= 0x190;
             whose[0] = out->n_objects++;
             n = 1;
         }
@@ -539,7 +751,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             unsigned c = out->oam[2 * e + 1] & 0x1FF;
             int learned = c < 0x100 ? char_of[c] - 1 : -1;
             if (n == 1 && k < FIGHTERS && c < 0x100 && pal != 4 && !made)
-                char_of[c] = (int8_t)(k + 1);
+                char_of[c] = (int8_t)(k + 1), set_of[k] = (uint8_t)(pal + 1);
             else if ((n > 1 || pal == 4) && learned >= 0 && on[learned])
                 k = learned;
             ct_scene_object *o = &out->object[k];
@@ -553,9 +765,120 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         int flash = o->n_pieces > 0;
         for (int j = 0; j < o->n_pieces; j++)
             flash &= (out->oam[2 * o->piece[j] + 1] >> 9 & 7) == 4;
-        o->fx = flash ? CT_FX_SHINE : CT_FX_NONE;
+        o->fx = flash && !set_of[k] ? CT_FX_SHINE : CT_FX_NONE;
+        o->hit = flash ? set_of[k] : 0;
     }
+    /* A giant is two of them, one exactly over the other: as the fight begins
+       it shows who that is, and both stand where the lower one does. */
+    for (int k = 3; k < FIGHTERS && since < 60; k++)
+        for (int j = 3; j < FIGHTERS; j++) {
+            if (j == k || !on[j] || !on[k] || abs(fx[j] - fx[k]) > 4 || fy[j] <= fy[k] || fy[j] - fy[k] > 80)
+                continue;
+            int low = -999, high = 999;
+            for (int i = 0; i < out->object[k].n_pieces; i++) {
+                int e = out->object[k].piece[i];
+                low = by[e] + bs[e] > low ? by[e] + bs[e] : low;
+            }
+            for (int i = 0; i < out->object[j].n_pieces; i++)
+                high = by[out->object[j].piece[i]] < high ? by[out->object[j].piece[i]] : high;
+            if (low > -999 && high < 999 && low >= high - 2)
+                under[k] = j + 1;
+        }
+    since++;
+    for (int k = 3; k < FIGHTERS; k++)
+        if (under[k] && on[under[k] - 1] && abs(fx[under[k] - 1] - fx[k]) <= 8)
+            out->object[k].y = out->object[under[k] - 1].y;
+    iced_blade(out);
     return 0;
+}
+
+/* Where the camera is on the map. The console's counts round 2048 px: a
+   little above or left of the map is a big number there. And a map wraps,
+   so a view wholly beside it shows it again. */
+static int32_t on_map(int c, int view, int size)
+{
+    if (c >= 1536)
+        c -= 2048;
+    while (c + view <= 0)
+        c += size;
+    while (c >= size)
+        c -= size;
+    return c;
+}
+
+/* How many of a picture's h rows make up its pattern: it is often painted
+   only so far down, over and again, with nothing under it. */
+static int pattern_rows(const uint16_t *t, int w, int h)
+{
+    int end = h;
+    for (int plain = 1; end > 1 && plain;) {
+        const uint16_t *r = t + (end - 1) * CT_SCENE_STRIDE;
+        for (int x = 0; x < w; x++)
+            plain &= r[x] == t[(h - 1) * CT_SCENE_STRIDE];
+        end -= plain;
+    }
+    for (int p = 4; p < end; p++) {
+        int same = 1;
+        for (int y = 0; y + p < end && same; y++)
+            same = !memcmp(t + y * CT_SCENE_STRIDE, t + (y + p) * CT_SCENE_STRIDE, (size_t)w * sizeof *t);
+        if (same && end - p >= 4)   /* (enough of it seen twice) */
+            return p;
+    }
+    return end < h && end > 28 ? end : h;
+}
+
+/* The console's camera follows the front layer. Where that one moves while
+   the back one, as large as the map, stands still, it is no place but a thing
+   passing over it: the view stays with the back layer, and everyone with it. */
+static void loose_front(const uint8_t *w, ct_scene *out)
+{
+    static uint32_t map = ~0u;
+    static int16_t was[4];
+    static int off[2], never, runs;
+    int16_t now[4] = {(int16_t)u16at(w, BG1_HOFS), (int16_t)u16at(w, BG1_VOFS),
+                      (int16_t)u16at(w, 0x1D8B), (int16_t)u16at(w, 0x1D8D)};   /* (the back layer's) */
+    int d[4];
+    for (int k = 0; k < 4; k++)
+        d[k] = (int16_t)(now[k] - was[k]), was[k] = now[k];
+    out->front_loose = 0;
+    if (map != out->map_id || abs(d[0]) > 24 || abs(d[1]) > 24 || abs(d[2]) > 24 || abs(d[3]) > 24) {
+        never = map == out->map_id ? never : 0;
+        runs = map == out->map_id ? runs : 0;
+        map = out->map_id;
+        off[0] = off[1] = 0;
+        return;
+    }
+    /* The other way round: a back layer that runs by under a front one at
+       rest (but for some rocking) is what the place flies over (a picture
+       that repeats, 512 px at most). It stays that for as long as one is
+       here. */
+    if (abs(d[0]) < 2 && abs(d[1]) < 2 && abs(d[2]) + abs(d[3]) > 2)
+        runs += runs < 12;
+    else if ((d[0] || d[1]) && runs < 12)
+        runs = 0;
+    if (runs >= 12 && w[L2_W] <= 32 && w[L2_H] <= 32 && !out->vista && out->layer[1].present && !out->back_tiles) {
+        out->back_tiles = out->layer[1].tiles;
+        out->back_w = (uint16_t)(2 * w[L2_W]);
+        out->back_h = (uint16_t)pattern_rows(out->back_tiles, 2 * w[L2_W], 2 * w[L2_H]);
+        out->back_chr = out->layer[1].chr_base;
+        out->layer[1].present = 0;
+    }
+    if (w[L2_W] != w[L1_W] || w[L2_H] != w[L1_H] || out->vista || never || runs >= 12)
+        return;
+    if (!d[2] && !d[3])
+        off[0] -= d[0], off[1] -= d[1];
+    else if (d[2] != d[0] || d[3] != d[1]) {   /* each at its own speed: far and near */
+        never = 1;
+        return;
+    }
+    if (!off[0] && !off[1])
+        return;
+    out->front_loose = 1;
+    out->layer[0].present = 0;
+    out->camera_x += off[0];
+    out->camera_y += off[1];
+    for (int k = 0; k < out->n_objects; k++)
+        out->object[k].x += off[0], out->object[k].y += off[1];
 }
 
 /* The castle under the moon ($0A5), from its gate to the statue on its top. */
@@ -578,10 +901,34 @@ static const ct_scene_solid night_parts[] = {
 static const ct_scene_vista night_castle = {
     128, 487, 616, 32, 264, 112, sizeof night_parts / sizeof *night_parts, night_parts};
 
+/* The lights put there by hand (lights.inc), a map's all in a row. */
+static const ct_scene_light lights[] = {
+#include "lights.inc"
+};
+static void lights_of(ct_scene *out)
+{
+    out->n_lights = 0;
+    out->light = NULL;
+    out->dim = 0;
+    for (unsigned k = 0; k < sizeof lights / sizeof *lights; k++) {
+        if (lights[k].map != out->map_id)
+            continue;
+        if (!lights[k].reach) {   /* how dark the place is */
+            out->dim = lights[k].amt;
+            continue;
+        }
+        out->light = out->light ? out->light : &lights[k];
+        out->n_lights++;
+    }
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
     out->mode = CT_SCENE_OTHER;
+    /* The machine in space: a picture of its own, told by its tilemap (the
+       title and the race go by the same place's number). */
+    out->fill_view = out->vram && (uint32_t)fnv(0xCBF29CE484222325ull, (const uint8_t *)(out->vram + 0x6800), 512) == 0x374D41B9u;
     n_slots = 0;
     if (!memcmp(w + NMI_VECTOR, battle_nmi, sizeof battle_nmi))
         return battle_scene(w, out);
@@ -630,11 +977,41 @@ int ct_game_scene(ct_scene *out)
         out->life = CT_LIFE_FIREFLIES;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
+    out->front = ts == 0x1C;
+    lights_of(out);
+    out->sky_art = 0;
+    out->flying = ts == 0x1A || ts == 0x22 || ts == 0x2A;
+    out->n_chests = (uint8_t)n_chests;
+    memcpy(out->chest, chests, sizeof chests);
+    static const int16_t court_light[4] = {128, 96, 128, 262};
+    if (out->front)
+        memcpy(out->window, court_light, sizeof court_light);
+    else
+        memset(out->window, 0, sizeof out->window);
+    out->ice = 0;
+    /* The great flying machine, with nobody on it: the whole of it. */
+    out->afar = out->south = 0;
+    if (out->map_id == 0x16E) {
+        int any = 0;
+        for (int k = 0; k < out->n_objects; k++)
+            any |= out->object[k].n_pieces > 0;
+        if (!any)
+            out->afar = 16, out->south = -15;
+    }
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
+    out->lava = ts == 0x29;
+    const uint8_t *ar = w + AREA;
+    memset(out->area, 0, sizeof out->area);
+    if (ar[1] >= ar[0] + 15 && ar[3] >= ar[2] + 11 && ar[0] < mw && ar[2] < mh) {
+        out->area[0] = (int16_t)(ar[0] * 16);
+        out->area[1] = (int16_t)(ar[2] * 16);
+        out->area[2] = (int16_t)((ar[1] < mw ? ar[1] + 1u : mw) * 16);
+        out->area[3] = (int16_t)((ar[3] < mh ? ar[3] + 1u : mh) * 16);
+    }
     out->water = ts == 0x0E ? 2 : memchr(wet, ts, sizeof wet) != NULL;
-    out->camera_x = w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7);
-    out->camera_y = w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7);
+    out->camera_x = on_map(w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7), 256, (int)mw * 16);
+    out->camera_y = on_map(w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7), 224, (int)mh * 16);
     for (int l = 0; l < CT_SCENE_LAYERS; l++) {
         out->layer[l] = (ct_scene_layer){
             .present = l < 2 || (w[L3_ON] & 1),
@@ -644,6 +1021,15 @@ int ct_game_scene(ct_scene *out)
             .tiles = tiles[l],
             .shapes = l < 2 && have_shapes ? shapes[l] : NULL,
         };
+    }
+    /* A back layer of 256 x 256 px under a larger place, or under one that
+       moves on its own. (Not the castle under the moon: night_castle.) */
+    out->back_tiles = NULL;
+    if (out->layer[1].present && !out->vista && w[L2_W] == 16 && w[L2_H] == 16 && (mw > 16 || mh > 16)) {
+        out->back_tiles = out->layer[1].tiles;
+        out->back_w = out->back_h = 32;
+        out->back_chr = out->layer[1].chr_base;
+        out->layer[1].present = 0;
     }
     out->cells = cells;
     /* The third layer: fog, light, water in front. As large as the map it
@@ -704,6 +1090,8 @@ int ct_game_scene(ct_scene *out)
     if (out->oam)
         join_pieces(out);
     whole_objects(w, out);
+    loose_front(w, out);
+    field_effects(out);
     field_scene = *out;
     have_field = 1;
     return 0;

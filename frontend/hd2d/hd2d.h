@@ -56,7 +56,19 @@ void hd2d_set_wildlife(int on);
 /* The next frame's text and menu boxes, SCHED_WIDTH x SCHED_HEIGHT, 1: a
    pixel of one (NULL: none known). They are drawn over the finished
    picture as the console drew them, sharp and unlit. Not copied. */
+/* What the next pictures show past their sides (sched_sides); NULL: nothing known. */
+void hd2d_set_sides(const uint8_t *px);
+/* They show one thing that ends at their sides (ct_scene.fill_view): made wider in a wide view. */
+void hd2d_set_fills(int on);
+/* A wipe over the next pictures (sched_wipe); NULL: none. */
+void hd2d_set_wipe(const int16_t (*rows)[2]);
+/* The object ice is around (ct_scene.ice), -1: none. */
+void hd2d_set_ice(int who);
 void hd2d_set_boxes(const uint8_t *mask);
+/* The thing the boxes mark with this number (4 and up), whole: BGRA, twice
+   the screen's width and height, the screen in its middle; NULL: as it is on
+   the screen. */
+void hd2d_set_picture(const uint32_t *px, int part);
 /* port: the picture given has no interface: the overlay
    (hd2d_set_text_overlay) draws it. 0: it has; 1: windows over the scene;
    2: a whole page (the last scene shows dimly behind it). */

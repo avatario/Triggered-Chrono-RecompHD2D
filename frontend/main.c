@@ -719,6 +719,154 @@ static void present_plain(const uint8_t *bgrx)
     SDL_RenderPresent(ren);
 }
 
+static const uint8_t *boxes_now(void);
+
+/* A spell may fill the screen with a picture on BG3, in front of everything
+   (a giant beast), and its eyes are sprites: these go with it, flat on the
+   screen, not out in the scene. A sprite is one of them where its rows lie
+   between pixels of that picture, or of a window (a cursor). */
+static uint8_t flat_px[SCHED_WIDTH * SCHED_HEIGHT];
+static int n_flat_px;
+static void find_flat_sprites(ct_scene *sc)
+{
+    const sched_prov_px *q = sched_prov();
+    int all[128] = {0}, in[128] = {0};
+    n_flat_px = 0;
+    memset(sc->sprite_off, 0, sizeof sc->sprite_off);
+    if (!q)
+        return;
+#define ON_TOP(p) (((p).layer & 7) == 2 && (p).layer >> 4 == 15)
+    for (int y = 0; y < SCHED_HEIGHT; y++) {
+        const sched_prov_px *r = q + y * SCHED_WIDTH;
+        for (int x = 0; x < SCHED_WIDTH;) {
+            int x0 = x;
+            while (x < SCHED_WIDTH && r[x].flags & SCHED_PROV_OBJ)
+                x++;
+            if (x == x0) {
+                x++;
+                continue;
+            }
+            int left = x0 > 0 ? ON_TOP(r[x0 - 1]) : -1, right = x < SCHED_WIDTH ? ON_TOP(r[x]) : -1;
+            int inside = left && right && left + right > -2;
+            for (int k = x0; k < x; k++)
+                all[r[k].index & 127]++, in[r[k].index & 127] += inside;
+        }
+    }
+#undef ON_TOP
+    int any = 0;
+    for (int e = 0; e < 128; e++)
+        if (all[e] >= 6 && in[e] * 4 >= all[e] * 3 && !(sc->sprite_gone[e / 32] >> (e % 32) & 1)) {
+            sc->sprite_off[e / 32] |= 1u << (e % 32);
+            any = 1;
+        }
+    if (!any)
+        return;
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+        int e = q[k].index & 127;
+        n_flat_px += flat_px[k] = q[k].flags & SCHED_PROV_OBJ && sc->sprite_off[e / 32] >> (e % 32) & 1;
+    }
+}
+
+static int backdrop_sure;   /* most of what is on the screen of it agrees */
+
+/* Where a back layer with a scroll of its own is: what most of its pixels on
+   the screen say (each tile at every place the layer has it). */
+static void find_backdrop(ct_scene *sc)
+{
+    static uint16_t votes[512][512];
+    static int last[2];
+    const sched_prov_px *q = sched_prov();
+    backdrop_sure = 0;
+    if (!sc->back_tiles || !q)
+        return;
+    memset(votes, 0, sizeof votes);
+    int most = 0, n = 0, w = 8 * sc->back_w, h = 8 * sc->back_h;
+    for (int y = 2; y < SCHED_HEIGHT && w <= 512 && h <= 512; y += 7)
+        for (int x = 1; x < SCHED_WIDTH; x += 5) {
+            const sched_prov_px *p = &q[y * SCHED_WIDTH + x];
+            if ((p->layer & 7) != 1 || !(p->flags & SCHED_PROV_BPP) || p->flags & SCHED_PROV_OBJ)
+                continue;
+            int at[16], m = 0;
+            for (int t = 0; t < sc->back_w * sc->back_h && m < 16; t++) {
+                int e = sc->back_tiles[t / sc->back_w * CT_SCENE_STRIDE + t % sc->back_w];
+                if (((sc->back_chr + (e & 0x3FF) * 16) & 0x7FFF) == (p->chr & 0x7FF0) &&
+                    !(e >> 14 & 1) == !(p->flags & SCHED_PROV_HFLIP) && !(e >> 15 & 1) == !(p->flags & SCHED_PROV_VFLIP))
+                    at[m++] = t;
+            }
+            n += m > 0 && m < 16;
+            for (int j = 0; j < m && m < 16; j++) {   /* (one used all over tells nothing) */
+                int px = at[j] % sc->back_w * 8 + (p->flags & SCHED_PROV_HFLIP ? 7 - p->u : p->u);
+                int py = at[j] / sc->back_w * 8 + (p->flags & SCHED_PROV_VFLIP ? 7 - p->v : p->v);
+                int ox = ((px - x) % w + w) % w, oy = ((py - y) % h + h) % h;
+                if (++votes[oy][ox] > most) {
+                    most = votes[oy][ox];
+                    last[0] = ox;
+                    last[1] = oy;
+                }
+            }
+        }
+    backdrop_sure = n > 20 && most * 3 >= n;
+    static uint32_t map = ~0u;
+    static int at[2], moved;
+    if (map != sc->map_id)
+        map = sc->map_id, moved = 0, at[0] = -1;
+    if (backdrop_sure) {
+        moved |= at[0] >= 0 && (at[0] != last[0] || at[1] != last[1]);
+        at[0] = last[0], at[1] = last[1];
+    }
+    sc->back_still = !moved;
+    sc->back_x = last[0];
+    sc->back_y = last[1];
+}
+
+/* A map just loaded may not be on the screen yet: the console still shows
+   the last one, from tiles that are already being replaced. Whether the
+   picture is made of the scene's own tiles; once it was, it stays true. */
+static int scene_shown(const ct_scene *sc)
+{
+    static uint32_t map = ~0u, gen;
+    static int seen, waited, still;
+    const sched_prov_px *q = sched_prov();
+    if (sc->battle) {
+        map = ~0u;   /* (after it its map is put back bit by bit) */
+        return 1;
+    }
+    /* Nothing at all on the screen (every layer off): a black picture. */
+    int drawn = !q;
+    for (int k = 0; q && k < SCHED_WIDTH * SCHED_HEIGHT && !drawn; k += 37)
+        drawn = q[k].flags != 0;
+    if (!drawn)
+        return 0;
+    if (sc->mode != CT_SCENE_FIELD) {
+        map = ~0u;
+        return 1;
+    }
+    if (sc->map_id != map) {
+        map = sc->map_id;
+        seen = waited = still = 0;
+    }
+    still = sc->map_generation == gen ? still + 1 : 0;
+    gen = sc->map_generation;
+    if (seen || !q || ++waited > 150)
+        return 1;
+    int n = 0, same = 0;
+    for (int y = 4; y < SCHED_HEIGHT; y += 9)
+        for (int x = 3; x < SCHED_WIDTH; x += 7) {
+            const sched_prov_px *p = &q[y * SCHED_WIDTH + x];
+            int l = p->layer & 7, tx = (x + sc->camera_x) >> 3, ty = (y + sc->camera_y) >> 3;
+            if (l > 1 || !(p->flags & SCHED_PROV_BPP) || !sc->layer[l].present || !sc->layer[l].tiles ||
+                tx < 0 || ty < 0 || tx >= 2 * sc->map_w || ty >= 2 * sc->map_h || p->chr >> 8 == 0x1F)
+                continue;
+            n++;
+            same += (p->chr >> 4) == ((sc->layer[l].chr_base + (sc->layer[l].tiles[ty * CT_SCENE_STRIDE + tx] & 0x3FF) * 16) >> 4 & 0x7FF);
+        }
+    if (backdrop_sure)
+        return seen = 1;
+    /* (Or near enough, where nothing is being loaded any more.) */
+    seen = n < 20 ? still > 1 : same * 5 >= n * 4 || (still > 12 && same * 3 >= n);
+    return seen;
+}
+
 /* port: the scene the 3D diorama look draws (module.h), captured once per
    frame edge and only while the look uses it. */
 static const ct_scene *scene_capture_now(void)
@@ -730,19 +878,66 @@ static const ct_scene *scene_capture_now(void)
     if (sched_frame_count() != at) {
         at = sched_frame_count();
         ct_scene_capture(&sc);
+        /* Between a fight and the place it was in the game describes nothing
+           for a moment, its picture still that of the fight: so is this. */
+        static ct_scene fight;
+        static long fight_at = -1000;
+        static uint32_t gen;
+        static int calm, fight_back[2];   /* (and where its backdrop was) */
+        calm = sc.map_generation == gen ? calm + 1 : 0;   /* (its map is put back bit by bit) */
+        gen = sc.map_generation;
+        if (sc.mode == CT_SCENE_FIELD && sc.battle)
+        {
+            /* (with what it is drawn from: that is loaded over at once) */
+            static uint16_t vram[0x8000], cgram[256], oam[0x110];
+            fight = sc, fight_at = at;
+            if (sc.vram)
+                fight.vram = memcpy(vram, sc.vram, sizeof vram);
+            if (sc.cgram)
+                fight.cgram = memcpy(cgram, sc.cgram, sizeof cgram);
+            if (sc.oam)
+                fight.oam = memcpy(oam, sc.oam, sizeof oam);
+            static uint16_t tiles[3][CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+            for (int l = 0; l < 3; l++) {
+                if (!sc.layer[l].tiles)
+                    continue;
+                memcpy(tiles[l], sc.layer[l].tiles, sizeof tiles[l]);
+                if (sc.back_tiles == sc.layer[l].tiles)
+                    fight.back_tiles = tiles[l];
+                fight.layer[l].tiles = tiles[l];
+            }
+        }
+        else if (at - fight_at < 45 && (sc.mode == CT_SCENE_OTHER ||
+                                        (sc.mode == CT_SCENE_FIELD && sc.map_id == fight.map_id && calm < 4)))
+            sc = fight;
+        else
+            fight_at = -1000;
+        if (sc.mode == CT_SCENE_FIELD && at - fight_at < 45 && fight_at != at)
+            sc.back_x = fight_back[0], sc.back_y = fight_back[1], backdrop_sure = 1, n_flat_px = 0;
+        else if (sc.mode == CT_SCENE_FIELD)
+            find_flat_sprites(&sc), find_backdrop(&sc), fight_back[0] = sc.back_x, fight_back[1] = sc.back_y;
+        else
+            n_flat_px = 0;
     }
     return &sc;
 }
 
 static const ct_scene *scene_now(void)
 {
-    return hd2d_wants_scene() ? scene_capture_now() : NULL;
+    static long at = -1;
+    static int shown;
+    const ct_scene *sc = hd2d_wants_scene() ? scene_capture_now() : NULL;
+    if (sc && sched_frame_count() != at) {
+        at = sched_frame_count();
+        shown = scene_shown(sc);
+    }
+    return sc && shown ? sc : NULL;
 }
 
 /* The text and menu boxes on the screen, for hd2d_set_boxes: the game
    draws every window (dialogue, battle, shops) on BG1 with the 16 x 16
    tiles it keeps at VRAM words $1F00-$1FFF. */
-static const uint8_t *boxes_now(void)
+static const uint8_t *boxes_found(void)
 {
     static uint8_t mask[SCHED_WIDTH * SCHED_HEIGHT];
     const sched_prov_px *q = sched_prov();
@@ -770,8 +965,22 @@ static const uint8_t *boxes_now(void)
                     used[((sc->layer[2].chr_base >> 3) +
                           (sc->layer[2].tiles[y * CT_SCENE_STRIDE + x] & 0x3FF)) & 0xFFF] = 1;
         }
-        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
-            fog += is_fog[k] = (q[k].layer & 7) == 2 && used[q[k].chr >> 3 & 0xFFF];
+        /* (Rolling credits are written with the same tiles the fog had: it is
+           the fog only where the map has that very tile, or right beside it.) */
+        int ow = sc->overlay_w, oh = sc->overlay_h;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+            is_fog[k] = 0;
+            if ((q[k].layer & 7) != 2 || !used[q[k].chr >> 3 & 0xFFF])
+                continue;
+            int tx = (k % SCHED_WIDTH + sc->overlay_x) >> 3, ty = (k / SCHED_WIDTH + sc->overlay_y) >> 3;
+            static const int8_t near_[9][2] = {{0, 0}, {0, 1}, {0, -1}, {1, 0}, {-1, 0}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+            for (int j = 0; j < 9 && !is_fog[k]; j++) {
+                int x = (((tx + near_[j][0]) % ow) + ow) % ow, y = (((ty + near_[j][1]) % oh) + oh) % oh;
+                is_fog[k] = (((sc->layer[2].chr_base >> 3) + (sc->layer[2].tiles[y * CT_SCENE_STRIDE + x] & 0x3FF)) & 0xFFF) ==
+                            (q[k].chr >> 3 & 0xFFF);
+            }
+            fog += is_fog[k];
+        }
     }
     if (n < 256 && fog) {
         for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
@@ -828,6 +1037,280 @@ static const uint8_t *boxes_now(void)
     return mask;
 }
 
+/* Whom each part of a spell (the pixels marked 4) is on: every patch of it
+   belongs to the fighter it covers or is over. One as large as the screen
+   stays in one piece, for as long as it lasts. */
+static void aim_spell(const ct_scene *sc, uint8_t *mask)
+{
+    enum { C = 8, CW = SCHED_WIDTH / C, CH = (SCHED_HEIGHT + C - 1) / C };
+    static long large_at = -1000;
+    int16_t box[CH][CW][4];
+    uint8_t what[CH][CW] = {0};   /* 1: some of it, 2: seen */
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+        if (mask[k] != 4)
+            continue;
+        int x = k % SCHED_WIDTH, y = k / SCHED_WIDTH;
+        int16_t *b = box[y / C][x / C];
+        if (!what[y / C][x / C]) {
+            what[y / C][x / C] = 1;
+            b[0] = b[2] = (int16_t)x, b[1] = b[3] = (int16_t)y;
+        }
+        b[0] = b[0] < x ? b[0] : (int16_t)x, b[2] = b[2] > x ? b[2] : (int16_t)x;
+        b[3] = (int16_t)y;
+    }
+    for (int s = 0; s < CH * CW; s++) {
+        static int todo[CH * CW];
+        if (what[s / CW][s % CW] != 1)
+            continue;
+        int n = 0, x0 = 999, y0 = 999, x1 = -1, y1 = -1;
+        todo[n++] = s;
+        what[s / CW][s % CW] = 2;
+        for (int i = 0; i < n; i++) {
+            int cx = todo[i] % CW, cy = todo[i] / CW;
+            const int16_t *b = box[cy][cx];
+            x0 = b[0] < x0 ? b[0] : x0, y0 = b[1] < y0 ? b[1] : y0;
+            x1 = b[2] > x1 ? b[2] : x1, y1 = b[3] > y1 ? b[3] : y1;
+            for (int j = 0; j < 9; j++) {
+                int X = cx + j % 3 - 1, Y = cy + j / 3 - 1;
+                if (X >= 0 && Y >= 0 && X < CW && Y < CH && what[Y][X] == 1) {
+                    what[Y][X] = 2;
+                    todo[n++] = Y * CW + X;
+                }
+            }
+        }
+        int whose = 15;
+        long now = sched_frame_count();
+        if (x1 - x0 > 130 || now - large_at < 6) {
+            large_at = now;
+        } else {
+            int best = 1 << 30;
+            for (int k = 0; k < 11 && k < sc->n_objects; k++) {
+                const ct_scene_object *o = &sc->object[k];
+                if (!o->n_pieces)
+                    continue;
+                int fx = o->x - sc->camera_x, fy = o->y - sc->camera_y, dx = (x0 + x1) / 2 - fx, dy = y1 - fy;
+                int cost = 4 * dx * dx + dy * dy;
+                if (cost < best)
+                    best = cost, whose = 4 + k;
+            }
+        }
+        for (int i = 0; i < n; i++)
+            for (int y = todo[i] / CW * C; y < todo[i] / CW * C + C && y < SCHED_HEIGHT; y++)
+                for (int x = todo[i] % CW * C; x < todo[i] % CW * C + C; x++)
+                    if (mask[y * SCHED_WIDTH + x] == 4)
+                        mask[y * SCHED_WIDTH + x] = (uint8_t)(128 + whose);   /* (not to be taken up again) */
+    }
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        mask[k] &= 127;
+}
+
+/* A thing painted on BG3 in front of it all (a spell, trees before the lens)
+   as the one whole picture it is, from its own tiles: with what the console's
+   screen cuts off or a window covers, and the sprites that are part of it
+   (a beast's eyes). mark: 1 for its pixels on the screen. BGRX (alpha: there),
+   PIC_W x PIC_H, the screen in its middle; only what hangs together with what
+   shows. NULL: its tiles aren't found (or bend from line to line). */
+enum { PIC_W = 2 * SCHED_WIDTH, PIC_H = 2 * SCHED_HEIGHT };
+static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, int below)
+{
+    enum { W = SCHED_WIDTH, H = SCHED_HEIGHT, X0 = W / 2, Y0 = H / 2 };
+    static uint32_t out[PIC_H][PIC_W], line[H][32];
+    static uint8_t have[H][32], cell[PIC_H / 8][PIC_W / 8];   /* 1: something, 2: and part of it */
+    static uint16_t votes[512][512];
+    static int base = -1, big, chars, todo[PIC_H / 8 * PIC_W / 8];
+    static long failed = -100;
+    const sched_prov_px *q = sched_prov();
+    const uint32_t *fb = (const uint32_t *)sched_frame();
+    const sched_vmem *mem = sched_prov_mem();   /* (as it was for this very picture) */
+    const uint16_t *vram = mem ? mem->vram : sc->vram;
+    int n = 0, pick[96], picks = 0;
+    if (!q || !fb || !vram)
+        return NULL;
+    memset(have, 0, sizeof have);
+#define ON_BG3(p) (((p)->layer & 7) == 2 && !((p)->flags & SCHED_PROV_OBJ) && (p)->flags & SCHED_PROV_BPP && (p)->cidx < 32)
+    for (int k = 0; k < W * H; k++) {
+        if (!mark[k] || !ON_BG3(&q[k]))
+            continue;
+        n++;
+        line[k / W][q[k].cidx] = fb[k];
+        have[k / W][q[k].cidx] = 1;
+    }
+    if (n < 200)
+        return NULL;
+    for (int k = 0, i = 0, every = n / 90 + 1; k < W * H && picks < 96; k++)
+        if (mark[k] && ON_BG3(&q[k]) && i++ % every == every / 2)
+            pick[picks++] = k;
+    /* Where its tilemap is, of tiles 8 or 16 px large, and where that is on
+       the screen: as most of its pixels say. */
+    int best = 0, at[2] = {0, 0}, known = base >= 0;
+    for (int pass = !known; pass < 2 && best * 4 < picks * 3; pass++) {
+        if (pass && sched_frame_count() - failed < 12 && sched_frame_count() >= failed)
+            break;
+        for (int c = pass ? 0 : 2 * base + big; c < 64; c++) {
+            int b = c >> 1, B = c & 1, size = 8 << B, most = 0, m[3] = {0, 0, 0}, mh = B ? 511 : 255;
+            memset(votes, 0, sizeof votes);
+            for (int i = 0; i < picks; i++) {
+                int k = pick[i], hf = !!(q[k].flags & SCHED_PROV_HFLIP), vf = !!(q[k].flags & SCHED_PROV_VFLIP);
+                const sched_prov_px *p = &q[k];
+                for (int t = 0; t < (B ? 1024 : 2048); t++) {
+                    int e = vram[(b * 1024 + t) & 0x7FFF], d = ((p->chr >> 3) - e) & 0x1FF;
+                    if ((e >> 14 & 1) != hf || (e >> 15 & 1) != vf || (B ? d & ~0x11 : d))
+                        continue;
+                    int u = p->u + 8 * (d & 1), v = p->v + 8 * (d >> 4 & 1), tx = (t & 31) + (t >> 10) * 32, ty = t >> 5 & 31;
+                    int x = (tx * size + (hf ? size - 1 - u : u) - k % W) & 511, y = (ty * size + (vf ? size - 1 - v : v) - k / W) & mh;
+                    if (++votes[y][x] > most)
+                        most = votes[y][x], m[0] = x, m[1] = y, m[2] = ((p->chr >> 3) - (e & 0x3FF) - d) * 8 & 0x7000;
+                }
+            }
+            if (most > best)
+                best = most, base = b, big = B, at[0] = m[0], at[1] = m[1], chars = m[2];
+            if (!pass)
+                break;
+        }
+    }
+    if (best * 4 < picks * 3) {
+        if (sched_frame_count() - failed >= 12 || sched_frame_count() < failed)
+            failed = sched_frame_count();
+        base = -1;
+        return NULL;
+    }
+    memset(out, 0, sizeof out);
+    memset(cell, 0, sizeof cell);
+    int y_end = below < Y0 ? H + below : H + Y0, todos = 0;
+    for (int y = -Y0; y < y_end; y++)
+        for (int x = -X0; x < W + X0; x++) {
+            int in = x >= 0 && y >= 0 && x < W && y < H, k = in ? y * W + x : 0;
+            uint32_t *o = &out[y + Y0][x + X0];
+            uint8_t *c8 = &cell[(y + Y0) / 8][(x + X0) / 8];
+            if (in && mark[k]) {
+                *o = fb[k] | 0xFF000000u;
+                if (*c8 != 2)
+                    todo[todos++] = (y + Y0) / 8 * (PIC_W / 8) + (x + X0) / 8;
+                *c8 = 2;
+                continue;
+            }
+            int X = (x + at[0]) & 511, Y = (y + at[1]) & (big ? 511 : 255), size = 8 << big, tx = X / size, ty = Y / size;
+            int e = vram[(base * 1024 + ty * 32 + (tx & 31) + (tx >> 5) * 1024) & 0x7FFF];
+            int u = e & 0x4000 ? size - 1 - X % size : X % size, v = e & 0x8000 ? size - 1 - Y % size : Y % size;
+            int chr = (e & 0x3FF) + (u >> 3) + (v >> 3) * 16;
+            unsigned w = vram[(chars + chr * 8 + (v & 7)) & 0x7FFF] >> (7 - (u & 7));
+            int c = (int)((w & 1) | (w >> 8 & 1) << 1), i = (e >> 10 & 7) * 4 + c;
+            if (!c)
+                continue;
+            for (int d = 0; d < 2 * H; d++) {   /* (a line that shows none of it: the nearest that does) */
+                int l = y + (d & 1 ? -(d + 1) / 2 : d / 2);
+                if (l < 0 || l >= H || !have[l][i])
+                    continue;
+                *o = line[l][i] | 0xFF000000u;
+                *c8 = *c8 ? *c8 : 1;
+                break;
+            }
+        }
+    for (int i = 0; i < todos; i++)
+        for (int j = 0; j < 9; j++) {
+            int x = todo[i] % (PIC_W / 8) + j % 3 - 1, y = todo[i] / (PIC_W / 8) + j / 3 - 1;
+            if (x >= 0 && y >= 0 && x < PIC_W / 8 && y < PIC_H / 8 && cell[y][x] == 1) {
+                cell[y][x] = 2;
+                todo[todos++] = y * (PIC_W / 8) + x;
+            }
+        }
+    for (int y = 0; y < PIC_H; y++)
+        for (int x = 0; x < PIC_W; x++)
+            if (cell[y / 8][x / 8] != 2)
+                out[y][x] = 0;
+    /* Its sprites, whole. */
+    for (int e = 127; e >= 0 && sc->oam && sc->cgram; e--) {
+        if (!(sc->sprite_off[e / 32] >> (e % 32) & 1))
+            continue;
+        unsigned w0 = sc->oam[2 * e], w1 = sc->oam[2 * e + 1], hi = sc->oam[0x100 + e / 8] >> (2 * (e % 8));
+        int size = sc->obj_size[hi >> 1 & 1], sx = (int)(w0 & 0xFF) - (hi & 1 ? 256 : 0), sy = (int)(w0 >> 8);
+        sy = sy >= 224 ? sy - 256 : sy;
+        for (int v = 0; v < size; v++)
+            for (int u = 0; u < size; u++) {
+                int cx = w1 & 0x4000 ? size - 1 - u : u, cy = w1 & 0x8000 ? size - 1 - v : v, x = sx + u + X0, y = sy + v + 1 + Y0;
+                unsigned t = ((((w1 & 0xFF) >> 4) + (unsigned)(cy >> 3)) & 15) << 4 | ((w1 + (unsigned)(cx >> 3)) & 15);
+                unsigned a = sc->obj_chr[w1 >> 8 & 1] + t * 16 + (unsigned)(cy & 7), sh = 7u - (unsigned)(cx & 7);
+                unsigned p = vram[a & 0x7FFF] >> sh, r = vram[(a + 8) & 0x7FFF] >> sh;
+                unsigned i = (p & 1) | (p >> 8 & 1) << 1 | (r & 1) << 2 | (r >> 8 & 1) << 3;
+                if (!i || x < 0 || y < 0 || x >= PIC_W || y >= PIC_H)
+                    continue;
+                int on = x >= X0 && x < X0 + W && y >= Y0 && y < Y0 + H;
+                if (on && mark[(y - Y0) * W + x - X0])
+                    continue;   /* (as the console has it) */
+                unsigned k = sc->cgram[128 + (w1 >> 9 & 7) * 16 + i], R = k & 31, G = k >> 5 & 31, B = k >> 10 & 31;
+                out[y][x] = 0xFF000000u | (R << 3 | R >> 2) << 16 | (G << 3 | G >> 2) << 8 | (B << 3 | B >> 2);
+            }
+    }
+    return &out[0][0];
+}
+
+/* The same, and the sprites that lie flat on the screen (3: the console's
+   pixel); in a fight, a spell painted on BG3 over the fighters, and its
+   sprites: these go where the fighters are (4 + the fighter's number, 15:
+   one over them all). So does a front layer that moves by itself. */
+static const uint8_t *boxes_now(void)
+{
+    static uint8_t mask[SCHED_WIDTH * SCHED_HEIGHT];
+    const uint8_t *b = boxes_found();
+    const ct_scene *sc = scene_capture_now();
+    const sched_prov_px *q = sched_prov();
+    int fight = sc && q && sc->mode == CT_SCENE_FIELD && sc->battle;
+    int loose = sc && q && sc->mode == CT_SCENE_FIELD && !fight && sc->front_loose;
+    int vista = sc && q && sc->mode == CT_SCENE_FIELD && !fight && sc->vista;
+    hd2d_set_picture(NULL, 0);
+    hd2d_set_ice(-1);
+    if (!n_flat_px && !fight && !loose && !vista)
+        return b;
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+        mask[k] = b ? b[k] : 0;
+        if (n_flat_px && flat_px[k])
+            mask[k] = fight ? 4 : 3;
+        else if (fight && !mask[k] && (q[k].layer & 7) == 2 && q[k].layer >> 4 == 15)
+            mask[k] = 4;
+        else if (loose && !mask[k] && (q[k].layer & 7) == 0 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))
+            mask[k] = 15;
+        else if (vista && mask[k] != 1 && (q[k].layer & 7) == 2 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))
+            mask[k] = k % SCHED_WIDTH < SCHED_WIDTH / 2 ? 4 : 5;   /* (what hangs before it all: to the picture's sides) */
+    }
+    if (fight)
+        aim_spell(sc, mask);
+    /* Ice around a fighter is a thing of its own in the scene (scene3d_ice.h),
+       not its picture; around whom is as it was when it came. */
+    static int iced = -1;
+    if (fight && sc->ice) {
+        int on[16] = {0}, most = 4;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+            if (mask[k] >= 4 && (q[k].layer & 7) == 2 && !(q[k].flags & SCHED_PROV_OBJ))
+                on[mask[k] & 15]++, mask[k] = 2;
+        for (int k = 4; k < 16; k++)
+            most = on[k] > on[most] ? k : most;
+        iced = on[most] < 200 ? -1 : iced >= 0 ? iced : most < 15 ? most - 4 : -1;
+    } else
+        iced = -1;
+    hd2d_set_ice(iced);
+    if ((fight && iced < 0) || vista) {   /* in one piece, if it is all at one place */
+        static uint8_t mark[SCHED_WIDTH * SCHED_HEIGHT];
+        unsigned parts = 0;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+            mark[k] = mask[k] >= 4;
+            parts |= mark[k] ? 1u << (mask[k] & 15) : 0;
+        }
+        if (parts && (vista || !(parts & (parts - 1)))) {
+            int part = 0;
+            while (!(parts >> part & 1))
+                part++;
+            hd2d_set_picture(whole_picture(sc, mark, vista ? 40 : 999), part);
+        }
+    }
+    return mask;
+}
+
+static int fills_now(void)
+{
+    const ct_scene *sc = scene_capture_now();
+    return sc && sc->fill_view;   /* only where the game says so */
+}
+
 /* One screenshot of a frame: HD-2D at shot_w x shot_h, else as is. */
 static int write_shot(const char *path, const uint8_t *bgrx, const uint8_t *layers,
                       const uint8_t *behind, const uint8_t *behind_layers,
@@ -839,6 +1322,9 @@ static int write_shot(const char *path, const uint8_t *bgrx, const uint8_t *laye
         hd2d_set_scene(st ? scene_now() : NULL);   /* none on the setup screens */
         hd2d_set_math(st ? sched_frame() : NULL, st ? sched_prov() : NULL, st ? sched_prov_mem() : NULL);
         hd2d_set_boxes(st ? boxes_now() : NULL);
+        hd2d_set_sides(st ? sched_sides() : NULL);
+        hd2d_set_fills(st && fills_now());
+        hd2d_set_wipe(st ? sched_wipe() : NULL);
         hd2d_render(bgrx, layers, behind, behind_layers, st, shot_w, shot_h, 1);
         ok = buf && !hd2d_read(buf, shot_w, shot_h) &&
              (!touch_gl_ok || !touch_gl_shot(buf, shot_w, shot_h, picture_rect(shot_w, shot_h))) &&
@@ -881,6 +1367,9 @@ static void present_hd2d(void)
     SDL_GL_GetDrawableSize(win, &w, &h);
     hd2d_set_scene(scene_now());
     hd2d_set_boxes(boxes_now());
+    hd2d_set_sides(sched_sides());
+    hd2d_set_fills(fills_now());
+    hd2d_set_wipe(sched_wipe());
     hd2d_set_math(sched_frame(), sched_prov(), sched_prov_mem());
     hd2d_render(hd_text_now.bgrx ? hd_text_now.bgrx : sched_frame(),
                 hd_text_now.layers ? hd_text_now.layers : sched_layers(), sched_behind(),
@@ -1090,7 +1579,7 @@ static int hd2d_key(SDL_Scancode sc)
         int n = packs_reload();
         music_reload();
         packs_upload();
-        sched_set_prov(want_prov());
+        sched_set_prov(want_prov()), sched_set_sides(hd2d_mode);
         static char msg[48];
         snprintf(msg, sizeof msg, n < 0 ? "Packs: none readable" : "Packs reloaded: %d", n);
         fprintf(stderr, "ct_sdl: %s\n", msg);
@@ -1625,7 +2114,7 @@ static void packs_apply(void)
     packs_unload();
     int r = n_pack_names ? packs_setup(menu_game_id) : 0;
     packs_upload();
-    sched_set_prov(want_prov());
+    sched_set_prov(want_prov()), sched_set_sides(hd2d_mode);
     char msg[64];
     int n;
     packs_entries(&n);
@@ -1674,7 +2163,7 @@ static void run_pack_reload(void *u)
     int n = packs_reload();
     music_reload();
     packs_upload();
-    sched_set_prov(want_prov());
+    sched_set_prov(want_prov()), sched_set_sides(hd2d_mode);
     char msg[48];
     snprintf(msg, sizeof msg, n < 0 ? "Packs: none readable" : "Packs reloaded: %d", n);
     osd(msg);
@@ -1707,7 +2196,7 @@ static void set_dump(void *u, int v)
     } else if (!v && pack_dump_live) {
         pack_dump_live_close();
         pack_dump = NULL;
-        sched_set_prov(want_prov());
+        sched_set_prov(want_prov()), sched_set_sides(hd2d_mode);
     }
 }
 static int can_dump(void *u) { (void)u; return hd2d_mode && (!pack_dump || pack_dump_live); }
@@ -3073,6 +3562,7 @@ static void on_frame(long f)
             wh = wh > shot_h ? wh : shot_h;
             const sched_ppu_state *ps = sched_ppu_state_get();
             hdui_set_opacity(ui_opacity);
+            hdui_set_mask(hd2d_wants_scene() ? boxes_now() : NULL);
             hdui_frame(sched_prov(), sched_prov_mem(), sched_frame(), sched_layers(),
                        ps ? ps->brightness : 15, (wh + SCHED_HEIGHT - 1) / SCHED_HEIGHT,
                        (unsigned)glyphs_in_use(), &hd_ui_now);
@@ -3886,7 +4376,7 @@ int main(int argc, char **argv)
     interp_reset(&cpu);
     sched_init(&cpu);
     sched_set_behind(hd2d_mode && hd2d_wants_behind());   /* port: see on_frame */
-    sched_set_prov(want_prov());   /* port: asset packs and HD text read it each frame */
+    sched_set_prov(want_prov()), sched_set_sides(hd2d_mode);   /* port: asset packs and HD text read it each frame */
     if (pack_dump) {   /* port: asset pack dump (docs/ASSET-PACKS.md) */
         char *dir = pack_dir(game_id, pack_dump);
         const char *base = strrchr(pack_dump, '/') ? strrchr(pack_dump, '/') + 1 : pack_dump;

@@ -21,6 +21,7 @@
 /* The font: a TrueType file in memory (kept by the caller). 0, or -1. */
 int hdui_set_font(const uint8_t *data, size_t n);
 void hdui_set_opacity(int percent);   /* of the panels, 0-100 */
+void hdui_set_mask(const uint8_t *mask);   /* 4: a pixel that is no interface; NULL: none such */
 
 /* A console button's picture (size x size coverage) for "the A Button" in
    the game's text; NULL and *label: its name instead. b: 'A' 'B' 'X' 'Y'

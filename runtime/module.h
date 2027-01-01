@@ -83,6 +83,7 @@ enum {                       /* ct_scene_cell.flags */
     CT_CELL_OVERHEAD = 1 << 0,   /* some of its tiles draw over sprites (roofs, canopies) */
     CT_CELL_EVENT    = 1 << 1,   /* an exit, or stepping on it starts an event */
     CT_CELL_COVER    = 1 << 2,   /* walkable; the walker draws partly hidden (tall grass, woods) */
+    CT_CELL_BUBBLES  = 1 << 3,   /* a pit of slime or acid */
 };
 typedef struct {
     uint8_t cls;             /* CT_CELL_* class */
@@ -129,6 +130,7 @@ typedef struct {
 #define CT_SHAPE_ROCK     'x'   /* a rock face */
 #define CT_SHAPE_FALL     'v'   /* falling water, and the wet rock behind it */
 #define CT_SHAPE_WATER    '~'
+#define CT_SHAPE_SKY      'y'   /* a painted sky: 'f', but nothing shades it */
 #define CT_SHAPE_EDGE     'e'   /* floor, but beside a wall it stands up with it (an outline) */
 
 typedef struct {
@@ -149,9 +151,31 @@ typedef struct {
     const char *shapes;
 } ct_scene_layer;
 
+/* A light put there by hand, for a place whose picture has none a view could
+   find by itself (ct_scene_lamp). */
+typedef struct {
+    uint16_t map;
+    int16_t x, y, h;         /* what it is above, map px, and how far up */
+    uint8_t r, g, b;
+    uint8_t amt;             /* 100: as bright as a lamp */
+    int16_t reach;           /* px */
+    uint8_t way;             /* CT_LIGHT_* */
+} ct_scene_light;
+enum { CT_LIGHT_STEADY, CT_LIGHT_FLAME, CT_LIGHT_PULSE, CT_LIGHT_ALARM /* turns */, CT_LIGHT_FAULTY /* goes out now and then */ };
+
+/* A chest: the map has it as one 16 x 16 picture, its lid over its front. */
+#define CT_SCENE_MAX_CHESTS 24
+typedef struct {
+    int16_t x, y;            /* its picture's top left, map px */
+    uint8_t open;
+    uint8_t seam;            /* the row of the picture its front begins at */
+    uint8_t dark;            /* and, open, a row that is all its dark inside */
+    uint16_t pic[4], shut[4];   /* tilemap words TL TR BL BR: as it is now, and closed */
+} ct_scene_chest;
+
 typedef struct {
     int32_t x, y;            /* map position of its foot point, px */
-    int16_t z;               /* height above its floor, px (0: unknown) */
+    int16_t z;               /* height above its floor, px (0: unknown); CT_SCENE_WORLD: below 0, it floats that high */
     uint8_t facing;          /* 0 up, 1 down, 2 left, 3 right, 0xFF unknown */
     uint8_t n_pieces;
     uint8_t piece[CT_SCENE_MAX_PIECES];   /* the OAM entries (0-127) drawing it */
@@ -166,6 +190,9 @@ typedef struct {
     } part[CT_SCENE_MAX_PARTS];
     uint8_t fx;              /* CT_FX_*: an effect, not a thing */
     uint8_t fx_step;         /* which picture of its animation shows */
+    uint8_t hit;             /* struck: its pieces in the flash's colors (set 4) are this set, 1 + 0-7,
+                                and light bursts on it */
+    uint8_t top;     /* a number: before everything, whoever it is over */
     uint8_t lights;          /* CT_FX_SHINE: its light falls on what is around it */
 } ct_scene_object;
 
@@ -293,7 +320,59 @@ typedef struct {
     uint8_t flyer[CT_SCENE_MAX_FLYERS];   /* index in object[] */
     float lift;              /* how far up they are: 0 on the ground, 1 up */
     uint8_t climate;         /* CT_CLIMATE_*, over a world map */
+    uint8_t lava;            /* CT_SCENE_FIELD: its orange ground is molten */
+    int16_t area[4];         /* CT_SCENE_FIELD: what the camera may show of the map now, px:
+                                left, top, right, bottom (right 0: unknown). A map can hold
+                                several places side by side. */
+    /* CT_SCENE_FIELD: the map's back layer, where it is a picture of its own
+       behind the place: smaller than the map, it repeats and scrolls by
+       itself. layer[1] isn't present then. */
+    const uint16_t *back_tiles;   /* as layer[].tiles; NULL: none */
+    uint16_t back_w, back_h;      /* tiles */
+    uint16_t back_chr;
+    uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
+    uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
+                                     that stands still (a machine coming down): layer[0] isn't
+                                     present, the console's picture of it goes on top */
+    int32_t back_x, back_y;       /* its px at the screen's top-left (the frontend finds them) */
+    uint8_t fill_view;       /* a thing seen from the front, as wide as the console's picture and no
+                                more: in a wide view it is made wider (final.frag uFill) */
+    uint8_t front;           /* CT_SCENE_FIELD: the whole place is painted as seen from the front
+                                (a stage): looked at straight, sharp all over, people flat on it */
+    uint8_t afar;            /* CT_SCENE_FIELD: looked at from this much further off, percent */
+    int8_t south;            /* ... and this many px further down the map */
+    uint8_t ice;             /* CT_SCENE_FIELD: the picture a fight paints on the third layer, if it does,
+                                is of ice around one of them: 1, 2: it is going */
+    /* CT_SCENE_WORLD: fire breaks out of the ground here (map px; its width,
+       0: none), and what it throws up: px from there, to the right and up. */
+    int16_t erupt_x, erupt_y, erupt_w;
+    uint16_t n_thrown;
+    struct { int16_t x, up, size; } thrown[24];
+    /* CT_SCENE_FIELD: what bursts, strikes or freezes now, on the console's
+       screen, for a view that makes its own; its sprites are in sprite_gone
+       (a bit per OAM entry), not to be drawn, and in no object. */
+    uint32_t sprite_gone[4];
+    int16_t moved_x[CT_SCENE_MAX_OBJECTS];   /* CT_SCENE_WORLD: object[]'s pieces are this far left of where it is */
+    uint8_t flying;          /* CT_SCENE_FIELD: the place is in the air: clouds behind it lie far below */
+    uint8_t sky_art;         /* 1 + the palette all of a floating land's sky and clouds are painted in, 0: none */
+    int16_t sky_line;        /* and where on the map its horizon is, px */
+    uint8_t n_lights;        /* CT_SCENE_FIELD */
+    uint8_t dim;             /* and how much darker the place is for them, 255: black */
+    const ct_scene_light *light;
+    uint8_t n_chests;        /* CT_SCENE_FIELD */
+    ct_scene_chest chest[CT_SCENE_MAX_CHESTS];
+    int16_t window[4];   /* front: a painted window and the floor its light falls on, both as map px x, y; 0, ..: none */
+    uint8_t n_effects;
+    struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
 } ct_scene;
+/* ct_scene.effect kinds */
+enum {
+    CT_EFFECT_BOLTS = 1,   /* strokes of lightning off who; (x, y): their middle */
+    CT_EFFECT_BURST,       /* an explosion about (x, y), x2 wide */
+    CT_EFFECT_FROST,       /* cold light in the air at (x, y) */
+    CT_EFFECT_ICED,        /* who's blade freezes: from its hilt (x, y) to its tip */
+    CT_EFFECT_SWEEP,       /* a crescent of ice, bent to the right, in the box (x, y)-(x2, y2) */
+};
 
 /* Module export (optional): describe this frame's scene. Returns 0 with
    out filled, or -1 when the module can't say. */

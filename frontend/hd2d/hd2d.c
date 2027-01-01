@@ -42,6 +42,10 @@
 #include "osd_text.h"   /* port: the message mask, with glyphs */
 #include "scene3d.h"
 #include "scene3d_life.h"
+#include "scene3d_pits.h"
+#include "scene3d_ice.h"
+#include "scene3d_bolt.h"
+#include "scene3d_stage.h"
 
 #ifndef GL_DST_COLOR
 #define GL_DST_COLOR 0x0306
@@ -183,6 +187,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glUniform2f, (GLint loc, GLfloat a, GLfloat b))                                   \
     X(void, glUniform2i, (GLint loc, GLint a, GLint b))                                       \
     X(void, glUniform3i, (GLint loc, GLint a, GLint b, GLint c))                              \
+    X(void, glUniform4i, (GLint loc, GLint a, GLint b, GLint c, GLint d))                     \
     X(void, glUniform3f, (GLint loc, GLfloat a, GLfloat b, GLfloat c))                        \
     X(void, glUniform4f, (GLint loc, GLfloat a, GLfloat b, GLfloat c, GLfloat d))             \
     X(void, glUniform3fv, (GLint loc, GLsizei n, const GLfloat *v))                           \
@@ -431,6 +436,20 @@ float hd2d_sharpen(void) { return user_sharpen; }
 static float user_blur = 0.3f;
 static const uint8_t *boxes;
 void hd2d_set_boxes(const uint8_t *mask) { boxes = mask; }
+static const uint8_t *side_px;   /* past the picture's sides (sched_sides) */
+static GLuint t_sides;
+void hd2d_set_sides(const uint8_t *px) { side_px = px; }
+static int fills, flat_pic;   /* flat_pic: a thing on black (a title): nothing beside it */
+void hd2d_set_fills(int on) { fills = on; }
+static const int16_t (*wipe)[2];
+void hd2d_set_wipe(const int16_t (*rows)[2]) { wipe = rows; }
+static int ice_who = -1;
+void hd2d_set_ice(int who) { ice_who = who; }
+static const uint32_t *whole_px;
+static int lens_off;          /* a place painted as seen from the front: no near and far in it */
+static float lens_sharp[2];   /* eased: in a fight, how far the lens is sharp before and behind its focus */
+static int whole_part;
+void hd2d_set_picture(const uint32_t *px, int part) { whole_px = px, whole_part = part; }
 static int ui_mode;
 void hd2d_set_ui(int mode) { ui_mode = mode; }
 static int user_weather = 1, user_life = 1;
@@ -451,7 +470,7 @@ enum { P_EMIT, P_LIGHT, P_COC, P_DOFBLUR, P_BRIGHT, P_GAUSS, P_FINAL, P_COUNT,
        /* its ambient occlusion and blur, and FSR 1's EASU */
        P3_AOPREP, P3_AO, P3_AOBLUR, P3_EASU,
        /* the light in the air, and its adding on */
-       P3_RAYS, P3_DROPS, P3_WEATHER, P3_FLASH, P3_SKY, P3_ADD,
+       P3_RAYS, P3_DROPS, P3_WEATHER, P3_FLASH, P3_SKY, P3_ADD, P3_BACK, P3_BELOW,
        /* the lens (depth of field) */
        P3_LENSPREP, P3_LENS,
        /* the world map's surfaces and shadow map (WORLD_MAP) */
@@ -524,6 +543,8 @@ static struct {
                                              zoom; sprites' height scale */
         int hmax;
         float look[2];   /* not 0: look here, not at the player */
+        int camlog;
+        float fit;       /* how far it may come nearer to fill the picture with a small place (1: as it likes) */
         /* The world map (CT_SCENE_WORLD, scene3d_world.c): the ground's
            normals, the overlay's tilemap; its own camera; entrance marks. */
         GLuint t_cover, t_forms;         /* the world map's clouds, seen from above; its flyers' outlines */
@@ -1489,8 +1510,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         pf = threeD ? P3_FINAL : P_FINAL;
     pic3d = threeD;
     const float fore_depth = 0.22f;   /* light.frag's depthOf(C_FORE) */
-    dof_tilt *= user_blur;
-    dof_depth *= user_blur;
+    dof_tilt *= side_px && !threeD && px > 0 ? 0.0f : user_blur;   /* (one picture from side to side) */
+    dof_depth *= threeD && lens_off ? 0.0f : user_blur;
     float lens = threeD ? dof_depth : 0.0f;   /* (its blur setting is in it) */
     if (s->effects && threeD) {
         /* 3: the lens. */
@@ -1498,6 +1519,8 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
         p_glUseProgram(g.prog[P3_LENSPREP]);
         bind_picture(P3_LENSPREP, pw, ph, tilt);
         p_glUniform3f(U(P3_LENSPREP, "uLens"), 3.2f * g.s3.lens * lens, 0.045f, 1.6f);
+        p_glUniform1f(U(P3_LENSPREP, "uInFocus"), lens_sharp[1]);
+        p_glUniform2f(U(P3_LENSPREP, "uFoot"), 0.16f, 0.16f);
         draw_to(g.fbo_dof[0], g.half[0].w, g.half[0].h);
         p_glUseProgram(g.prog[P3_LENS]);
         p_glUniform1i(U(P3_LENS, "uSrc"), 0);
@@ -1621,7 +1644,27 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     p_glUniform4f(U(pf, "uGrade2"), s->grain, s->split, s->contrast, (float)s->effects);
     p_glUniform3f(U(pf, "uShadowTint"), 0.92f, 0.98f, 1.08f);
     p_glUniform3f(U(pf, "uHighTint"), 1.06f, 1.0f, 0.9f);
-    p_glUniform1f(U(pf, "uSideDim"), side_fill ? s->side_dim : 0.0f);
+    p_glUniform1i(U(pf, "uFill"), fills && !threeD && px > 0 && aspect_mode == HD2D_ASPECT_WIDE);
+    p_glUniform1i(U(pf, "uWiped"), threeD && wipe);   /* (the console's own picture has it in it) */
+    if (threeD && wipe) {
+        float v[112][3] = {{0}};
+        for (int k = 0; k < 112; k++)
+            for (int i = 0; i < 2; i++)
+                v[k][i] = (float)wipe[2 * k][i] / SCHED_WIDTH;
+        p_glUniform3fv(U(pf, "uWipe"), 112, v[0]);
+    }
+    p_glUniform1f(U(pf, "uSideDim"), side_fill && !flat_pic ? s->side_dim : 0.0f);
+    int wide_ = side_px && !threeD && px > 0;
+    p_glUniform1f(U(pf, "uSideW"), wide_ ? (float)SCHED_SIDE : 0.0f);
+    p_glUniform1f(U(pf, "uSideIn"), (float)SCHED_SIDE_IN);
+    p_glUniform1i(U(pf, "uSides"), 14);
+    if (wide_) {
+        if (!t_sides)
+            t_sides = make_tex(2 * SCHED_SIDE, SCHED_HEIGHT, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+        bind_tex(14, t_sides);
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2 * SCHED_SIDE, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, side_px);
+    } else if (!threeD)
+        bind_tex(14, g.t_mat);
     p_glUniform1f(U(pf, "uTime"), (float)(g.frame % 997) / 997.0f);
     p_glUniform1i(U(pf, "uDebug"), debug_view);
     if (threeD) {
@@ -1668,6 +1711,7 @@ static void s3d_params_init(void)
 {
     g.s3.tilt = user_tilt;   /* degrees from looking straight down (40; port: hd2d_set_camera) */
     g.s3.fov = 30.0f;    /* vertical field of view */
+    g.s3.fit = 1;
     g.s3.zoom = user_zoom;   /* 1: the console's 256 px across at the focus (0.75) */
     g.s3.hmax = 3;       /* wall height cap, cells */
     g.s3.stretch = -1.0f;   /* sprites: < 0 picks the scale that keeps their proportions */
@@ -1690,6 +1734,8 @@ static void s3d_params_init(void)
             else if (!strcmp(key, "zoom")) g.s3.zoom = v < 0.25f ? 0.25f : v > 4 ? 4 : v;
             else if (!strcmp(key, "hmax")) g.s3.hmax = (int)v;
             else if (!strcmp(key, "camx")) g.s3.look[0] = v;   /* a fixed place, map px (to look at maps) */
+            else if (!strcmp(key, "fit")) g.s3.fit = v;
+            else if (!strcmp(key, "camlog")) g.s3.camlog = (int)v;   /* where the console's view lands in this one */
             else if (!strcmp(key, "camy")) g.s3.look[1] = v;
             else if (!strcmp(key, "stretch")) g.s3.stretch = v < 0.5f ? 0.5f : v > 2 ? 2 : v;
             else if (!strcmp(key, "aoradius")) g.s3.ao_radius = v < 2 ? 2 : v > 48 ? 48 : v;
@@ -1757,6 +1803,8 @@ static int s3d_init(void)
         {P3_FLASH, NULL, NULL, hd2d_src_flash_frag, "flash.frag"},
         {P3_SKY, NULL, NULL, hd2d_src_sky_frag, "sky.frag"},
         {P3_ADD, NULL, NULL, hd2d_src_add_frag, "add.frag"},
+        {P3_BACK, NULL, NULL, hd2d_src_back_frag, "back.frag"},
+        {P3_BELOW, NULL, NULL, hd2d_src_below_frag, "below.frag"},
         {P3_LENSPREP, NULL, prep, hd2d_src_lens_frag, "lens.frag (first)"},
         {P3_LENS, NULL, NULL, hd2d_src_lens_frag, "lens.frag"},
         {P3_EASU, NULL, hd2d_src_ffx_fsr1_cas_glsl, hd2d_src_fsr_easu_frag, "fsr_easu.frag"},
@@ -2036,23 +2084,50 @@ static void m4_ortho(float *m, float r_, float t, float n, float f)
     memcpy(m, r, sizeof r);
 }
 
-/* Which BG character tiles are empty: a mesh built while the map's tiles
-   were still loading is rebuilt once they are in. */
+/* Which of the characters the map is made of are empty: a mesh built while
+   they were still loading is built again once they are in. Only the map's
+   own (a spell's pictures load beside them), and one that comes and goes, a
+   moving tile, soon counts as there for good: each change builds the whole
+   map anew. */
 static uint32_t s3d_empty_hash(const ct_scene *sc)
 {
-    uint32_t h = 2166136261u;
+    static uint8_t used[2][1024], full[2][1024], flips[2][1024], gone[2][1024];
+    static uint32_t of, h;
+    static int have, map = -1, how;
+    int now = sc->layer[0].present << 1 | sc->layer[1].present << 2 | (sc->back_tiles != NULL);
+    int fresh = !have || of != sc->map_generation || how != now;
+    how = now;
+    if (fresh) {
+        memset(used, 0, sizeof used);
+        for (int l = 0; l < 2; l++)
+            for (int y = 0; sc->layer[l].present && y < 2 * sc->map_h && y < CT_SCENE_STRIDE; y++)
+                for (int x = 0; x < 2 * sc->map_w && x < CT_SCENE_STRIDE; x++)
+                    used[l][sc->layer[l].tiles[y * CT_SCENE_STRIDE + x] & 0x3FF] = 1;
+        if (map != (int)sc->map_id)
+            memset(flips, 0, sizeof flips);
+        have = 1, of = sc->map_generation, map = (int)sc->map_id;
+    }
+    int changed = fresh;
     for (int l = 0; l < 2; l++) {
         const ct_scene_layer *L = &sc->layer[l];
-        if (!L->present)
-            continue;
-        for (uint32_t t = 0; t < 1024; t++) {
+        for (uint32_t t = 0; L->present && t < 1024; t++) {
+            if (!used[l][t] && sc->mode == CT_SCENE_FIELD)
+                continue;
             uint32_t a = (L->chr_base + t * 16) & 0x7FFF, any = 0;
-            for (int k = 0; k < 16; k++)
+            for (int k = 0; k < 16 && !any; k++)
                 any |= sc->vram[(a + (uint32_t)k) & 0x7FFF];
-            h = (h ^ (any ? 1u : 0u)) * 16777619u;
+            uint8_t is = any != 0;
+            gone[l][t] = (uint8_t)(is || gone[l][t] == 255 ? (is ? 0 : 255) : gone[l][t] + 1);
+            if (fresh)
+                full[l][t] = is || flips[l][t] > 3;
+            else if (is != full[l][t] && (is || (flips[l][t] <= 3 && gone[l][t] > 20))) {
+                full[l][t] = is;
+                flips[l][t] += flips[l][t] < 255;
+                changed = 1;
+            }
         }
     }
-    return h;
+    return h += (uint32_t)changed;   /* (a number for this state of them) */
 }
 
 /* The overlay plane, in the sprite mesh after the sprites: the world map's
@@ -2116,6 +2191,34 @@ void hd2d_set_math(const uint8_t *shown, const sched_prov_px *px, const sched_vm
     math_px = px;
     math_mem = mem;
 }
+/* One color the console adds to (or takes from) all of a world map, as for
+   its nights: found from the picture, for the map's colors. */
+static float wash[3];   /* -1..1 */
+static void wash_update(const ct_scene *sc, const sched_ppu_state *st)
+{
+    wash[0] = wash[1] = wash[2] = 0;
+    if (sc->mode != CT_SCENE_WORLD || !st || !math_shown || !math_px || !math_mem || !(st->math_enabled & 2) ||
+        (st->add_subscreen && st->sub_enabled) || st->brightness < 1)
+        return;
+    float lum = (float)st->brightness / 15.0f;
+    int n = 0;
+    for (int i = 0; i < SCHED_WIDTH * SCHED_HEIGHT; i += 13) {
+        const sched_prov_px *q = &math_px[i];
+        if (!(q->layer & 8) || !q->flags || (q->flags & SCHED_PROV_OBJ) || (q->layer & 7) > 1)
+            continue;
+        uint16_t c = math_mem->cgram[q->cidx];
+        const uint8_t *b = &math_shown[i * 4];
+        n++;
+        for (int k = 0; k < 3; k++) {   /* (the most of it: where neither end cut it short) */
+            float v = (float)b[2 - k] / 255.0f / lum - (float)(c >> (5 * k) & 31) / 31.0f;
+            if (st->subtract_color ? v < wash[k] : v > wash[k])
+                wash[k] = v;
+        }
+    }
+    for (int k = 0; k < 3; k++)
+        wash[k] = n < 200 || fabsf(wash[k]) < 0.04f ? 0 : wash[k];
+}
+
 static void math_update(const ct_scene *sc)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
@@ -2141,6 +2244,10 @@ static void math_update(const ct_scene *sc)
         return;
     float lum = tile > 4000 ? (float)(shown / tile) : 1.0f;
     lum = lum > 0.93f ? 1.0f : lum < 0.05f ? 0.05f : lum;
+    /* Where it darkens: how much of its light a spot keeps, over 8 x 8 px and
+       those around (pixel by pixel the art's own steps would grow harsh). */
+    static float kept[H / 8][W / 8][2], left[H / 8][W / 8];
+    memset(kept, 0, sizeof kept);
     int last = -1;
     for (int y = 0; y < H; y++) {
         int prev = -1;
@@ -2157,6 +2264,9 @@ static void math_update(const ct_scene *sc)
             for (int k = 0; k < 3; k++) {
                 float v = q->layer & 8 ? (float)b[2 - k] / 255.0f / lum - (float)(c >> (5 * k) & 31) / 31.0f : 0.0f;
                 d[y][x][k] = v;
+                float t = (float)(c >> (5 * k) & 31) / 31.0f;
+                kept[y / 8][x / 8][0] += t + v;
+                kept[y / 8][x / 8][1] += t;
             }
             for (int i = prev + 1; i < x; i++)
                 for (int k = 0; k < 3; k++)
@@ -2175,6 +2285,15 @@ static void math_update(const ct_scene *sc)
             memcpy(d[y][i], d[y][prev], sizeof d[y][i]);
         last = y;
     }
+    for (int y = 0; y < H / 8; y++)
+        for (int x = 0; x < W / 8; x++) {
+            float a = 0, b = 0;
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++)
+                    if (y + j >= 0 && y + j < H / 8 && x + i >= 0 && x + i < W / 8)
+                        a += kept[y + j][x + i][0], b += kept[y + j][x + i][1];
+            left[y][x] = b > 1.0f ? clampf(a / b, 0, 1) : 1.0f;
+        }
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             uint8_t *o = &out[(y * W + x) * 4];
@@ -2189,7 +2308,11 @@ static void math_update(const ct_scene *sc)
                 v = v / n * 127.0f + 128.0f;
                 o[k] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
             }
-            o[3] = 255;
+            float bx = clampf(((float)x - 3.5f) / 8, 0, W / 8 - 1), by = clampf(((float)y - 3.5f) / 8, 0, H / 8 - 1);
+            int i = (int)bx, j = (int)by, i1 = i + 1 < W / 8 ? i + 1 : i, j1 = j + 1 < H / 8 ? j + 1 : j;
+            bx -= (float)i, by -= (float)j;
+            o[3] = (uint8_t)(255 * ((left[j][i] * (1 - bx) + left[j][i1] * bx) * (1 - by) +
+                                    (left[j1][i] * (1 - bx) + left[j1][i1] * bx) * by));
         }
     if (!math_tex)
         math_tex = make_tex(W, H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
@@ -2341,12 +2464,48 @@ static void light_lamps(const ct_scene *sc, const float *at)
             const float by[3] = {(float)o->x + 34 * sinf(way), g_ + 26, (float)o->y + g_ + 34 * cosf(way)}, warm[3] = {1.0f, 0.62f, 0.24f};
             add_lamp(d, 0, by, warm, 1.0f, 130, 0);
         }
+        for (int k = 0; k < sc->n_lights; k++) {     /* those put there by hand */
+            const ct_scene_light *q = &sc->light[k];
+            float t = (float)(g.frame % 360000u) / 60.0f, h = (float)k * 1.7f, on = 0.01f * (float)q->amt;
+            float gl = s3d_floor_at(sc, (float)q->x, (float)q->y);
+            float by[3] = {(float)q->x, gl + (float)q->h, (float)q->y + gl}, rgb[3] = {(float)q->r / 255.0f, (float)q->g / 255.0f, (float)q->b / 255.0f};
+            if (q->way == CT_LIGHT_FLAME) {
+                on *= 0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h) * sinf(t * 3.1f + h);
+                by[0] += 1.1f * sinf(t * 2.9f + h) + 0.6f * sinf(t * 7.3f + 1.9f * h);
+            } else if (q->way == CT_LIGHT_PULSE) {
+                on *= 0.72f + 0.28f * sinf(t * 1.6f + h);
+            } else if (q->way == CT_LIGHT_ALARM) {
+                on *= 0.35f + 0.65f * powf(0.5f + 0.5f * sinf(t * 3.4f + h), 2);
+                by[0] += 14 * cosf(t * 3.4f + h), by[2] += 14 * sinf(t * 3.4f + h);
+            } else if (q->way == CT_LIGHT_FAULTY) {
+                float u = fmodf(t + 3.1f * (float)k, 7.3f);
+                on *= u < 0.9f ? 0.35f + 0.65f * (sinf(u * 47) * sinf(u * 31 + 1) > 0 ? 1.0f : 0.0f) : 1;
+            }
+            float dx = by[0] - at[0], dz = by[2] - at[2], far_ = dx * dx + dz * dz;
+            if (far_ < 460.0f * 460.0f)
+                add_lamp(d, far_, by, rgb, on * g.s3.lamps * room_at((float)q->x, (float)q->y), (float)q->reach, 0);
+        }
+        for (int k = 0; sc->vista && k < 2; k++) {   /* the lit walls beside its gate light the ground before them */
+            float t = (float)(g.frame % 360000u) / 60.0f + 11.0f * (float)k, warm[3] = {1.0f, 0.60f, 0.22f};
+            float by[3] = {(float)sc->vista->mid + (k ? 62.0f : -62.0f) + 1.2f * sinf(t * 2.3f), 46 + sinf(t * 3.1f), (float)sc->vista->foot + 20};
+            add_lamp(d, 0, by, warm, g.s3.lamps * (0.95f + 0.06f * sinf(t * 4.7f) + 0.04f * sinf(t * 11.3f)), 185, 0);
+        }
         fixed = n_lit;
         float pos[3], c[3], reach;   /* and the effects' */
         for (int k = 0; g.s3.fx > 0 && s3d_fx_light(k, pos, c, &reach); k++) {
             float dx = pos[0] - at[0], dz = pos[2] - at[2];
             add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky ? 0.8f : 1.0f), reach, 0);
         }
+        float amt;   /* and of lava that bursts */
+        for (int k = 0; g.s3.fx > 0 && s3d_pits_light(k, pos, c, &amt, &reach); k++) {
+            float dx = pos[0] - at[0], dz = pos[2] - at[2];
+            if (amt > 0.01f && dx * dx + dz * dz < 420.0f * 420.0f)
+                add_lamp(d, dx * dx + dz * dz, pos, c, amt * g.s3.lamps, reach, 0);
+        }
+        for (int k = 0; g.s3.fx > 0 && s3d_ice_light(k, pos, c, &amt, &reach); k++)
+            add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
+        for (int k = 0; g.s3.fx > 0 && s3d_bolt_light(k, pos, c, &amt, &reach); k++)
+            add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
     }
     float want = fixed ? sc->sky ? 0.45f : 1.0f : 0.0f, lift = 1.0f;
     lamp_amt += (want - lamp_amt) * 0.08f;
@@ -2365,6 +2524,36 @@ static void light_lamps(const ct_scene *sc, const float *at)
 static void s3d_draw(int casters, int prog);
 
 /* The map from straight above, for what stands in the lamps' way. */
+/* Whether what runs by behind the place looks like clouds (white ones, or a
+   blue night's: nothing warm, nothing plain), and their color. */
+static int clouds_below(const ct_scene *s, float *col)
+{
+    if (!s->back_tiles || !s->vram || !s->cgram)
+        return 0;
+    float sum[3] = {0, 0, 0}, lo = 9, hi = 0;
+    int n = 0;
+    for (int y = 4; y < 224; y += 9)
+        for (int x = 4; x < 256; x += 11, n++) {
+            int w = 8 * s->back_w, h = 8 * s->back_h;
+            int px = ((s->back_x + x) % w + w) % w, py = ((s->back_y + y) % h + h) % h;
+            unsigned e = s->back_tiles[(py >> 3) * CT_SCENE_STRIDE + (px >> 3)];
+            int u = e & 0x4000 ? px & 7 : 7 - (px & 7), r = e & 0x8000 ? 7 - (py & 7) : py & 7;
+            unsigned a = s->back_chr + (e & 0x3FF) * 16u + (unsigned)r;
+            unsigned p = s->vram[a & 0x7FFF], q = s->vram[(a + 8) & 0x7FFF];
+            unsigned c = (p >> u & 1) | (p >> (u + 8) & 1) << 1 | (q >> u & 1) << 2 | (q >> (u + 8) & 1) << 3;
+            uint16_t v = s->cgram[c ? (e >> 10 & 7) * 16 + c : 0];
+            float l = 0;
+            for (int k = 0; k < 3; k++) {
+                float f = (float)(v >> 5 * k & 31) / 31.0f;
+                sum[k] += f, l += f;
+            }
+            lo = l < lo ? l : lo, hi = l > hi ? l : hi;
+        }
+    for (int k = 0; k < 3; k++)
+        col[k] = sum[k] / (float)n;
+    return hi - lo > 0.02f && col[2] >= 0.94f * col[0];
+}
+
 static void draw_top(const float *look, int floors)   /* floors: with the ground itself (what falls has to land) */
 {
     if (!t_top) {
@@ -2412,6 +2601,7 @@ static void draw_top(const float *look, int floors)   /* floors: with the ground
     }
     p_glBindVertexArray(g.vao);
 }
+static const uint8_t *lava_map(const ct_scene *sc);
 static uint32_t fog_gen, fog_id = ~0u;
 static int weather_on(void);
 static int falling(const ct_scene *sc);
@@ -2751,6 +2941,8 @@ static void s3d_update(const ct_scene *sc)
         s3d_vista_view(sc, vista_row(sc), at, &tilt);
         st = cosf(tilt) / sinf(tilt);
     }
+    if (sc->mode == CT_SCENE_FIELD && sc->front)
+        st = 1;
     p.tilt = tilt;
     p.stretch = g.s3.stretch > 0 ? g.s3.stretch : st < 1.0f ? 1.0f : st > 1.4f ? 1.4f : st;
 
@@ -2770,6 +2962,8 @@ static void s3d_update(const ct_scene *sc)
         pal[k * 4 + 0] = (uint8_t)((c & 31) * 255 / 31);
         pal[k * 4 + 1] = (uint8_t)((c >> 5 & 31) * 255 / 31);
         pal[k * 4 + 2] = (uint8_t)((c >> 10 & 31) * 255 / 31);
+        for (int i = 0; i < 3 && k < 128; i++)
+            pal[k * 4 + i] = (uint8_t)clampf((float)pal[k * 4 + i] + 255.0f * wash[i], 0, 255);
         pal[k * 4 + 3] = 255;
     }
     bind_tex(0, g.s3.t_cgram);
@@ -2819,6 +3013,8 @@ static void s3d_update(const ct_scene *sc)
             place_lamps(sc);
             bind_tex(0, g.s3.t_flow);
             const uint8_t *wet = s3d_water_map();
+            if (sc->lava)
+                wet = lava_map(sc);
             if (wet)
                 p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA,
                                   GL_UNSIGNED_BYTE, wet);
@@ -2855,6 +3051,13 @@ static void s3d_update(const ct_scene *sc)
             p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows, 16, FLAME_ROWS, GL_RED_INTEGER, GL_UNSIGNED_INT, s3d_flame_map());
         }
         s3d_build_sprites(sc, &p, &g.s3.spr);
+        if (sc->mode == CT_SCENE_FIELD && sc->front)   /* in the picture's plane, who is further down it before the others */
+            for (int k = 0; k < g.s3.spr.nv; k++) {
+                s3d_vertex *q = &g.s3.spr.v[k];
+                float h = q->y;
+                q->y = 1.0f + 0.01f * (q->z - (float)sc->camera_y);
+                q->z -= h;
+            }
         const s3d_flame *f;
         for (int k = 0; p.fx && (f = s3d_flame_at(k)); k++)
             if (g.s3.fx < 1.5f)   /* (2: only the art's out, to see that) */
@@ -2893,6 +3096,10 @@ static void s3d_update(const ct_scene *sc)
 static int n_copies = 1;
 static float copies[9][2];
 
+/* The left and right side of a place its ground goes on past, map px (-1: it
+   doesn't): there the map is drawn again, mirrored. */
+static int beyond[2] = {-1, -1};
+
 static void s3d_draw(int raised_only, int prog)
 {
     p_glBindVertexArray(g.s3.vao[0]);
@@ -2907,6 +3114,13 @@ static void s3d_draw(int raised_only, int prog)
     }
     if (world)
         p_glUniform3f(U(prog, "uOffset"), 0.0f, 0.0f, 0.0f);
+    for (int k = 0; k < 2 && prog == P3_SCENE && !raised_only; k++) {
+        if (beyond[k] < 0 || g.s3.map_ni <= 0)
+            continue;
+        p_glUniform2f(U(prog, "uMirror"), 1.0f, 2.0f * (float)beyond[k]);
+        p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
+        p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
+    }
     p_glBindVertexArray(g.s3.vao[1]);
     if (g.s3.spr_ni)
         p_glDrawElements(GL_TRIANGLES, g.s3.spr_ni, GL_UNSIGNED_INT, NULL);
@@ -2950,6 +3164,15 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     }
     p_glUniform4f(U(P, "uSky"), !world && sc->sky ? 0.62f * a * g.s3.clouds : 0.0f,
                   (float)(g.frame % 360000u) / 60.0f, a * g.s3.water, a * g.s3.lava);
+    /* (molten ground goes on past a place's edges: emit_beyond) */
+    int shut = !world && !sc->vista && !sc->lava && sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0;
+    p_glUniform4f(U(P, "uArea"), sc->area[0], sc->area[1], shut ? sc->area[2] : 0.0f, sc->area[3]);
+    float fire[4] = {0};
+    fire[3] = world && g.s3.fx > 0 ? s3d_pits_fire(fire) * g.s3.lamps : 0;
+    p_glUniform4f(U(P, "uFire"), fire[0], fire[1], fire[2], fire[3]);
+    p_glUniform1f(U(P, "uStage"), sc->front ? 1.0f : 0.0f);
+    p_glUniform2f(U(P, "uSides"), (float)beyond[0], (float)beyond[1]);
+    p_glUniform1f(U(P, "uLava"), sc->lava ? clampf(a * g.s3.lava, 0, 1) : 0.0f);
     p_glUniform1i(U(P, "uWins"), n);
     for (int k = 0; k < n; k++) {
         static const char *const w[8] = {"uWin[0]", "uWin[1]", "uWin[2]", "uWin[3]",
@@ -2971,7 +3194,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
-    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim) * lamp_amt * a,
+    p_glUniform2i(U(P, "uSkyArt"), world && g.s3.clouds > 0 ? sc->sky_art : 0, sc->layer[1].chr_base);
+    p_glUniform3f(U(P, "uRoom"), world ? 0.0f : (0.05f + 0.34f * (art_lift - 0.5f) + mood_now.dim + (float)sc->dim / 255.0f) * lamp_amt * a,
                   world ? 1.0f : 1.0f + (art_lift - 1.0f) * a, a);
     uint16_t vc = 0;
     int around = !world && s3d_around_color(sc, &vc);
@@ -2983,6 +3207,10 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
                   1.0f + (mood_now.tint[2] - 1.0f) * a);
+    float time = (float)(g.frame % 360000u) / 60.0f;
+    p_glUniform4f(U(P, "uWindow"), !world && g.s3.lamps > 0 ? (float)sc->window[0] : 0.0f, sc->window[1], sc->window[2], sc->window[3]);
+    p_glUniform1f(U(P, "uSun"), s3d_stage_sun(time));
+    p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
     p_glUniform1f(U(P, "uWarm"), world ? 0.0f : 0.5f * mood_now.fire);
     if (lit) {
         p_glUniform3fv(U(P, "uLampPos"), lit, lamp_pos[0]);
@@ -3178,7 +3406,7 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
             int n = 0;
             for (int x = 0; x < SCHED_WIDTH; x++)
                 n += (row[x] >> 4) == ui_z && (row[x] & 7) < 4 &&
-                     !(boxes && boxes[y * SCHED_WIDTH + x] & 2);
+                     !(boxes && boxes[y * SCHED_WIDTH + x] > 1);
             if (n >= 4)
                 text_row[(y + (cy & 7)) >> 3] = 1;
         }
@@ -3211,6 +3439,32 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
                           GL_UNSIGNED_BYTE, mask);
     }
     box_set = any;
+}
+
+/* Where a molten floor lies bare (and past the map's sides, where it goes
+   on), in the water map's blue, for the light that comes up from it. */
+static const uint8_t *lava_map(const ct_scene *sc)
+{
+    enum { W = 8 * CT_SCENE_STRIDE };
+    static uint8_t px[W][W][4];
+    const ct_scene_layer *F = &sc->layer[0], *B = &sc->layer[1];
+    for (int ty = 0; ty < CT_SCENE_STRIDE; ty++)
+        for (int tx = 0; tx < CT_SCENE_STRIDE; tx++) {
+            int in = tx < 2 * sc->map_w && ty < 2 * sc->map_h, at = ty * CT_SCENE_STRIDE + tx;
+            uint16_t f = in && F->present ? F->tiles[at] : 0;
+            uint32_t a = (F->chr_base + (f & 0x3FFu) * 16u) & 0x7FFFu;
+            for (int v = 0; v < 8; v++)
+                for (int u = 0; u < 8; u++) {
+                    uint8_t *p = px[8 * ty + v][8 * tx + u];
+                    int r = f & 0x8000 ? 7 - v : v, sh = f & 0x4000 ? u : 7 - u;
+                    int over = in && F->present && (((sc->vram[(a + (uint32_t)r) & 0x7FFF] | sc->vram[(a + 8u + (uint32_t)r) & 0x7FFF]) * 0x101u >> sh & 0x101) ||
+                                (sc->vram[(a + (uint32_t)r) & 0x7FFF] >> (sh + 8) & 1) || (sc->vram[(a + 8u + (uint32_t)r) & 0x7FFF] >> (sh + 8) & 1));
+                    p[0] = p[1] = 128;
+                    p[2] = !in || (B->present && (B->tiles[at] >> 10 & 7) == 3 && !over) ? 255 : 0;
+                    p[3] = 255;
+                }
+        }
+    return &px[0][0][0];
 }
 
 /* A light's view of what is about `at`, from direction L (to the light). */
@@ -3278,6 +3532,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float zoom = world ? g.s3.wzoom : g.s3.zoom;
     float tilt_deg = (world ? g.s3.wtilt : g.s3.tilt) + g.s3.dtilt;   /* port: + the gyro's offset */
     tilt_deg = tilt_deg < 0 ? 0 : tilt_deg > 80 ? 80 : tilt_deg;
+    int front = !world && sc->front;
+    if (front)
+        tilt_deg = 8, zoom *= 1.33f;
+    if (!world && sc->afar)
+        zoom *= 100.0f / (100.0f + (float)sc->afar);
     float tilt = tilt_deg * 3.14159265f / 180.0f, fovy = g.s3.fov * 3.14159265f / 180.0f;
     float aspect = (float)pw / (float)ph;   /* the picture's, at any render scale */
     /* wide: as far off as for the console's shape, so the height stays */
@@ -3288,6 +3547,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         at[2] = g.s3.look[1];
     }
     int vista = !world && sc->vista;
+    lens_off = front;
     if (vista)
         s3d_vista_view(sc, vista_row(sc), at, &tilt);
     int follow = world && sc->player < sc->n_objects;
@@ -3310,7 +3570,65 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (!world && !sc->vista) {
         int x0, z0, x1, z1;
         s3d_map_bounds(&x0, &z0, &x1, &z1);
-        const float margin = 24.0f;
+        float m_left = 24.0f, m_top = 24.0f, m_right = 24.0f;
+        if (sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0) {   /* other places may lie right beside this one */
+            const int16_t *ar = sc->area;
+            if (ar[0] > x0) x0 = ar[0], m_left = 0;
+            if (ar[1] > z0) z0 = ar[1], m_top = 0;
+            if (ar[2] < x1) x1 = ar[2], m_right = 0;
+            if (ar[3] < z1) z1 = ar[3];
+        }
+        /* A place smaller than the view: nearer, until it fills the picture;
+           but all the console shows of it stays in. Past sides painted to
+           the edge the ground goes on, mirrored (s3d_draw). */
+        {
+            static int box[4], side[2], seen;
+            static float fit = 1;
+            static uint32_t gen, map = ~0u;
+            static int16_t ar[4];
+            static int32_t cam[2];
+            int fresh = map != sc->map_id || memcmp(ar, sc->area, sizeof ar);
+            /* (another room of it may come into view) */
+            int moved = (sc->camera_x ^ cam[0]) >> 5 || (sc->camera_y ^ cam[1]) >> 5;
+            if (fresh || moved || gen != sc->map_generation || !seen || (seen < 40 && ++seen % 8 == 0)) {   /* (its colors may come late) */
+                int ok = s3d_content(sc, box, side);
+                seen = !ok ? 0 : fresh || !seen ? 1 : seen;
+                fresh |= seen == 1;
+            }
+            int cut = fresh || seen < 20 || abs(sc->camera_x - cam[0]) > 32 || abs(sc->camera_y - cam[1]) > 32;
+            map = sc->map_id, gen = sc->map_generation, cam[0] = sc->camera_x, cam[1] = sc->camera_y;
+            memcpy(ar, sc->area, sizeof ar);
+            float to = 1, t = tanf(fovy * 0.5f);
+            beyond[0] = beyond[1] = -1;
+            if (seen && g.s3.fit > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0) {
+                /* (everyone the console shows stays in the picture as well) */
+                int in[4] = {box[0], box[1], box[2], box[3]};
+                for (int k = 0; k < sc->n_objects; k++) {
+                    const ct_scene_object *o = &sc->object[k];
+                    int ox = o->x - sc->camera_x, oy = o->y - sc->camera_y;
+                    if (!o->n_pieces || ox < 0 || ox > 256 || oy < 0 || oy > 240)
+                        continue;
+                    in[0] = o->x - 20 < in[0] ? o->x - 20 : in[0], in[2] = o->x + 20 > in[2] ? o->x + 20 : in[2];
+                    in[1] = o->y - 40 < in[1] ? o->y - 40 : in[1], in[3] = o->y + 8 > in[3] ? o->y + 8 : in[3];
+                }
+                float iw = (float)(in[2] - in[0]), ih = (float)(in[3] - in[1]);
+                float w = (float)(box[2] - box[0]), h = (float)(box[3] - box[1]), up = tilt + fovy * 0.5f, dn = tilt - fovy * 0.5f;
+                up = up > 1.45f ? 1.45f : up;
+                float z_far = dist * sinf(tilt) - dist * cosf(tilt) * tanf(up), z_near = dist * sinf(tilt) - dist * cosf(tilt) * tanf(dn > 0 ? dn : 0);
+                float w_far = 2 * (dist - z_far * sinf(tilt)) * t * aspect, w_near = 2 * (dist - z_near * sinf(tilt)) * t * aspect;
+                float need = fmaxf(w_far / w, (z_near - z_far) / h);
+                float may = fminf(w_near / (fminf(iw, 256) + 4), (z_near - z_far) / (0.95f * fminf(ih, 224)));
+                to = sc->back_tiles ? clampf(may, 1, 1.3f) : clampf(need, 1, fmaxf(1, may));   /* (a backdrop fills it already) */
+                beyond[0] = side[0], beyond[1] = side[1];
+                if (box[0] > x0) x0 = box[0], m_left = 0;
+                if (box[1] > z0) z0 = box[1], m_top = 0;
+                if (box[2] < x1) x1 = box[2], m_right = 0;
+                if (box[3] < z1) z1 = box[3];
+            }
+            fit = cut ? to : fit + (to - fit) * 0.05f;
+            zoom *= fit;
+            dist /= fit;
+        }
         float below = tilt - fovy * 0.5f, above = tilt + fovy * 0.5f;   /* from straight down */
         if (above > 1.45f)
             above = 1.45f;
@@ -3318,14 +3636,127 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         float far_z = dist * sinf(tilt) - dist * cosf(tilt) * tanf(above);
         float far_len = dist * cosf(tilt) / cosf(above);   /* eye to the far edge's floor */
         float half_w = far_len * tanf(fovy * 0.5f) * aspect;
+        float want[2] = {at[0], at[2]};
         if (z1 > z0) {
-            float lo = (float)z0 - margin - far_z, hi = (float)z1 - near_z;
+            float lo = (float)z0 - m_top - far_z, hi = (float)z1 - near_z;
             at[2] = lo > hi ? 0.5f * (lo + hi) : at[2] < lo ? lo : at[2] > hi ? hi : at[2];
         }
         if (x1 > x0) {
-            float lo = (float)x0 - margin + half_w, hi = (float)x1 + margin - half_w;
+            float lo = (float)x0 - m_left + half_w, hi = (float)x1 + m_right - half_w;
             at[0] = lo > hi ? 0.5f * (lo + hi) : at[0] < lo ? lo : at[0] > hi ? hi : at[0];
         }
+        if (g.s3.look[0] == 0 && g.s3.look[1] == 0) {
+            /* But never so far that something the console shows is out of
+               the picture: what happens there is meant to be seen. */
+            float cx = (float)sc->camera_x, cz = (float)sc->camera_y;
+            float mid_w = dist * tanf(fovy * 0.5f) * aspect * 0.97f;
+            float lo = cz + 222.0f - near_z, hi = cz + 2.0f - far_z;
+            if (lo < hi)
+                at[2] = at[2] < lo ? lo : at[2] > hi ? hi : at[2];
+            lo = cx + 254.0f - mid_w, hi = cx + 2.0f + mid_w;
+            if (lo < hi)
+                at[0] = at[0] < lo ? lo : at[0] > hi ? hi : at[0];
+            /* The way off the console's view changes as it does; where a
+               script sets other limits for a place, it glides there. */
+            static float off[2];
+            static int32_t cam[2];
+            static uint32_t map = ~0u;
+            static int fresh;
+            if (map != sc->map_id || abs(sc->camera_x - cam[0]) > 32 || abs(sc->camera_y - cam[1]) > 32)
+                fresh = 20;   /* another place, or a cut (and its limits come some frames late) */
+            for (int k = 0; k < 2; k++) {
+                float now = (k ? at[2] : at[0]) - want[k];
+                float most = 5.0f + (float)abs((k ? sc->camera_y : sc->camera_x) - cam[k]);
+                off[k] = fresh ? now : off[k] + clampf(now - off[k], -most, most);
+            }
+            fresh -= fresh > 0;
+            map = sc->map_id, cam[0] = sc->camera_x, cam[1] = sc->camera_y;
+            at[0] = want[0] + off[0];
+            at[2] = want[1] + off[1];
+        }
+    }
+    /* A fight: everyone clear of the menu's bar, whichever side it is on, and
+       in the picture, with some ground before them for the lens to blur: it
+       is sharp as far as they stand. As they stand, not as they leap. */
+    if (!world && !vista) {
+        static float way, far_ = 1, speed[2];
+        static uint32_t fight_map;
+        float reach[2] = {0, 0};
+        static int bar[2], still[11];
+        static int16_t stood[11][4];
+        float to_way = 0, to_far = 1;
+        if (!sc->battle) {
+            bar[0] = bar[1] = 0;
+            memset(still, 0, sizeof still);
+        } else {
+            if (boxes) {
+                int top = 0, low = SCHED_HEIGHT;
+                for (int y = 0; y < SCHED_HEIGHT; y++) {
+                    int n = 0;
+                    for (int x = 2; x < SCHED_WIDTH; x += 6)
+                        n += boxes[y * SCHED_WIDTH + x] == 1;
+                    if (n > 30 && y < SCHED_HEIGHT / 2)
+                        top = y + 1;
+                    else if (n > 30 && y < low)
+                        low = y;
+                }
+                bar[0] = top > bar[0] && top < 90 ? top : bar[0];
+                bar[1] = SCHED_HEIGHT - low > bar[1] && low > 130 ? SCHED_HEIGHT - low : bar[1];
+            }
+            float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), head[11], foot[11];
+            float tall_ = g.s3.stretch > 0 ? g.s3.stretch : clampf(1 / st, 1, 1.4f);
+            int n = 0;
+            for (int k = 0; k < 11 && k < sc->n_objects; k++) {
+                const ct_scene_object *o = &sc->object[k];
+                int y0 = 999, fy = o->y - sc->camera_y;
+                for (int j = 0; j < o->n_pieces; j++) {
+                    int y = sc->oam[2 * (o->piece[j] & 127)] >> 8;
+                    y0 = y < y0 && y < 224 ? y : y0;
+                }
+                if (y0 == 999 || abs(o->x - stood[k][0]) > 1 || abs(o->y - stood[k][1]) > 1)
+                    still[k] = 0;
+                if (++still[k] == 1)
+                    stood[k][0] = (int16_t)o->x, stood[k][1] = (int16_t)o->y;
+                if (still[k] == 16)
+                    stood[k][2] = (int16_t)(fy - y0 > 100 ? 100 : fy - y0 < 24 ? 24 : fy - y0), stood[k][3] = 1;
+                if (y0 == 999 || still[k] < 16)
+                    continue;
+                head[n] = (float)stood[k][2] * tall_;
+                foot[n++] = (float)o->y;
+            }
+            float lo = (float)bar[0] / SCHED_HEIGHT + 0.02f, hi = 1 - fmaxf((float)bar[1] / SCHED_HEIGHT + 0.01f, 0.09f);
+            for (int step = 0; n && step < 60; step++) {
+                int high = 0, deep = 0;
+                for (int k = 0; k < n; k++) {
+                    float dz = foot[k] - at[2] - to_way, D = dist * to_far;
+                    high |= 0.5f - 0.5f * (head[k] * st - dz * ct) / ((D - head[k] * ct - dz * st) * t) < lo;
+                    deep |= 0.5f + 0.5f * dz * ct / ((D - dz * st) * t) > hi;
+                }
+                if (!high && !deep)
+                    break;
+                if (high && deep)
+                    to_far *= 1.02f;
+                else
+                    to_way += high ? -3.0f : 3.0f;
+            }
+            for (int k = 0; k < n; k++) {   /* how far out of the focus they are, near and far */
+                float z = 1 - (foot[k] + 6 - at[2] - to_way) * st / (dist * to_far), c = 1 - 1 / fmaxf(z, 0.2f);
+                reach[0] = fmaxf(reach[0], -c);
+                reach[1] = fmaxf(reach[1], c);
+            }
+        }
+        for (int k = 0; k < 2; k++)
+            lens_sharp[k] += (fminf(reach[k], 0.4f) - lens_sharp[k]) * 0.05f;
+        if (fight_map != sc->map_id && !sc->battle)   /* another place */
+            way = speed[0] = speed[1] = 0, far_ = 1;
+        fight_map = sc->map_id;
+        /* (off gently, and gently to a stop) */
+        speed[0] += (to_way - way) * 0.005f - speed[0] * 0.1414f;
+        speed[1] += (to_far - far_) * 0.005f - speed[1] * 0.1414f;
+        way += speed[0];
+        far_ += speed[1];
+        at[2] += way;
+        dist *= far_;
     }
     /* Up with the floor the leader is on, so nobody grows on the stairs. */
     static float floor_y;
@@ -3340,10 +3771,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     } else if (!world) {
         to = s3d_floor_at(sc, at[0], at[2]);
     }
-    floor_y = floor_map != sc->map_generation ? to : floor_y + (to - floor_y) * 0.12f;
-    floor_map = sc->map_generation;
+    /* (Not anew with every chest opened or tile changed on a map; but at once after a cut.) */
+    static int32_t floor_cam[2];
+    int cut = floor_map != sc->map_id + 1u || abs(sc->camera_x - floor_cam[0]) > 32 || abs(sc->camera_y - floor_cam[1]) > 32;
+    floor_y = cut ? to : floor_y + (to - floor_y) * 0.12f;
+    floor_map = sc->map_id + 1u, floor_cam[0] = sc->camera_x, floor_cam[1] = sc->camera_y;
     at[1] += floor_y;
-    at[2] += floor_y;
+    at[2] += floor_y + (world ? 0.0f : (float)sc->south);
     if (world)   /* up with what the party flies on */
         at[1] += 0.82f * S3D_FLIGHT * sc->lift;
     float eye[3] = {at[0], at[1] + dist * cosf(tilt), at[2] + dist * sinf(tilt)};
@@ -3360,6 +3794,23 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     m4_look(view, eye, at, up);
     m4_persp(proj, fovy, aspect, dist * 0.15f, dist * 5.0f, 1);
     m4_mul(mvp, proj, view);
+    if (g.s3.camlog && !world && (g.s3.camlog > 1 || g.frame % 30 == 0)) {
+        int who = sc->player < sc->n_objects ? sc->player : -1;
+        fprintf(stderr, "cam map %03X area %d %d %d %d size %d %d console %d %d look %.0f %.0f", sc->map_id, sc->area[0], sc->area[1],
+                sc->area[2], sc->area[3], sc->map_w * 16, sc->map_h * 16, sc->camera_x, sc->camera_y, (double)at[0], (double)at[2]);
+        for (int k = 0; k < 5 + (who >= 0); k++) {   /* left, right, top, bottom, middle; the leader */
+            static const int px[5][2] = {{8, 112}, {248, 112}, {128, 8}, {128, 216}, {128, 112}};
+            float x = k < 5 ? (float)(sc->camera_x + px[k][0]) : (float)sc->object[who].x;
+            float z = k < 5 ? (float)(sc->camera_y + px[k][1]) : (float)sc->object[who].y, y = k < 5 ? 0 : s3d_ground(sc, who);
+            z += y;
+            float q = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+            fprintf(stderr, " | %.2f %.2f", (double)((mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12]) / q),
+                    (double)((mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13]) / q));
+        }
+        if (who >= 0)
+            fprintf(stderr, " at %d %d", sc->object[who].x - sc->camera_x, sc->object[who].y - sc->camera_y);
+        fprintf(stderr, "\n");
+    }
     if (world) {
         s3d_world_view(sc, eye, at, up, fovy, dist, rw, rh);   /* snapped to the render target */
     } else {
@@ -3367,7 +3818,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         copies[0][0] = copies[0][1] = 0.0f;
         cloud_ni = 0;
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
-        s3d_snap_sprites(&v, &g.s3.spr);
+        if (!front)
+            s3d_snap_sprites(&v, &g.s3.spr);
         p_glBindVertexArray(g.s3.vao[1]);
         s3d_upload(g.s3.vbo[1], g.s3.ebo[1], &g.s3.spr, GL_STREAM_DRAW);
         p_glBindVertexArray(g.vao);
@@ -3420,6 +3872,32 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glClearColor(void_[0] * bright, void_[1] * bright, void_[2] * bright, 1.0f);
     p_glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     p_glClearColor(0, 0, 0, 0);
+    if (!world && sc->back_tiles) {   /* what the place hangs in front of */
+        int P = P3_BACK;
+        p_glUseProgram(g.prog[P]);
+        p_glDisable(GL_DEPTH_TEST);
+        p_glDepthMask(0);
+        bind_tex(0, g.s3.t_vram);
+        bind_tex(1, g.s3.t_cgram);
+        bind_tex(13, g.s3.t_back);
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, CT_SCENE_STRIDE, CT_SCENE_STRIDE, GL_RED_INTEGER,
+                          GL_UNSIGNED_SHORT, sc->back_tiles);
+        p_glUniform1i(U(P, "uVram"), 0);
+        p_glUniform1i(U(P, "uCgram"), 1);
+        p_glUniform1i(U(P, "uMap"), 13);
+        p_glUniform4i(U(P, "uSize"), sc->back_w, sc->back_h, sc->back_chr, ph);
+        float k = (float)rw / (float)pw;
+        p_glUniform4f(U(P, "uAt"), (float)sc->back_x, (float)sc->back_y, (float)ui_x * k, (float)ui_w * k);
+        p_glUniform1f(U(P, "uBright"), bright);
+        p_glUniform1i(U(P, "uStill"), sc->back_still);
+        int math = sc->battle && math_tex && math_on;
+        bind_tex(9, math_tex ? math_tex : g.t_mat);
+        p_glUniform1i(U(P, "uMath"), 9);
+        p_glUniform1f(U(P, "uMathAmt"), math ? 1.0f : 0.0f);
+        p_glDrawArrays(GL_TRIANGLES, 0, 3);
+        p_glEnable(GL_DEPTH_TEST);
+        p_glDepthMask(1);
+    }
     /* port: the models' program gets the same (asset packs) */
     /* pass -1: a room's third layer on every surface, blended as the console does */
     for (int pass = g.m_ni ? 1 : 0; pass >= (fog_mode && fog_on ? -1 : 0); pass--) {
@@ -3499,7 +3977,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             p_glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
         else
             p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-        s3d_draw(0, P3_SCENE);   /* (one copy, no offset) */
+        s3d_draw(0, P);   /* (one copy, no offset) */
         p_glDisable(GL_BLEND);
         p_glDepthMask(1);
         p_glDepthFunc(GL_LESS);
@@ -3588,6 +4066,54 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         draw_to(g.s3.ao[0].fbo, g.s3.ao[0].w, g.s3.ao[0].h);
         prof_mark("s3d_aoblur");
     }
+    /* What flies has clouds under it: real ones for the console's picture. */
+    float below[3];
+    int land = world && sc->sky_art;
+    if (land)   /* (the same from a land that floats, and the sky over them) */
+        below[0] = 0.96f, below[1] = 0.97f, below[2] = 1.0f;
+    if (g.s3.clouds > 0 && (land || (!world && !sc->battle && sc->flying && clouds_below(sc, below)))) {
+        static uint32_t map = ~0u;
+        static int was[2];
+        static float gone[2];
+        int w = land ? 1536 : 8 * sc->back_w, h = land ? 1024 : 8 * sc->back_h, here[2] = {land ? 0 : sc->back_x, land ? 0 : sc->back_y};
+        int d[2] = {here[0] - was[0], here[1] - was[1]};
+        was[0] = here[0], was[1] = here[1];
+        if (map != sc->map_id)
+            map = sc->map_id, d[0] = d[1] = 0;
+        d[0] = ((d[0] + w / 2) % w + w) % w - w / 2;
+        d[1] = ((d[1] + h / 2) % h + h) % h - h / 2;
+        gone[0] = fmodf(gone[0] + (float)d[0], 65536.0f);
+        gone[1] = fmodf(gone[1] + (float)d[1], 65536.0f);
+        s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        float line = -1;
+        if (land) {
+            float q[2];
+            for (int k = 0; k < 2; k++)
+                q[k] = mvp[k ? 3 : 1] * at[0] + mvp[k ? 11 : 9] * (float)sc->sky_line + mvp[k ? 15 : 13];
+            line = 0.5f + 0.5f * q[0] / q[1];   /* (the picture is kept from its top down) */
+        }
+        p_glUseProgram(g.prog[P3_BELOW]);
+        p_glUniform1f(U(P3_BELOW, "uLine"), line);
+        float light = 0.3f * below[0] + 0.6f * below[1] + 0.1f * below[2];
+        int P = P3_BELOW;
+        p_glUseProgram(g.prog[P]);
+        p_glUniform1i(U(P, "uDepth"), 0);
+        bind_tex(0, g.s3.t_depth);
+        p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
+        p_glUniform3f(U(P, "uRight"), v.right[0], v.right[1], v.right[2]);
+        p_glUniform3f(U(P, "uUp"), v.up[0], v.up[1], v.up[2]);
+        p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
+        p_glUniform4f(U(P, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
+        p_glUniform4f(U(P, "uGone"), gone[0], gone[1], (float)(g.frame % 360000u) / 60.0f, bright);
+        p_glUniform3f(U(P, "uCol"), below[0], below[1], below[2]);
+        p_glUniform2f(U(P, "uSun"), light > 0.5f && !land ? 0.30f * g.s3.rays : 0.0f, light > 0.5f ? 0.62f : 0.40f);
+        p_glUniform1f(U(P, "uAspect"), aspect);
+        p_glEnable(GL_BLEND);
+        p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        draw_to(g.s3.fbo_lit, rw, rh);
+        p_glDisable(GL_BLEND);
+        prof_mark("s3d_below");
+    }
 
     /* The light in the air, added on (the depth in its alpha stays). */
     float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (1.0f - clampf(rain_amt + snow_amt, 0, 1)) * (dim_sky ? 0.3f : 1.0f) : 0.0f;
@@ -3636,17 +4162,25 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         weather_wind(sc);
     if (a > 0.02f)
         n_air = weather_list(sc, a, air);
+    float side = dist * tanf(fovy * 0.5f) * aspect * 1.25f;
+    if (g.s3.fx > 0)
+        s3d_pits_step(sc, &g.s3.map, at, side, world ? NULL : room_at);
+    if (!world && g.s3.fx > 0) {
+        float st = g.s3.stretch > 0 ? g.s3.stretch : clampf(1 / sinf(tilt), 1, 1.4f);
+        s3d_view look = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
+        s3d_ice_step(sc, ice_who, sc->ice == 1, &look, st);
+        s3d_bolt_step(sc, &look, st);
+    }
     if (alive) {
-        float side = dist * tanf(fovy * 0.5f) * aspect * 1.25f;
         for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
             s3d_life_step(sc, at, side, rain_amt, world ? NULL : room_at);
     }
-    for (int set = 0; set < 2; set++) {
-        if (set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
+    for (int set = 0; set < 6; set++) {
+        if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
             continue;
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         int n;
-        const s3d_drop *q = set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
+        const s3d_drop *q = set == 5 ? s3d_stage_draw(sc, (float)(g.frame % 360000u) / 60.0f, &n) : set == 4 ? s3d_bolt_draw(&v, &n) : set == 3 ? s3d_ice_draw(&v, &n) : set == 2 ? s3d_pits_draw(&v, &n) : set ? s3d_life_draw(&v, L, &n) : s3d_fx_drops(v.right, v.up, &n);
         if (n) {
             int P = P3_DROPS;
             p_glUseProgram(g.prog[P]);
@@ -3684,7 +4218,6 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         float fl[CT_SCENE_MAX_FLYERS][4];
         int n = 0;
         while (n < CT_SCENE_MAX_FLYERS && s3d_flyer_form(n, &forms[0][64 * n], 256, fl[n])) {
-            fl[n][3] = sc->lift;
             n++;
         }
         if (n) {
@@ -3762,6 +4295,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float S[3], struck = !weather_on() ? 0.0f : world ? sc->climate == CT_CLIMATE_RUINED ? lightning(0.8f, S) * a : 0.0f
                                                           : lightning(sc->life & CT_LIFE_STORM ? 1.0f : rain_amt, S) * a;
+    float B[3], F[3] = {0.62f, 0.74f, 1.02f}, H[3], bolt = !world && g.s3.fx > 0 ? s3d_bolt_flash(B, H) * a : 0.0f;   /* one close by */
+    int near_ = bolt > struck;
+    if (near_)
+        struck = bolt, memcpy(S, B, sizeof S), memcpy(F, H, sizeof F);
     if (struck > 0.0f) {   /* the shadow map again, from where it strikes: nothing after this needs the sun's */
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
         float smvp[16];
@@ -3785,8 +4322,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
         p_glUniform3f(U(P, "uLightDir"), S[0], S[1], S[2]);
         p_glUniform4f(U(P, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
-        struck *= sc->life & CT_LIFE_STORM ? 2.6f : 1.0f;   /* (a night sky takes more) */
-        p_glUniform3f(U(P, "uFlash"), 0.62f * struck, 0.74f * struck, 1.02f * struck);
+        struck *= near_ ? 1.3f : sc->life & CT_LIFE_STORM ? 2.6f : 1.0f;   /* (a night sky takes more) */
+        p_glUniform3f(U(P, "uFlash"), F[0] * struck, F[1] * struck, F[2] * struck);
         p_glEnable(GL_BLEND);
         p_glBlendFuncSeparate(GL_DST_COLOR, GL_ONE, GL_ZERO, GL_ONE);
         draw_to(g.s3.fbo_lit, rw, rh);
@@ -3818,13 +4355,61 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glViewport(0, 0, pw, ph);
     }
 
-    if (ui_mode)   /* the overlay draws it */
+    int flats = 0;
+    unsigned spell = 0;
+    for (int k = 0; boxes && k < SCHED_WIDTH * SCHED_HEIGHT; k++) {
+        flats |= boxes[k] == 3;
+        spell |= boxes[k] >= 4 ? 1u << (boxes[k] & 15) : 0;
+    }
+    for (int part = 4; part < 16; part++) {   /* as large as, and where, the fighter it is on is seen from here */
+        if (!(spell >> part & 1))
+            continue;
+        int who = part - 4, one = part < 15 && who < sc->n_objects;   /* (15: about the middle of them all) */
+        int x0 = one ? sc->object[who].x - (int)sc->camera_x : 128, y0 = one ? sc->object[who].y - (int)sc->camera_y : 140;
+        float up = one ? s3d_ground(sc, who) : floor_y;
+        float x = (float)(sc->camera_x + x0), z = (float)(sc->camera_y + y0) + up, X[2], Y = 0;
+        for (int k = 0; k < 2; k++, x += 16) {
+            float q = mvp[3] * x + mvp[7] * up + mvp[11] * z + mvp[15];
+            X[k] = 0.5f + 0.5f * (mvp[0] * x + mvp[4] * up + mvp[8] * z + mvp[12]) / q;
+            Y = 0.5f + 0.5f * (mvp[1] * x + mvp[5] * up + mvp[9] * z + mvp[13]) / q;
+        }
+        float px = (X[1] - X[0]) / 16.0f, py = px * (float)pw / (float)ph;   /* a console pixel, of the picture */
+        float mid[2] = {X[0] + (128.0f - (float)x0) * px, Y + (112.0f - (float)y0) * py};
+        if (sc->vista) {   /* as large as on the console, its left half at the picture's left side */
+            px = (float)ui_w / (float)pw / 256.0f, py = 1 / 224.0f;
+            mid[0] = part == 4 ? 128 * px : 1 - 128 * px, mid[1] = 0.5f;
+        }
+        p_glUseProgram(g.prog[P3_UI]);
+        p_glUniform1i(U(P3_UI, "uColor"), 0);
+        p_glUniform1i(U(P3_UI, "uLayer"), 1);
+        p_glUniform1i(U(P3_UI, "uBox"), 2);
+        p_glUniform1i(U(P3_UI, "uOnly"), part);
+        p_glUniform4f(U(P3_UI, "uFx"), mid[0], mid[1], 256.0f * px, 224.0f * py);
+        p_glUniform1i(U(P3_UI, "uEncode"), g.s3.scaled);
+        bind_tex(0, g.t_color);
+        bind_tex(1, g.t_layer);
+        bind_tex(2, g.s3.t_box);
+        p_glViewport(0, 0, pw, ph);
+        if (whole_px && (sc->vista || part == whole_part)) {
+            static GLuint t;
+            enum { TW = 2 * SCHED_WIDTH, TH = 2 * SCHED_HEIGHT };
+            if (!t)
+                t = make_tex(TW, TH, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
+            bind_tex(0, t);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TW, TH, GL_RGBA, GL_UNSIGNED_BYTE, whole_px);
+            p_glUniform1i(U(P3_UI, "uOnly"), !sc->vista ? 16 : part == 4 ? 17 : 18);
+            p_glUniform4f(U(P3_UI, "uFx"), mid[0], mid[1], 512.0f * px, 448.0f * py);
+        }
+        p_glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (ui_mode && !flats)   /* the overlay draws it */
         return 0;
     /* The UI, flat on top, at the picture's size. */
     p_glUseProgram(g.prog[P3_UI]);
     p_glUniform1i(U(P3_UI, "uColor"), 0);
     p_glUniform1i(U(P3_UI, "uLayer"), 1);
     p_glUniform1i(U(P3_UI, "uUiZ"), world ? -1 : ui_z);   /* the world map's BG3 is clouds */
+    p_glUniform1i(U(P3_UI, "uOnly"), ui_mode != 0);
     p_glUniform1i(U(P3_UI, "uEncode"), g.s3.scaled);
     p_glUniform1i(U(P3_UI, "uBox"), 2);
     bind_tex(0, g.t_color);
@@ -3855,6 +4440,8 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
        map view; else the 2D path; both while crossfading. Fading out with
        no scene left (a battle starting), the last 3D frame stays. */
     const ct_scene *sc = g.s3.scene;
+    if (sc)
+        wash_update(sc, st);
     int want3 = s->scene3d && g.s3.ok && sc &&
                 (sc->mode == CT_SCENE_FIELD || sc->mode == CT_SCENE_WORLD) && sc->vram &&
                 !(st && st->mode == 7) &&
@@ -3863,9 +4450,31 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
                    black screen with text), so the 3D view would show a
                    map nobody sees */
                 !(st && !((st->main_enabled | st->sub_enabled) & 3));
+    /* Between a fight and the map, and while a map loads, the game describes
+       no scene, or not yet the one on the screen. The console's picture
+       stands still then: so does the last one in 3D, while it does. */
+    static uint8_t last_px[SCHED_WIDTH * SCHED_HEIGHT / 89 + 1][3];
+    static int last_3d;
+    int hold = 0;
+    if (want3 || last_3d) {
+        int n = 0, moved = 0, lit = 0;
+        for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k += 89, n++) {
+            const uint8_t *p = bgrx + 4 * k;
+            uint8_t *q = last_px[n];
+            lit += p[0] + p[1] + p[2] > 24;
+            moved += abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2]) > 24;
+            if (want3)
+                memcpy(q, p, 3);
+        }
+        /* (A card with a few words on black isn't the black picture before it.) */
+        hold = !want3 && s->scene3d && last_3d && moved * 25 < n && lit * 20 > n && !(st && st->mode == 7) &&
+               st && st->brightness > 0 && (st->main_enabled | st->sub_enabled) & 3;
+        last_3d = want3 || hold;
+    }
     /* How the console shows a room's third layer: 0 not, 1 as it is, 2 half
        and half, 3 added, 4 taken away. */
     fog_mode = fog_main = 0;
+    flat_pic = st && (st->mode == 7 || st->mode == 2);
     mix_mode = 0;
     veil[0] = veil[1] = 1;
     if (st && !fog_main && st->sub_enabled & 4 && st->math_enabled & 3) {
@@ -3876,11 +4485,14 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         (st->math_enabled & 1) && st->add_subscreen)
         mix_mode = st->subtract_color ? 4 : st->half_color ? 2 : 3;
     if (st && sc && sc->mode == CT_SCENE_FIELD && st->mode == 1) {
-        if (st->main_enabled & 4) {
+        /* (on both screens: the front two lie over it on the one, what is
+           added to them from the other is what one sees of it) */
+        int added = (st->sub_enabled & 4) && (st->math_enabled & 3) && st->add_subscreen;
+        if (st->main_enabled & 4 && !added) {
             fog_main = 1;
             fog_mode = !(st->math_enabled & 4) || !st->add_subscreen ? 1
                        : st->half_color ? 2 : st->subtract_color ? 1 : 3;
-        } else if ((st->sub_enabled & 4) && (st->math_enabled & 3) && st->add_subscreen)
+        } else if (added)
             fog_mode = st->subtract_color ? 4 : st->half_color ? 2 : 3;
     }
     /* A text box takes the third layer's place on the console: the light or
@@ -3896,7 +4508,9 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             held_map = sc && sc->mode == CT_SCENE_FIELD ? sc->map_id : ~0u;
             held = 0;
         }
-        if (fog_mode) {
+        if (sc && sc->battle) {   /* (there that layer is the fight's bar) */
+            held = 0;
+        } else if (fog_mode) {
             held = fog_mode;
             held_main = fog_main;
             off = 0;
@@ -3911,7 +4525,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     /* In a wide view a page has the whole screen behind it at once; else it eases in. */
     g.page_amt = ui_mode == 2 ? (offscreen || aspect_mode == HD2D_ASPECT_WIDE ? 1.0f : fminf(g.page_amt + 0.12f, 1.0f))
                               : want3 && !sc->battle && st && st->brightness < 15 ? 0.0f : fmaxf(g.page_amt - 0.12f, 0.0f);
-    wide_now = aspect_mode == HD2D_ASPECT_WIDE && want3;
+    wide_now = aspect_mode == HD2D_ASPECT_WIDE && (want3 || hold);
     int px, py, pw, ph;
     picture_rect(ow, oh, &px, &py, &pw, &ph);
     if (resize(ow, oh, pw, ph))
@@ -3989,12 +4603,12 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     bind_tex(0, g.t_color);
     bind_tex(1, g.t_layer);
 
-    if (!s->scene3d || (!want3 && (g.s3.pic_w != pw || g.s3.pic_h != ph)))
+    if (!s->scene3d || (!want3 && !hold && (g.s3.pic_w != pw || g.s3.pic_h != ph)))
         g.s3.amt = 0.0f;
     else if (aspect_mode == HD2D_ASPECT_WIDE)
-        g.s3.amt = want3 ? 1.0f : 0.0f;   /* two shapes of picture: no crossfade */
+        g.s3.amt = want3 || hold ? 1.0f : 0.0f;   /* two shapes of picture: no crossfade */
     else
-        g.s3.amt = want3 ? fminf(g.s3.amt + S3D_FADE_STEP, 1.0f)
+        g.s3.amt = want3 || hold ? fminf(g.s3.amt + S3D_FADE_STEP, 1.0f)
                          : fmaxf(g.s3.amt - S3D_FADE_STEP, 0.0f);
     float amt3 = g.s3.amt;
 

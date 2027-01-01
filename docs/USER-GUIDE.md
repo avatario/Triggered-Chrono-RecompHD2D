@@ -562,8 +562,8 @@ The two have no controller button by default (the back buttons are taken); bind 
 `key_rewind=` and `key_framestep=`. The quick menu's Time tiles do the same.
 
 - **Rewind** keeps a snapshot of the whole machine every 4 frames (about 15 a second),
-  as many as `rewind_seconds` allows (default 5, `0` turns it off), compressed against the
-  one before and never more than about 32 MB. Holding the key steps back through them,
+  as many as `rewind_seconds` allows (default 60, `0` turns it off), compressed against the
+  one before and never more than about 192 MB. Holding the key steps back through them,
   sound off. The cartridge's own save is left as it is, as for a quick load: rewinding
   never undoes an in-game save. It stops at the oldest snapshot while you hold on, and it
   does not work while `--record` writes a script (a rewound frame would be recorded twice;
@@ -693,7 +693,7 @@ All in the [menu](#the-menu) (Display, Controls and Save states tabs) and in
 | `integer_scale` | `on` | the original picture only |
 | `always_run` | `off` | |
 | `slow_speed` | `100` | 25, 50, 100, 200, 300 or 400 percent |
-| `rewind_seconds` | `5` | 0 to 30; 0 is off |
+| `rewind_seconds` | `60` | 0 to 300; 0 is off |
 | `rumble` | `light` | `off`, `medium`, `strong` ([Rumble](#rumble)) |
 | `rumble_sounds` | `off` | pulses for low booms in the sound too |
 

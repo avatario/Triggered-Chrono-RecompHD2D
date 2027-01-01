@@ -206,7 +206,7 @@ static void distances(int cls)
 /* How near each cell of water is to land, for the surf (0-255: 32 px away
    to there). */
 static uint8_t shore_map[WS * WS][4];
-static float cold_[WS][WS], hot_[WS][WS];   /* snow and ice; lava: each spread over what is near */
+static float cold_[WS][WS];   /* snow and ice, spread over what is near */
 static uint8_t beach[WS][WS];    /* water by the game, mostly sand in the picture */
 static float sea_blue[WS][WS];   /* how blue each cell is: a dull sea hardly moves */
 
@@ -231,10 +231,39 @@ static uint8_t part(float v, float lo, float hi)
     return (uint8_t)(255.0f * v * v * (3 - 2 * v));
 }
 
+static struct { float x, y, n; } vent[S3D_MAX_VENTS];   /* the volcanoes' summits */
+static int n_vents;
+static uint8_t red_[WS][WS];   /* lava: they stand in it */
+int s3d_world_lava(float x, float z)
+{
+    int cx = (int)floorf(x / 8), cy = (int)floorf(z / 8), n = 0;
+    for (int k = 0; k < 9; k++) {
+        int nx = cx + k % 3 - 1, ny = cy + k / 3 - 1;
+        if (gwrap)
+            nx = ((nx % gw) + gw) % gw, ny = ((ny % gh) + gh) % gh;
+        n += nx >= 0 && ny >= 0 && nx < gw && ny < gh && red_[ny][nx];
+    }
+    return n == 9;
+}
+int s3d_world_vent(int k, const float near_[3], float at[3], float *size)
+{
+    if (k >= n_vents)
+        return 0;
+    float mw = 8.0f * (float)gw, mh = 8.0f * (float)gh;
+    at[0] = vent[k].x, at[2] = vent[k].y;
+    at[1] = s3d_world_height(at[0], at[2]) + 1;
+    at[2] -= 9;   /* (the crater is behind the rim) */
+    if (gwrap) {
+        at[0] += mw * roundf((near_[0] - at[0]) / mw);
+        at[2] += mh * roundf((near_[2] - at[2]) / mh);
+    }
+    *size = vent[k].n;
+    return 1;
+}
+
 static void find_shores(void)
 {
     spread(cold_, 4);
-    spread(hot_, 3);
     static float d[WS][WS];
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
@@ -267,7 +296,6 @@ static void find_shores(void)
             blue = blue < 0 ? 0 : blue > 1 ? 1 : blue;
             shore_map[y * WS + x][0] = d[y][x] >= 32 ? 0 : (uint8_t)(255.0f * (1 - d[y][x] / 32.0f));
             shore_map[y * WS + x][2] = part(cold_[y][x], 0.10f, 0.45f);
-            shore_map[y * WS + x][3] = part(hot_[y][x], 0.03f, 0.25f);
             shore_map[y * WS + x][1] = (uint8_t)(255.0f * (0.15f + 0.85f * blue * blue * (3 - 2 * blue)));
         }
 }
@@ -295,7 +323,7 @@ static void classify(const ct_scene *s)
             lum_[y][x] = f.lum;
             sea_blue[y][x] = f.b - f.r;
             cold_[y][x] = f.lum > 0.60f && fabsf(f.r - f.b) < 0.16f && fabsf(f.r - f.g) < 0.10f;
-            hot_[y][x] = f.r > 0.6f && f.g < 0.4f * f.r && f.b < 0.05f;
+            red_[y][x] = f.r > 0.4f && f.r - 1.6f * f.g > 0.2f && f.b < 0.12f;
             beach[y][x] = f.blue < 0.5f && f.lum > 0.35f;
             int green = f.g > f.r + 0.016f && f.g > f.b + 0.016f, red = f.r > f.b + 0.02f && f.lum < 0.6f;
             water[y][x] = (c->cls == CT_CELL_WATER && (f.blue >= 0.5f || (dull && !green && !red))) || (f.blue >= 0.9f && f.lum < 0.5f);   /* (grey seas, and the ice on them) */
@@ -364,6 +392,59 @@ static void classify(const ct_scene *s)
                     k = S3D_W_FLAT;
             }
             wcls[y][x] = (uint8_t)k;
+        }
+}
+
+/* A volcano: a high peak with lava about its foot. Lava lights what is near
+   it, a crater more (the shore map's alpha). */
+static void find_vents(void)
+{
+    n_vents = 0;
+    static float near_[WS][WS];
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            near_[y][x] = red_[y][x];
+    spread(near_, 1);
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            shore_map[y * WS + x][3] = part(0.45f * near_[y][x], 0, 1);
+    /* Over lava the first channel is how near its own shore is (0: 48 px out). */
+    static float d[WS][WS];
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++)
+            d[y][x] = red_[y][x] ? 48.0f : 0.0f;
+    for (int pass = 0; pass < 7; pass++)
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                for (int k = 0; k < 9 && d[y][x] > 0; k++) {
+                    float v = d[cell_y(y + k / 3 - 1)][cell_x(x + k % 3 - 1)] + (k & 1 ? 8.0f : k == 4 ? 0.0f : 11.3f);
+                    d[y][x] = v < d[y][x] ? v : d[y][x];
+                }
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            int by_ = red_[y][x];
+            for (int k = 0; k < 25 && !by_; k++)
+                by_ = red_[cell_y(y + k / 5 - 2)][cell_x(x + k % 5 - 2)];
+            if (by_ && wcls[y][x] != S3D_W_WATER)
+                shore_map[y * WS + x][0] = (uint8_t)(255.0f * (1 - d[y][x] / 48.0f));
+        }
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw && n_vents < S3D_MAX_VENTS; x++) {
+            int red = 0, top = cellh[y][x] >= 30;
+            for (int k = 0; top && k < 169; k++) {
+                int nx = cell_x(x + k % 13 - 6), ny = cell_y(y + k / 13 - 6);
+                float h = cellh[ny][nx];
+                red += red_[ny][nx];
+                top = h < cellh[y][x] || (h == cellh[y][x] && k >= 84);   /* (of equals, the last) */
+            }
+            if (!top || red < 28)
+                continue;
+            vent[n_vents].x = 8.0f * (float)x + 4, vent[n_vents].y = 8.0f * (float)y + 4, vent[n_vents++].n = 9;
+            for (int k = 0; k < 15 * 15; k++) {
+                int dx = k % 15 - 7, dy = k / 15 - 7;
+                uint8_t *a = &shore_map[cell_y(y + dy) * WS + cell_x(x + dx)][3], v = part(1 - sqrtf((float)(dx * dx + dy * dy)) / 7.5f, 0, 1.3f);
+                *a = v > *a ? v : *a;
+            }
         }
 }
 
@@ -474,6 +555,7 @@ static void heights(void)
             o[2] = (uint8_t)lrintf((-dz / l * 0.5f + 0.5f) * 255.0f);
             o[3] = 255;
         }
+    find_vents();
 }
 
 /* ---- the mesh ---- */
@@ -497,6 +579,9 @@ static uint32_t pack(const ct_scene_layer *L, uint16_t e, int normal, uint32_t f
    wall; walls stand, roofs lean back, the rest is a terrace a few px up.
    D: a mound over its picture's width. T: a cone. */
 enum { PXW = WS * 8, TERRACE = 4 };
+static uint8_t dome[PXW * PXW];   /* in a dome's round */
+static uint8_t over[PXW * PXW];   /* a dome's picture above its entrance: nobody on foot is in front of it */
+static int goes_in;               /* who is drawn now is in one: its front hides them */
 static uint8_t pkind[PXW * PXW], proof[PXW * PXW], pown[PXW * PXW];
 static int16_t ph[PXW * PXW];    /* a picture pixel's height */
 static int16_t col[PXW * PXW];   /* the solid over (x, z): its height, -1 none */
@@ -690,6 +775,8 @@ static void model_round(int n, int tree)
         if (tree && !wood)
             set_col(x, back, ph[list[k]], 1);
     }
+    for (int k = 0; !tree && R > 13 && k < n; k++)
+        over[list[k]] = low[list[k] % PXW] - list[k] / PXW > 18;
     /* Solid between: as high as the lower of its neighbours along z. */
     for (int x = x0; x <= x1; x++) {
         int last = -1;
@@ -699,8 +786,10 @@ static void model_round(int n, int tree)
             for (int q = last + 1; last >= 0 && q < z; q++) {
                 int a = col[last * PXW + x], b = col[z * PXW + x];
                 set_col(x, q, a < b ? a : b, 1);
+                dome[q * PXW + x] |= !tree && R > 13;
             }
             last = z;
+            dome[z * PXW + x] |= !tree && R > 13;
         }
     }
 }
@@ -737,6 +826,8 @@ static void find_models(const ct_scene *s)
     have_models = 0;
     if (!F || !F->shapes || F->bpp != 4)
         return;
+    memset(dome, 0, sizeof dome);
+    memset(over, 0, sizeof over);
     memset(pkind, 0, sizeof pkind);
     memset(proof, 0, sizeof proof);
     memset(pown, 0, sizeof pown);
@@ -1098,7 +1189,15 @@ static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e,
                   y0 = floorf(oy + (float)(y + ty * 8) * ky + 0.5f),
                   y1 = floorf(oy + (float)(y + ty * 8 + 8) * ky + 0.5f);
             float c[4][3], at = d;
-            if (flags & S3D_RAISED)
+            int hid = 0;
+            if (flags & S3D_RAISED && have_models && !s->n_flyers)
+                for (int k = 0; k < 64; k++) {
+                    int mx = (s->camera_x + x + tx * 8 + (k & 7)) % (gw * 8), my = (s->camera_y + y + ty * 8 + (k >> 3)) % (gh * 8);
+                    hid += over[(my < 0 ? my + gh * 8 : my) * PXW + (mx < 0 ? mx + gw * 8 : mx)];
+                }
+            if (hid > 24)
+                at += 64;   /* (the dome is before it, whoever it is part of) */
+            else if (flags & S3D_RAISED && !goes_in)
                 at -= clear_of_models(s, v, w1 >> 12 & 3, x + tx * 8, y + ty * 8, d, x0, y0, kx);
             unproject(v, x0, y0, at, c[0]);
             unproject(v, x1, y0, at, c[1]);
@@ -1118,10 +1217,10 @@ static void emit_entry(const ct_scene *s, s3d_mesh *m, const s3d_view *v, int e,
 
 /* What is in the air (ct_scene.flyer): each one's pixels about its middle. */
 static uint8_t flyer_px[CT_SCENE_MAX_FLYERS][64][64];
-static float flyer_at[CT_SCENE_MAX_FLYERS][3];
+static float flyer_at[CT_SCENE_MAX_FLYERS][4];   /* where; world px to one of its outline */
 static int flyer_n;
 
-static void flyer_entry(const ct_scene *s, int e, uint8_t px[64][64], int cx, int cy)
+static void flyer_entry(const ct_scene *s, int e, uint8_t px[64][64], int cx, int cy, int per)
 {
     int x, y, size;
     if (!oam_entry(s, e, &x, &y, &size))
@@ -1130,7 +1229,7 @@ static void flyer_entry(const ct_scene *s, int e, uint8_t px[64][64], int cx, in
     int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1;
     for (int v = 0; v < size; v++)
         for (int u = 0; u < size; u++) {
-            int sx = hf ? size - 1 - u : u, sy = vf ? size - 1 - v : v, X = x + u - cx + 32, Y = y + v - cy + 32;
+            int sx = hf ? size - 1 - u : u, sy = vf ? size - 1 - v : v, X = (x + u - cx) / per + 32, Y = (y + v - cy) / per + 32;
             int used = ((((w1 & 0xFF) >> 4) + (sy >> 3)) << 4) | (((w1 & 0xF) + (sx >> 3)) & 0xF);
             uint32_t a = s->obj_chr[(w1 >> 8) & 1] + (uint32_t)used * 16 + (uint32_t)(sy & 7);
             unsigned p = s->vram[a & S3D_ADDR_MASK], q = s->vram[(a + 8) & S3D_ADDR_MASK], b = 7 - (sx & 7);
@@ -1139,7 +1238,7 @@ static void flyer_entry(const ct_scene *s, int e, uint8_t px[64][64], int cx, in
         }
 }
 
-int s3d_flyer_form(int k, uint8_t *out, int stride, float at[3])
+int s3d_flyer_form(int k, uint8_t *out, int stride, float at[4])
 {
     if (k >= flyer_n)
         return 0;
@@ -1188,7 +1287,14 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
             fx += mw * roundf((v->at[0] - fx) / mw);
             fz += mh * roundf((v->at[2] - fz) / mh);
         }
-        float F[3] = {fx, s3d_world_height(fx, fz) - (float)o->z, fz};
+        float F[3] = {fx, s3d_world_height(fx, fz), fz};
+        goes_in = !s->n_flyers && o->z >= 0 && o->n_pieces <= 4 &&
+                  dome[(((o->y - 3) % (gh * 8) + gh * 8) % (gh * 8)) * PXW + o->x % (gw * 8)];
+        if (goes_in)   /* on the floor in there, not up on its roof */
+            F[1] = 0;
+        if (o->z < 0)   /* it floats: nearer the eye, so that it is seen in the same place */
+            for (int i = 0; i < 3; i++)
+                F[i] += (v->eye[i] - F[i]) * (float)-o->z / (v->eye[1] - s3d_world_height(fx, fz));
         int in_air = 0;
         for (int j = 0; j < s->n_flyers; j++)
             in_air |= s->flyer[j] == k;
@@ -1209,7 +1315,7 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
         float kk = floorf(v->focal / focus + 0.5f);
         kk = kk < 1 ? 1 : kk;
         /* The foot's console position: the pieces keep their layout around it. */
-        float fcx = (float)o->x - (float)s->camera_x, fcy = (float)o->y - (float)s->camera_y;
+        float fcx = (float)o->x - (float)s->moved_x[k] - (float)s->camera_x, fcy = (float)o->y - (float)s->camera_y;
         if (s->wrap) {
             fcx -= mw * roundf(fcx / mw);
             fcy -= mh * roundf(fcy / mh);
@@ -1221,18 +1327,29 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
         if (in_air && flyer_n < CT_SCENE_MAX_FLYERS) {
             memset(flyer_px[flyer_n], 0, sizeof flyer_px[0]);
             for (int j = 0; j < o->n_pieces; j++)
-                flyer_entry(s, o->piece[j] & 127, flyer_px[flyer_n], (int)lroundf(fcx), (int)lroundf(fcy) - 8);
+                flyer_entry(s, o->piece[j] & 127, flyer_px[flyer_n], (int)lroundf(fcx), (int)lroundf(fcy) - 8, 1);
+            flyer_at[flyer_n][3] = 1;
+            memcpy(flyer_at[flyer_n++], F, sizeof F);
+        }
+        if (o->z < 0 && flyer_n < CT_SCENE_MAX_FLYERS && !(k && s->object[k - 1].x == o->x && s->object[k - 1].y == o->y)) {
+            memset(flyer_px[flyer_n], 0, sizeof flyer_px[0]);   /* (the chained mountain, all its objects) */
+            for (int i = k; i < s->n_objects && s->object[i].x == o->x && s->object[i].y == o->y; i++)
+                for (int j = 0; j < s->object[i].n_pieces; j++)
+                    flyer_entry(s, s->object[i].piece[j] & 127, flyer_px[flyer_n], (int)lroundf(fcx), (int)lroundf(fcy) - 52, 2);
+            flyer_at[flyer_n][3] = 2;
             memcpy(flyer_at[flyer_n++], F, sizeof F);
         }
         s3d_figure_begin();
-        for (int j = 0; j < o->n_pieces; j++)
-            figure_entry(s, o->piece[j] & 127);
+        for (int i = 0; i < s->n_objects && i < CT_SCENE_MAX_OBJECTS; i++)   /* (one figure can be several objects) */
+            for (int j = 0; (i == k || (s->object[i].x == o->x && s->object[i].y == o->y && o->n_pieces + s->object[i].n_pieces > 32)) && j < s->object[i].n_pieces; j++)
+                figure_entry(s, s->object[i].piece[j] & 127);
         for (int j = 0; j < o->n_pieces; j++) {
             int e = o->piece[j] & 127;
             /* Lower OAM entries draw in front: a hair toward the camera. */
             emit_entry(s, m, v, e, d - (float)(127 - e) * 0.01f, ox, oy, kk, kk, S3D_RAISED);
         }
-        for (int i = first; in_air && i < m->nv; i++)   /* (sky.frag has its shadow) */
+        goes_in = 0;
+        for (int i = first; (in_air || o->z < 0) && i < m->nv; i++)   /* (sky.frag has its shadow) */
             m->v[i].tile &= ~S3D_RAISED;
     }
     /* The rest (captions, cursors): flat over the picture where the console

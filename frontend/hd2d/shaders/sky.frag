@@ -70,8 +70,8 @@ float under(vec3 p)
         if (up < 3.0)
             continue;
         vec2 d = p.xz + L.xz / L.y * up - uFlyer[k].xz;
-        vec2 q = vec2(d.x, d.y * 1.15) + vec2(32.0, 32.0);
-        float soft = 0.5 + 0.012 * up, s = 0.0;
+        vec2 q = vec2(d.x, d.y * 1.15) / uFlyer[k].w + vec2(32.0, 32.0);   // (w: px of the world to one of its outline)
+        float soft = (0.5 + 0.012 * up) / sqrt(uFlyer[k].w), s = 0.0;
         for (int j = 0; j < 9; j++) {
             vec2 o = q + (vec2(float(j % 3), float(j / 3)) - 1.0) * soft;
             if (min(o.x, o.y) > 1.0 && max(o.x, o.y) < 63.0)
@@ -127,7 +127,7 @@ void main()
                     break;
             }
         float thin = uClear.z * (1.0 - smoothstep(26.0, 88.0, distance((uEye + dir * (uSlab.x - uEye.y) / dir.y).xz, uClear.xy)));
-        thin = 1.0 - (1.0 - thin) * mix(0.62, 1.0, smoothstep(0.0, 0.26, vUV.y));   // (fainter right at the picture's foot)
+        thin = 1.0 - (1.0 - thin) * mix(0.62, 1.0, smoothstep(0.0, 0.26, 1.0 - vUV.y));   // (fainter right at the picture's foot)
         got *= 1.0 - thin;
         left = mix(left, 1.0, thin);
     }
@@ -135,7 +135,7 @@ void main()
     // The sun is up to the left, out of the picture; its light comes in past the clouds.
     vec3 beam = vec3(0.0);
     if (uAir.z > 0.0) {
-        vec2 o = vec2(vUV.x * uAspect + 0.42, 1.30 - vUV.y);
+        vec2 o = vec2(vUV.x * uAspect + 0.42, 0.30 + vUV.y);
         float way = atan(o.y, o.x), far = length(o), t = uAir.y;
         float b = 0.60 * noise2(vec2(way * 11.0 + 0.030 * t, 0.05 * t)) + 0.40 * noise2(vec2(way * 31.0 - 0.045 * t, 7.0 + 0.08 * t));
         b = smoothstep(0.42, 0.86, b) * (1.0 - smoothstep(0.35, 0.55 * uAspect + 1.15, far)) + 0.10 * exp(-far * 1.2);

@@ -15,8 +15,8 @@
  * Rewind. Every 4 frames, at the frame edge, a save state (runtime/
  * savestate.h) goes into a ring (timectl_ring.h: the newest in full, the
  * older ones as XOR deltas with their zero runs squeezed out), as many as
- * `rewind_seconds` (default 5, 0 is off) allow, and never more than about
- * 32 MB. Holding the rewind action loads them back, newest first, one
+ * `rewind_seconds` (default 60, 0 is off) allow, and never more than about
+ * 192 MB. Holding the rewind action loads them back, newest first, one
  * every other frame: about 2x speed backwards, silent. Letting go plays
  * on from the state it stopped at. The cartridge's own save RAM is
  * kept as it is (saves_after_state_load), as for a quick load, so
@@ -79,8 +79,8 @@ int timectl_pace_pct(int ffwd);
 
 #define TIMECTL_FRAME_NS 16639267ull   /* 1 / 60.0988 Hz */
 #define TIMECTL_CAPTURE_EVERY 4        /* frames between captures */
-#define TIMECTL_REWIND_BYTES (32u << 20)
-#define TIMECTL_REWIND_MAX_SECONDS 30
+#define TIMECTL_REWIND_BYTES (192u << 20)
+#define TIMECTL_REWIND_MAX_SECONDS 300
 /* Timer ticks (of freq per second) one frame takes at pct percent. */
 uint64_t timectl_frame_ticks(uint64_t freq, int pct);
 /* Is frame f drawn at this pace (from 200%, one frame in pct/100)? */

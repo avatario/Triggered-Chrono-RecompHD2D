@@ -745,6 +745,7 @@ static char shape_at(const build_ctx *c, int l, int x, int y, int *empty)
         return 0;
     *empty = tile_empty(c->s, L, L->tiles[y * CT_SCENE_STRIDE + x]);
     char k = L->shapes ? L->shapes[y * CT_SCENE_STRIDE + x] : CT_SHAPE_AUTO;
+    k = k == CT_SHAPE_SKY ? CT_SHAPE_FRONT : k;
     if (*empty) {
         /* A clear corner of a thing still counts for its height. */
         int any = 0;
@@ -824,6 +825,9 @@ static void place_shapes(build_ctx *c)
         int own[2] = {0, 0}, cap = 0;
         char below[2] = {0, 0};
         for (int y = 2 * c->s->map_h - 1; y >= 0; y--) {
+            /* (what is south of the camera's limits is another place: nothing here stands on it) */
+            if (c->s->area[2] > 0 && 8 * y + 8 == c->s->area[3])
+                own[0] = own[1] = below[0] = below[1] = cap = 0;
             char k[2];
             int was[2] = {own[0], own[1]};
             for (int l = 0; l < 2; l++) {
@@ -985,6 +989,10 @@ static void emit_tile(build_ctx *c, int l, int x, int y, const float o[3], const
     if (!l && !goes_over(c->s, x, y))
         flags |= S3D_MIXED;
     flags |= l ? S3D_BACK : 0;
+    if (L->shapes && L->shapes[y * CT_SCENE_STRIDE + x] == CT_SHAPE_SKY)
+        flags |= S3D_ALONE | S3D_SHINE;
+    if (c->s->lava && l && normal == S3D_N_SOUTH && (e >> 10 & 7) == 4)   /* the sky: no shadow falls on it */
+        flags |= S3D_ALONE;
     for (int k = 0; k < 3; k++)
         tl[k] = o[k] + lift * nrm[normal][k];
     s3d_emit(c->m, tl, u, v, pack(L, e, normal, flags), e & 0x4000, e & 0x8000);
@@ -1512,19 +1520,25 @@ int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos)
 {
     int found = 0;
     for (int q = 0; q + 6 <= m->ni; q += 6) {
-        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, r0 = 1e9f, r1 = -1e9f;
+        const s3d_vertex *c[6];
+        int west = 0, east = 0;
         for (int k = 0; k < 6; k++) {
-            const s3d_vertex *p = &m->v[m->idx[q + k]];
-            float r = p->z - p->y;
-            lo[0] = fminf(lo[0], p->x);
-            hi[0] = fmaxf(hi[0], p->x);
-            lo[1] = fminf(lo[1], p->y);
-            hi[1] = fmaxf(hi[1], p->y);
-            lo[2] = fminf(lo[2], p->z);
-            hi[2] = fmaxf(hi[2], p->z);
-            r0 = fminf(r0, r);
-            r1 = fmaxf(r1, r);
+            c[k] = &m->v[m->idx[q + k]];
+            west += c[k]->x < x;
+            east += c[k]->x > x;
         }
+        if (west == 6 || east == 6)   /* (nearly all of them) */
+            continue;
+        float lo[3] = {c[0]->x, c[0]->y, c[0]->z}, hi[3] = {lo[0], lo[1], lo[2]}, r0 = lo[2] - lo[1], r1 = r0;
+#define WIDEN(a, b, v) ((a) = (v) < (a) ? (v) : (a), (b) = (v) > (b) ? (v) : (b))
+        for (int k = 1; k < 6; k++) {
+            float r = c[k]->z - c[k]->y;
+            WIDEN(lo[0], hi[0], c[k]->x);
+            WIDEN(lo[1], hi[1], c[k]->y);
+            WIDEN(lo[2], hi[2], c[k]->z);
+            WIDEN(r0, r1, r);
+        }
+#undef WIDEN
         if (x < lo[0] || x > hi[0] || y < r0 || y > r1 || r1 - r0 < 0.5f)
             continue;
         float t = (y - r0) / (r1 - r0);   /* down the picture: south, and lower */
@@ -1554,6 +1568,74 @@ static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, f
     uint16_t p = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
     for (int k = 0; k < 3; k++)
         rgb[k] = (float)(p >> (5 * k) & 31) / 31.0f;
+    return 1;
+}
+
+int s3d_content(const ct_scene *s, int box[4], int side[2])
+{
+    enum { N = CT_SCENE_STRIDE };
+    static uint8_t lit[N][N];   /* 1: painted, 2: and part of this place */
+    static int todo[N * N];
+    int W = 2 * s->map_w, H = 2 * s->map_h, x0 = 0, y0 = 0, x1 = W, y1 = H, n = 0;
+    uint16_t vc = 0;
+    if (!s->vram || !s->cgram)
+        return 0;
+    if (!s3d_void_color(s, &vc))
+        vc = 0;
+    if (s->area[2] > 0) {
+        x0 = s->area[0] / 8, y0 = s->area[1] / 8;
+        x1 = s->area[2] / 8 < W ? s->area[2] / 8 : W, y1 = s->area[3] / 8 < H ? s->area[3] / 8 : H;
+    }
+    memset(lit, 0, sizeof lit);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            int m = 0;
+            for (int k = 0; k < 5; k++)
+                for (int l = 0; l < 2; l++) {
+                    static const int8_t at[5][2] = {{1, 1}, {6, 2}, {3, 4}, {1, 6}, {6, 6}};
+                    const ct_scene_layer *L = layer_of(s, l);
+                    float q[3], off = 0;
+                    if (!L || L->bpp != 4 || !map_pixel(s, L, 8 * x + at[k][0], 8 * y + at[k][1], q))
+                        continue;
+                    for (int c = 0; c < 3; c++)
+                        off += fabsf(q[c] - (float)(vc >> (5 * c) & 31) / 31.0f);
+                    m += off > 0.07f && q[0] + q[1] + q[2] > 0.2f;
+                    break;
+                }
+            lit[y][x] = m > 1;
+            if (m > 1 && 8 * x + 8 > s->camera_x && 8 * x < s->camera_x + 256 && 8 * y + 8 > s->camera_y && 8 * y < s->camera_y + 224) {
+                lit[y][x] = 2;
+                todo[n++] = y * N + x;
+            }
+        }
+    for (int i = 0; i < n; i++)   /* (across a dark line two tiles wide too) */
+        for (int dy = -3; dy < 4; dy++)
+            for (int dx = -3; dx < 4; dx++) {
+                int x = todo[i] % N + dx, y = todo[i] / N + dy;
+                if (x >= x0 && y >= y0 && x < x1 && y < y1 && lit[y][x] == 1) {
+                    lit[y][x] = 2;
+                    todo[n++] = y * N + x;
+                }
+            }
+    int a = W, b = H, c = -1, d = -1;
+    for (int i = 0; i < n; i++) {
+        int x = todo[i] % N, y = todo[i] / N;
+        a = x < a ? x : a, c = x > c ? x : c;
+        b = y < b ? y : b, d = y > d ? y : d;
+    }
+    if (c < a || d < b)
+        return 0;
+    box[0] = 8 * a, box[1] = 8 * b, box[2] = 8 * c + 8, box[3] = 8 * d + 8;
+    for (int k = 0; k < 2; k++) {
+        side[k] = -1;
+        int x = k ? c : a, m = 0;
+        if (x != (k ? x1 - 1 : x0))
+            continue;
+        for (int y = b; y <= d; y++)
+            m += lit[y][x] == 2;
+        if (m * 100 >= 90 * (d - b + 1))
+            side[k] = k ? 8 * x + 8 : 8 * x;
+    }
     return 1;
 }
 
@@ -1809,6 +1891,41 @@ int s3d_wall_corner(const ct_scene *s, int k, float at[3])
 }
 #include "scene3d_flames.h"
 
+/* The molten sea and the sky over it go on past the map's sides, and under
+   its lower edge: as they are there, mirrored to and fro. */
+static void emit_beyond(build_ctx *c)
+{
+    enum { OUT = 26, BACK = 4 };   /* tiles */
+    static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
+    const ct_scene *s = c->s;
+    int W = 2 * s->map_w, H = 2 * s->map_h, y0 = s->area[1] / 8, y1 = s->area[3] / 8;
+    if (!s->lava || s->area[2] <= 0 || !layer_of(s, 1))
+        return;
+    for (int y = y0; y < y1 + OUT; y++)
+        for (int x = -OUT; x < W + OUT; x++) {
+            int out = x < 0 ? -1 - x : x >= W ? x - W : -1, fx = x, fy = y;
+            if (out < 0 && (y < y1 || (y < H && (spots[0][y][x].kind || spots[1][y][x].kind))))
+                continue;
+            if (out >= 0) {
+                out %= 2 * BACK;
+                out = out < BACK ? out : 2 * BACK - 1 - out;
+                fx = x < 0 ? out : W - 1 - out;
+            }
+            if (y >= y1) {
+                out = (y - y1) % (2 * BACK);
+                fy = y1 - 1 - (out < BACK ? out : 2 * BACK - 1 - out);
+            }
+            const spot *p = &spots[1][fy][fx];
+            if (p->kind == 'f' && y < y1) {
+                float o[3] = {8.0f * (float)x, (float)(p->h + 8), (float)p->z};
+                emit_tile(c, 1, fx, fy, o, X, DOWN, S3D_N_SOUTH, S3D_RAISED);
+            } else if (p->kind == '_') {
+                float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                emit_tile(c, 1, fx, fy, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+            }
+        }
+}
+
 static void build_shaped(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1873,12 +1990,12 @@ static void build_shaped(build_ctx *c)
                     else if (flat && !wet && coverage(s, l, x, y) >= 32)
                         water_kind[y][x] = W_DRY;   /* (something on it) */
                     if (flat && have_terrain)
-                        emit_skin(c, l, x, y, x, y, ground || over ? 0 : S3D_OPAQUE);
+                        emit_skin(c, l, x, y, x, y, ground || over || s->back_tiles ? 0 : S3D_OPAQUE);
                     else if (flat && have_levels && lv_kind[y][x] == L_STAIR)
-                        emit_steps(c, l, x, y, ground || over ? 0 : S3D_OPAQUE);
+                        emit_steps(c, l, x, y, ground || over || s->back_tiles ? 0 : S3D_OPAQUE);
                     else
                         emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
-                              flat ? (ground || over ? 0 : S3D_OPAQUE) : S3D_RAISED);
+                              flat ? (ground || over || s->back_tiles ? 0 : S3D_OPAQUE) : S3D_RAISED);
                     ground |= flat && !over;
                     if (!flat && !p->loose && p->h > top_h[y + p->h / 8][x])
                         top_h[y + p->h / 8][x] = p->h;
@@ -1955,6 +2072,7 @@ static void build_shaped(build_ctx *c)
     emit_level_sides(c);
     emit_tents(c);
     emit_trees(c);
+    emit_beyond(c);
 }
 
 /* What is under map pixel (x, y): the raised tile drawn there, or NULL. */
@@ -1971,8 +2089,11 @@ static const spot *spot_under(const ct_scene *s, int x, int y)
 }
 #undef T
 
+#include "scene3d_chest.h"
+
 int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
+    s = s->mode == CT_SCENE_FIELD ? without_chests(s) : s;
     n_windows = 0;
     build_ctx *c = &ctx;
     memset(c, 0, sizeof *c);
@@ -2010,6 +2131,8 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 emit_cell(c, x, y);
     if (shaped)
         build_shaped(c);
+    for (int k = 0; k < s->n_chests && s->layer[0].tiles; k++)
+        emit_chest(c, &s->chest[k]);
     if (s->vista || !shaped)
         memset(water_kind, 0, sizeof water_kind);
     find_water(s);
@@ -2152,10 +2275,28 @@ static int has_effect(const ct_scene *s, uint32_t addr)
    foot_sy being the foot's screen row. */
 static int figure_on;   /* the pieces being drawn are a figure's */
 
-/* Object o's pixels, for its edge. */
+/* Object o's pixels, for its edge: with those of its other half, where a
+   fight has a giant as two fighters, one on the other (no line between). */
+static void figure_add(const ct_scene *s, const ct_scene_object *o);
+static unsigned enemy_set(const ct_scene *s, const ct_scene_object *o)   /* 1-3: an enemy's colors */
+{
+    unsigned set = o->n_pieces ? s->oam[2 * (o->piece[0] & 127) + 1] >> 9 & 7 : 0;
+    return set <= 3 ? set : 0;
+}
 static void figure_of(const ct_scene *s, const ct_scene_object *o)
 {
     s3d_figure_begin();
+    figure_add(s, o);
+    for (int k = 0; s->battle && k < s->n_objects; k++) {
+        const ct_scene_object *b = &s->object[k];
+        if (b != o && !b->fx && !b->lights && !b->top && (b->y == o->y || (enemy_set(s, o) && enemy_set(s, b) == enemy_set(s, o))) &&
+            abs(b->x - o->x) <= 12 && abs(b->y - o->y) <= 80)
+            figure_add(s, b);
+    }
+}
+
+static void figure_add(const ct_scene *s, const ct_scene_object *o)
+{
     for (int j = 0; j < o->n_pieces; j++) {
         int e = o->piece[j] & 127, x, y, size;
         if (!oam_visible(s, e, &x, &y, &size))
@@ -2173,6 +2314,8 @@ static void figure_of(const ct_scene *s, const ct_scene_object *o)
     }
 }
 
+static unsigned hit_set;   /* the figure being built is struck: its own colors, + 1 */
+
 static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, float base_y,
                        int foot_sy, float lift, float stretch)
 {
@@ -2182,6 +2325,8 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
     uint16_t w1 = s->oam[2 * e + 1];
     int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8;
     uint32_t base = s->obj_chr[(w1 >> 8) & 1], pal = (w1 >> 9) & 7;
+    int hit = hit_set && pal == 4;
+    pal = hit ? hit_set - 1 : pal;
     /* Lower OAM entries draw in front: a hair toward the camera. */
     float push = (float)(127 - e) * 0.004f;
     for (int ty = 0; ty < n; ty++)
@@ -2198,8 +2343,8 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
                three colors its body leaves free: they come off it, on a layer of
                their own a little before it, that gives light. */
             uint32_t t = addr | pal << S3D_PAL_SHIFT | S3D_OBJ |
-                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED;
-            int fx = s->battle && pal >= 1 && pal <= 3 && has_effect(s, addr);
+                         (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED | (hit ? S3D_HIT : 0);
+            int fx = s->battle && !hit && pal >= 1 && pal <= 3 && has_effect(s, addr);
             emit_sprite_quad(s, m, tl, stretch, x + tx * 8, y + ty * 8, 0.3f + push,
                              fx ? t | S3D_BODY : t, hf, vf);
             if (figure_on)
@@ -2467,6 +2612,21 @@ void s3d_snap_sprites(const s3d_view *v, s3d_mesh *m)
     }
 }
 
+float s3d_sprite_place(const s3d_view *v, float stretch, const float foot[3], float x, float y, float near_, float out[3])
+{
+    float focus = 0, c[3] = {0, 0, 0};
+    for (int i = 0; i < 3; i++) {
+        focus += (v->at[i] - v->eye[i]) * v->fwd[i];
+        c[0] += (foot[i] - v->eye[i]) * v->right[i], c[1] += (foot[i] - v->eye[i]) * v->up[i], c[2] += (foot[i] - v->eye[i]) * v->fwd[i];
+    }
+    focus = focus < 1 ? 1 : focus, c[2] = c[2] < 1 ? 1 : c[2];
+    float kx = floorf(v->focal / focus + 0.5f), ky = floorf(v->focal / focus * stretch * v->up[1] + 0.5f);
+    float d = c[2] - near_, a = c[0] / c[2] + x * (kx < 1 ? 1 : kx) / v->focal, b = c[1] / c[2] + y * (ky < 1 ? 1 : ky) / v->focal;
+    for (int i = 0; i < 3; i++)
+        out[i] = v->eye[i] + d * (v->fwd[i] + a * v->right[i] + b * v->up[i]);
+    return (kx < 1 ? 1 : kx) * c[2] / v->focal;
+}
+
 /* How far object k's picture reaches below its foot point, the same all
    through a walk: a step that reaches a pixel or two less doesn't let it
    down (its body would bob). */
@@ -2619,7 +2779,9 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     oom = 0;
     if (s->mode != CT_SCENE_FIELD || !s->oam || !s->vram)
         return 0;
-    uint8_t owned[128] = {0};
+    uint8_t owned[128] = {0}, off[128];
+    for (int e = 0; e < 128; e++)   /* (flat on the screen, as a picture there) */
+        off[e] = owned[e] = (s->sprite_off[e / 32] | s->sprite_gone[e / 32]) >> (e % 32) & 1;
     s3d_fx_begin(s);
     if (p->fx && ctx_ok && shaped && have_terrain)
         spray_falls(s);
@@ -2638,6 +2800,35 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 if (d > clear[k])
                     clear[k] = d;
             }
+        }
+    /* Where two overlap and the console draws the one further back over the
+       other (someone up on a machine), it is in front here too. */
+    float over[CT_SCENE_MAX_OBJECTS] = {0};
+    int box[CT_SCENE_MAX_OBJECTS][4], first[CT_SCENE_MAX_OBJECTS];
+    for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
+        const ct_scene_object *o = &s->object[k];
+        int *b = box[k], x, y, size;
+        b[0] = b[1] = 999, b[2] = b[3] = -999, first[k] = 128;
+        for (int j = 0; j < o->n_pieces; j++) {
+            int e = o->piece[j] & 127;
+            if (!oam_visible(s, e, &x, &y, &size))
+                continue;
+            first[k] = e < first[k] ? e : first[k];
+            b[0] = x < b[0] ? x : b[0], b[1] = y < b[1] ? y : b[1];
+            b[2] = x + size > b[2] ? x + size : b[2], b[3] = y + size > b[3] ? y + size : b[3];
+        }
+    }
+    for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++)
+        for (int j = 0; j < s->n_objects && j < CT_SCENE_MAX_OBJECTS; j++) {
+            const ct_scene_object *a = &s->object[k], *b = &s->object[j];
+            if (k == j || first[k] > 127 || first[j] > 127 || a->y >= b->y || b->y - a->y > 64 ||
+                box[k][0] + 4 >= box[j][2] || box[j][0] + 4 >= box[k][2] || box[k][1] + 4 >= box[j][3] || box[j][1] + 4 >= box[k][3])
+                continue;
+            int pa = object_prio(s, a), pb = object_prio(s, b);
+            if (pa < pb || (pa == pb && first[k] > first[j]))
+                continue;
+            float d = (float)(b->y - a->y) + s3d_ground(s, j) - s3d_ground(s, k) + 2;
+            over[k] = d > over[k] ? d : over[k];
         }
     for (int k = 0; k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
         const ct_scene_object *o = &s->object[k];
@@ -2696,8 +2887,17 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             /* Where the console drew it over what now stands in front of it (its
                feet reach a wall's foot, the edge of a stall over the man inside),
                it is drawn over that here too, where it stands. */
-            for (int dy = 1; dy < 32; dy += 6)
-                for (int dx = -6; dx <= 6; dx += 6) {
+            /* (In a fight all of it, however large: half a giant isn't behind a
+               railing the other half stands before.) */
+            int tall = 32, left = -6, right = 6, most = 40;
+            if (s->battle && first[k] < 128) {
+                tall = foot_sy - box[k][1] - 4 > 32 ? foot_sy - box[k][1] - 4 : 32;
+                left = box[k][0] + 6 + (int)s->camera_x - o->x < left ? box[k][0] + 6 + (int)s->camera_x - o->x : left;
+                right = box[k][2] - 6 + (int)s->camera_x - o->x > right ? box[k][2] - 6 + (int)s->camera_x - o->x : right;
+                most = 96;
+            }
+            for (int dy = 1; dy < tall; dy += 6)
+                for (int dx = left; dx <= right; dx += 6) {
                     int tx = (o->x + dx) >> 3, ty = (o->y - dy) >> 3;
                     if (tx < 0 || ty < 0 || tx >= 2 * s->map_w || ty >= 2 * s->map_h)
                         continue;
@@ -2708,7 +2908,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                             continue;
                         float d = (q->kind == 'f' || q->kind == 's' || q->kind == 'r'
                                        ? (float)q->z : (float)(8 * ty + 8 + q->h)) - foot_z;
-                        if (d > ahead && d <= 40)
+                        if (d > ahead && d <= (float)most)
                             ahead = d;
                     }
                 }
@@ -2720,6 +2920,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 foot_z = z;
             }
         }
+        ahead = over[k] > ahead ? over[k] : ahead;
         near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
         if (clear[k] > 0 && clear[k] + 3 > near_px)
             near_px = clear[k] + 3;
@@ -2727,6 +2928,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             float most = behind_what(s, k, prio, p);
             near_px = near_px > most ? most : near_px;
         }
+        if (o->top)
+            near_px = 160;
         if (ctx_ok && !shaped && cx >= 0 && cy >= 0 && cx < s->map_w && cy < s->map_h &&
             ctx.run_b[cy][cx] >= 0 &&
             (prio == 3 || s->cells[cy * CT_SCENE_MAX_CELLS + cx].raw == 0x1E ||
@@ -2775,13 +2978,17 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         }
         if (figure_on)
             figure_of(s, o);
+        hit_set = o->hit;
         for (int j = 0; j < o->n_pieces; j++) {
+            if (off[o->piece[j] & 127])
+                continue;
             emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
             owned[o->piece[j] & 127] = 1;
         }
+        hit_set = 0;
         unsigned set = s->oam[2 * (o->piece[0] & 127) + 1] >> 9 & 7;
-        if (p->fx && (o->lights || (s->battle && set >= 1 && set <= 3)))
-            shine_of(s, o, foot_z, base_y, foot_sy, lift, p->stretch, o->lights ? 1 : S3D_FX_COLOR);
+        if (p->fx && (o->lights || o->hit || (s->battle && set >= 1 && set <= 3)))
+            shine_of(s, o, foot_z, base_y, foot_sy, lift, p->stretch, o->lights || o->hit ? 1 : S3D_FX_COLOR);
         for (int j = v0; j < m->nv && o->fx && p->fx; j++)
             m->v[j].tile |= S3D_SHINE;
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);

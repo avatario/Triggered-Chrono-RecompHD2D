@@ -719,6 +719,16 @@ flat shadows under it (`sprite_off`): those aren't drawn, each flyer's own
 outline (`s3d_flyer_form`) throws its shadow instead, and the camera goes up
 with it. With "3D weather" off the console's flat cloud layer comes back.
 
+**Lava and pits.** `lavaSea` (scene3d.frag) draws a world map's lava: small
+waves, hottest far from land, a thin crust where it meets it, and now and then
+a sheet of rock that forms, cracks and sinks. `s3d_world_vent` finds the
+volcanoes (high peaks with lava about them); `scene3d_pits.c` has them erupt,
+and has lava (`ct_scene.lava`) and pits of slime (`CT_CELL_BUBBLES`) bubble and
+pop here and there in their own color, tiny ones on a world map. In a room the
+lava has the same surface, its own art showing in patches. A burst of lava is a light for a moment.
+Flat snow and ice on a world map reflect a little of the sky. A figure that
+floats there (`object.z` below 0) has its shadow from `s3d_flyer_form`, as what flies.
+
 Settings: "3D weather" and "Wildlife" (Look tab). `CT_HD2D_3D=weather=2`
 always rains or snows, `storm=2` holds a strike, `life=8` hurries all that lives.
 

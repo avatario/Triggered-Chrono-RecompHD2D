@@ -185,7 +185,7 @@ void PpuSetProvBuffer(Ppu *ppu, PpuProv *buffer, size_t pitch) {
 
 // port: where line y's G-buffer row goes; a scratch row when the
 // buffer is off, so the composite loops need no per-pixel test.
-static uint8 g_layerScratch[kPpuXPixels];
+static uint8 g_layerScratch[kPpuXPixels + 2 * PPU_SIDE];
 static inline uint8 *PpuLayerRow(Ppu *ppu, uint y) {
   return ppu->layerBuffer ? ppu->layerBuffer + (y - 1) * ppu->layerPitch : g_layerScratch;
 }
@@ -212,6 +212,10 @@ static inline void ClearBackdrop(PpuPixelPrioBufs *buf) {
 
 
 uint8_t ppu_cut_width[240];   // ct-recomp
+uint8_t *ppu_side_px;   // ct-recomp
+static PpuZbufType side_obj[2 * PPU_SIDE];   // objBuffer's, past the screen's sides
+
+static void ppu_drawSides(Ppu *ppu, int line);
 
 static uint8_t cut_width(const Ppu *ppu) {
   if ((ppu->screenWindowed[0] & 3) != 3)
@@ -226,9 +230,33 @@ static uint8_t cut_width(const Ppu *ppu) {
   return w;
 }
 
+int16_t ppu_left[240][2];   // ct-recomp
+static bool ppu_getWindowState(Ppu* ppu, int layer, int x);
+
+static void what_is_left(Ppu *ppu, int16_t out[2]) {
+  int on = ppu->screenEnabled[0] & 0x1f, from = 0, to = 256;
+  if (on && (ppu->screenWindowed[0] & on) == on) {
+    for (from = 256, to = 0; ; ) {
+      for (int x = 0; x < 256; x++)
+        for (int l = 0; l < 5; l++)
+          if ((on >> l & 1) && !ppu_getWindowState(ppu, l, x)) {
+            from = x < from ? x : from;
+            to = x + 1;
+            break;
+          }
+      break;
+    }
+    if (from <= 8)   // (the edge columns are often covered anyway)
+      from = 0;
+    if (to >= 247)
+      to = 256;
+  }
+  out[0] = from, out[1] = to;
+}
+
 void ppu_runLine(Ppu *ppu, int line) {
   if (line > 0 && line <= 240)
-    ppu_cut_width[line - 1] = cut_width(ppu);
+    ppu_cut_width[line - 1] = cut_width(ppu), what_is_left(ppu, ppu_left[line - 1]);
   ppu_drawTo(ppu, 256);   // ct-recomp: finish the previous line
   ppu->drawX = 256;
   if(line != 0) {
@@ -283,6 +311,8 @@ void ppu_drawTo(Ppu *ppu, int x) {
   for (int i = ppu->drawX; i < x; i++)
     ppu_handlePixel(ppu, i, line);
   ppu->drawX = x;
+  if (x == 256 && ppu_side_px && line >= 1 && line <= 224 && ppu->mode != 2 && ppu->mode != 4 && ppu->mode != 6)
+    ppu_drawSides(ppu, line);
 }
 
 typedef struct PpuWindows {
@@ -1239,6 +1269,10 @@ static inline int ppu_entryPixel(Ppu *ppu, int x, int y, bool sub, int curLayer,
     } else {
       // get a pixel from the sprite buffer
       pixel = 0;
+      if (x < 0 || x > 255) {   // ct-recomp: past the screen's sides
+        PpuZbufType o = side_obj[x < 0 ? x + PPU_SIDE : x - 256 + PPU_SIDE];
+        return (o >> 12) == SPRITE_PRIO_TO_PRIO_HI(curPriority) ? o & 0xff : 0;
+      }
       if ((ppu->objBuffer.data[x + kPpuExtraLeftRight] >> 12) == SPRITE_PRIO_TO_PRIO_HI(curPriority))
         pixel = ppu->objBuffer.data[x + kPpuExtraLeftRight] & 0xff;
     }
@@ -1568,7 +1602,7 @@ static void ppu_calculateMode7Starts(Ppu* ppu, int y) {
 static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority) {
   if (IS_MOSAIC_ENABLED(ppu, layer))
     x -= x % ppu->mosaicSize;
-  uint8_t rx = ppu->m7xFlip ? 255 - x : x;
+  int rx = ppu->m7xFlip ? 255 - x : x;
   int xPos = (ppu->m7startX + ppu->m7matrix[0] * rx) >> 8;
   int yPos = (ppu->m7startY + ppu->m7matrix[2] * rx) >> 8;
   bool outsideMap = xPos < 0 || xPos >= 1024 || yPos < 0 || yPos >= 1024;
@@ -1585,6 +1619,8 @@ static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority) {
 }
 
 static bool ppu_getWindowState(Ppu* ppu, int layer, int x) {
+  if (ppu->extraLeftRight)   // ct-recomp: the sides are as what is next to them
+    x = x < PPU_SIDE_IN ? PPU_SIDE_IN : x > 255 - PPU_SIDE_IN ? 255 - PPU_SIDE_IN : x;
   uint32 winflags = GET_WINDOW_FLAGS(ppu, layer);
   if (!(winflags & kWindow1Enabled) && !(winflags & kWindow2Enabled)) {
     return false;
@@ -1683,6 +1719,58 @@ static PPU_ALWAYS_INLINE bool ppu_evaluateSprites_t(Ppu* ppu, int line, const bo
     }
   } while ((index = (index + 2) & 0xff) != index_end);
   return (tilesLeft != tilesLeftOrg);
+}
+
+// ct-recomp: the line's sprites past the screen's sides (no limits there),
+// then those pixels, by the same path as the screen's own.
+static void ppu_drawSides(Ppu *ppu, int line) {
+  memset(side_obj, 0, sizeof side_obj);
+  for (int index = 0; index < 0x100; index += 2) {
+    int highOam = ppu->oam[0x100 + (index >> 4)] >> (index & 15);
+    int size = kSpriteSizes[ppu->objSize][(highOam >> 1) & 1];
+    int row = (line - 1 - (ppu->oam[index] >> 8)) & 0xff;
+    int x = (ppu->oam[index] & 0xff) + (highOam & 1) * 256;
+    x -= (x >= 256 + PPU_SIDE) * 512;
+    if (row >= size || (x >= 0 && x + size <= 256) || (ppu->oam[index] >> 8) == 0xf0)
+      continue;
+    int oam1 = ppu->oam[index + 1];
+    if (oam1 & 0x8000)
+      row = size - 1 - row;
+    PpuZbufType z = 0x80 + 16 * ((oam1 & 0xe00) >> 9) + (SPRITE_PRIO_TO_PRIO((oam1 & 0x3000) >> 12, (oam1 & 0x800) == 0) << 8);
+    for (int px = 0; px < size; px++) {
+      int at = x + px;
+      if (at < -PPU_SIDE || at >= 256 + PPU_SIDE || (at >= 0 && at < 256))
+        continue;
+      int col = oam1 & 0x4000 ? size - 1 - px : px;
+      int tile = ((((oam1 & 0xff) >> 4) + (row >> 3)) << 4) | (((oam1 & 0xf) + (col >> 3)) & 0xf);
+      uint16 *a = &ppu->vram[(((oam1 & 0x100) ? ppu->objTileAdr2 : ppu->objTileAdr1) + tile * 16 + (row & 7)) & 0x7fff];
+      int s = 7 - (col & 7);
+      int pixel = (a[0] >> s & 1) | (a[0] >> (s + 8) & 1) << 1 | (a[8] >> s & 1) << 2 | (a[8] >> (s + 8) & 1) << 3;
+      PpuZbufType *o = &side_obj[at < 0 ? at + PPU_SIDE : at - 256 + PPU_SIDE];
+      if (pixel && !*o)
+        *o = z + pixel;
+    }
+  }
+  uint8_t *row = ppu_side_px + (line - 1) * PPU_SIDE * 8;
+  uint8_t *render = ppu->renderBuffer, *layer = ppu->layerBuffer, *behind = ppu->behindColor;
+  PpuProv *prov = ppu->provBuffer;
+  uint8_t one[(256 + 2 * PPU_SIDE) * 4];
+  ppu->renderBuffer = one - (line - 1) * (size_t)ppu->renderPitch;
+  ppu->layerBuffer = NULL;
+  ppu->behindColor = NULL;
+  ppu->provBuffer = NULL;
+  ppu->extraLeftRight = PPU_SIDE;
+  for (int i = 0; i < PPU_SIDE; i++) {
+    ppu_handlePixel(ppu, i - PPU_SIDE + PPU_SIDE_IN, line);
+    ppu_handlePixel(ppu, 256 - PPU_SIDE_IN + i, line);
+  }
+  ppu->extraLeftRight = 0;
+  ppu->renderBuffer = render;
+  ppu->layerBuffer = layer;
+  ppu->behindColor = behind;
+  ppu->provBuffer = prov;
+  memcpy(row, one + PPU_SIDE_IN * 4, PPU_SIDE * 4);
+  memcpy(row + PPU_SIDE * 4, one + (PPU_SIDE + 256 - PPU_SIDE_IN) * 4, PPU_SIDE * 4);
 }
 
 static bool ppu_evaluateSprites(Ppu* ppu, int line) {
