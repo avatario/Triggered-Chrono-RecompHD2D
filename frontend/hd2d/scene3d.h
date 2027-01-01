@@ -223,6 +223,7 @@ void s3d_find_forget(void);   /* the mesh s3d_build_map built last is another no
 float s3d_glow_at(const ct_scene *s, int layer, int x, int y, float *rgb);
 /* What color the leaves of its trees and hedges are; 0: it has none. */
 int s3d_leaf_color(const ct_scene *s, float *rgb);
+float s3d_wood_light(void);   /* how light the leaves of the wood round the map are, 0-3 */
 /* Whether trees are near map px (x, y). */
 int s3d_leafy(const ct_scene *s, int x, int y);
 
@@ -248,6 +249,8 @@ typedef struct {
 const s3d_drop *s3d_fx_drops(const float right[3], const float up[3], int *n);
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
+float s3d_fx_paint(int k);   /* how much it colors what it falls on */
+int s3d_fx_gates(void);      /* open or waiting, this frame */
 /* The map's own flames and lamps (scene3d_flames.h): find them (a few at a
    time; fresh: a new map), 1: s3d_flame_map changed. */
 typedef struct {

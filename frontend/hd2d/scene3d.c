@@ -2561,6 +2561,10 @@ static void emit_beyond(build_ctx *c)
 }
 
 #include "scene3d_border.h"
+float s3d_wood_light(void)
+{
+    return n_leafy ? wood_light : 3;
+}
 
 static void build_shaped(build_ctx *c)
 {
@@ -2958,6 +2962,7 @@ static int drawn_bottom(const ct_scene *s, int e)
 
 /* Not 0: the object lies on a bed, this high. Its quads go flat there. */
 static int lying;
+#define UNDER_HULL (-2)   /* (ct_scene.cabin) */
 
 /* A sprite's quad whose top-left the console draws at screen (x, y): at tl,
    standing, or on the bed under it. */
@@ -3720,6 +3725,18 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 owned[o->piece[j] & 127] = 1;
             continue;
         }
+        if (s->cabin && s->back_tiles && prio < 3 && o->n_pieces) {
+            lying = UNDER_HULL;
+            figure_on = 0;
+            near_px = 0;
+            for (int j = 0; j < o->n_pieces; j++) {
+                if (!off[o->piece[j] & 127])
+                    emit_piece(s, m, o->piece[j], foot_z, base_y, foot_sy, lift, p->stretch);
+                owned[o->piece[j] & 127] = 1;
+            }
+            lying = 0;
+            continue;
+        }
         figure_on = !o->fx && !o->lights;
         if (parts) {
             emit_parts(s, m, k, foot_z, base_y, lift, p->stretch);
@@ -3776,8 +3793,10 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         if (owned[e] || !oam_visible(s, e, &x, &y, &size))
             continue;
         float up = ctx_ok && shaped ? ground_at(s, (float)(s->camera_x + x + size / 2), (float)(s->camera_y + y + size - 1)) : 0.0f;
+        lying = s->cabin && s->back_tiles && (s->oam[2 * e + 1] >> 12 & 3) < 3 ? UNDER_HULL : 0;
         emit_piece(s, m, e, (float)(s->camera_y + y + size) + up, up, y + size, 0.0f, p->stretch);
     }
+    lying = 0;
     s3d_fx_end();
     return oom ? -1 : m->ni / 6;
 }

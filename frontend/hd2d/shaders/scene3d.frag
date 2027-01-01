@@ -388,6 +388,7 @@ float pastThem(vec3 p, vec3 to, float wide, bool obj)
 // A light of the place's own, from high above (hd2d_sunlight.h): each where it
 // meets the floor and how wide; how strong, its beat, 1: through a grate, 1: a lamp's.
 #if !defined(WORLD_MAP) && !defined(MODEL)
+uniform vec3 uHalves;            // (only so near that side: map px, 0: all of it; from which row down; where the side is)
 uniform vec2 uMirror;            // on, twice the side's x: this is its picture past the side
 uniform vec2 uJoin;              // the rows past which those go on (top, foot; 0: none)
 uniform vec2 uAgain;             // (and so its picture past the top, or below 0 past the foot)
@@ -724,6 +725,7 @@ vec4 landAt(vec3 n)
 // flame is no point: a shadow is sharp by what throws it, then ever softer.
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+uniform vec4 uWood;              // a dark wood round the place: its leaves' color; how much of it
 uniform vec3 uRoom;              // how much darker the rest is, the dark art's power, amount
 uniform vec3 uVoid;              // what is no place at all, in the art
 uniform vec3 uTint;              // the place's
@@ -1083,9 +1085,11 @@ float hewn(vec3 p, inout vec3 n, inout vec3 col)
     return smoothstep(0.30, 0.62, 0.5 * own + 0.5 * (1.0 - soil)) * smoothstep(0.02, 0.10, dot(col, vec3(0.3, 0.55, 0.15)));
 }
 #endif
+vec3 paint_ = vec3(0.0);   // light that colors what it falls on (a time gate's)
 vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
     vec3 sum = vec3(0.0);
+    paint_ = vec3(0.0);
     for (int k = 0; k < 12; k++) {
         if (k >= uLamps)
             break;
@@ -1108,7 +1112,11 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
         }
         if (open > 0.02)
             open = min(open, pastThem(p, to, 5.0, obj));
-        sum += uLampCol[k] * face * fall * open;
+        float turn = 1.0;
+        if (uLampEtc[k].z > 0.0)   // its stripes go round, and their light with them
+            turn = 0.86 + 0.14 * sin(4.0 * atan(to.z, to.x) + uLampEtc[k].y);
+        sum += uLampCol[k] * face * fall * open * turn;
+        paint_ += uLampEtc[k].z * uLampCol[k] * face * fall * open * turn;
     }
     float most = max(sum.r, max(sum.g, sum.b));   // close by, no brighter than the art can take
     return sum / (1.0 + 0.55 * most);
@@ -1228,6 +1236,10 @@ void main()
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (uAgain.x == 0.0 && !outside && ((uJoin.x > 0.0 && row < uJoin.x) || (uJoin.y > 0.0 && row > uJoin.y)))
+        discard;
+#endif
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    if (uHalves.x > 0.0 && (abs(vWorld.x - uHalves.z) > uHalves.x || row < uHalves.y))
         discard;
 #endif
     float open = 1.0;   // the rooms the game doesn't show just now: not there
@@ -1443,6 +1455,12 @@ void main()
             vec4 own = !obj && vCell > 0 ? landAt(n) : vec4(0.0);
             if (own.a > 0.5)
                 tex = own, col = own.rgb;
+            if (vRound.y > 6.0 && uWood.w > 0.0) {   // (a few lit rims of its leaves are no tree)
+                vec2 q = floor(vUV) + 8.0 * vec2(float(vTile & 15u), float((vTile >> 4u) & 31u));   // (pixels like the art's, in clumps)
+                float leaf_ = 0.30 + 0.55 * step(0.45, hash2(q)) * hash2(q + 31.0) + 0.75 * smoothstep(0.35, 0.7, noise2(q / 2.6 + 5.0)) + 0.5 * (noise2(vWorld.xy / 11.0) - 0.5);
+                vec3 own_ = uWood.rgb * leaf_ * (0.45 + 0.85 * max(n.y, 0.0));
+                tex.rgb = col = mix(col, max(own_, col * 0.30), uWood.w);
+            }
         } else {
             n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
             if (dot(n, uEye - vWorld) < 0.0)
@@ -1484,7 +1502,10 @@ void main()
             float most = max(col.r, max(col.g, col.b)), low = min(col.r, min(col.g, col.b));
             m = mix(m, most, 0.62 - 0.62 * smoothstep(0.06, 0.30, (col.r + col.g + col.b - most - low) / max(most, 0.001)));
         }
-        float by = mix(1.0, pow(max(m, 0.085), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
+        // (a pure red is as strong as it looks: a carpet doubled would glare)
+        float strong = max(col.r, max(col.g, col.b)), next = col.r + col.g + col.b - strong - min(col.r, min(col.g, col.b));
+        float seen_ = obj ? m : mix(m, max(m, strong), 0.85 * smoothstep(0.45, 0.80, 1.0 - next / max(strong, 0.001)));
+        float by = mix(1.0, pow(max(seen_, 0.085), (uRoom.y - 1.0) * (obj ? 0.5 : 1.0)), smoothstep(0.012, 0.07, m) * smoothstep(0.015, 0.05, distance(texel, uVoid)));
         // (a trace of blue or red in the dark is no bright blue or red in the light)
         float pale = obj ? 0.0 : mix(0.62, 0.06, smoothstep(0.3, 0.65, (col.r - max(col.g, col.b)) / max(m, 0.004))) * smoothstep(1.0, 2.4, by) * (1.0 - smoothstep(0.05, 0.26, m));
         col = mix(col, vec3(m) * vec3(1.02, 1.0, 1.06), pale) * by;
@@ -1501,7 +1522,8 @@ void main()
     float polish = -1.0;
     if (uStone.x > 0.0 && !obj && ni == 0 && (vTile & (1u << 24)) == 0u && (uStone.y < 0.5 || indoors()))
         polish = hewn(vWorld, n, col);
-    else if (uStone.x > 0.85 && uStone.y > 0.5 && !obj && ni >= 1 && ni <= 4 && vWorld.y > 1.0) {
+    else if (uStone.x > 0.85 && uStone.y > 0.5 && !obj && ni >= 1 && ni <= 4 && vWorld.y > 1.0 &&
+             (((vTile >> 20u) & 7u) != 6u || vRound.y < 2.5 || vRound.y > 6.0)) {
         float m_ = dot(col, vec3(0.3, 0.55, 0.15));
         if (m_ > 0.03 && m_ < 0.55 && dot(normalize(col), normalize(uMasonry + 0.004)) > 0.93) {
             vec2 f = floor(vec2(ni == 1 || ni == 4 ? vWorld.x : vWorld.z + 300.0, 512.0 - vWorld.y)) + 0.5;
@@ -1595,6 +1617,13 @@ void main()
     if (uLamps > 0) {
         vec3 stone = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 1.1, obj ? 0.0 : uWarm);
         lit += (stone + 0.045) * lampsAt(at_, n, obj) * 1.3 * uRoom.z;   // (dark ground too)
+        paint_ *= 3.0 / (1.0 + 2.2 * paint_.b);   // (far from it too, no more close by)
+        float much = clamp(paint_.b, 0.0, 1.0);
+        if (much > 0.0) {
+            float art = dot(col, vec3(0.3, 0.55, 0.15));
+            lit *= mix(vec3(1.0), vec3(0.34, 0.56, 1.0), (obj ? 0.42 : 0.9) * much);
+            lit += (0.04 + art) * paint_ * (obj ? 0.45 : 1.15);
+        }
         if (!obj)   // the flame itself
             for (int k = 0; k < 12; k++) {
                 if (k >= uLamps)
@@ -1879,8 +1908,10 @@ void main()
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
     bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
     vec3 none = uAround.rgb;
-    if (nothing && uMathAmt > 0.0 && uFight < 0.5 && uKeep.w < 0.5)   // (but a beam of light is seen before it)
-        none += 0.55 * max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
+    if (nothing && uMathAmt > 0.0 && uFight < 0.5 && uKeep.w < 0.5) {   // (but a beam of light is seen before it)
+        vec3 add = max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
+        none += mix(0.55, 0.92, smoothstep(0.55, 0.95, min(add.r, min(add.g, add.b)))) * add;   // (all white: a flash)
+    }
     if (nothing && uFight > 1.5) {   // (a dome of light over the place, and over what is black of it)
         vec4 q = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));
         vec2 o2 = max(-sp, sp - 1.0);

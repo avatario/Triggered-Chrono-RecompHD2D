@@ -2653,8 +2653,11 @@ static void rooms_update(const ct_scene *sc, int fresh)
     if (!n_rooms)
         return;
     int seen[256] = {0}, any = 0;
-    for (int y = 5; y < 23; y++)   /* (not what only its edge cuts) */
-        for (int x = 5; x < 27; x++) {
+    /* (Not what only its edge cuts; but a place no wider than the picture has
+       nothing beside it: there its edges are its own walls and pillars.) */
+    int edge = sc->map_w <= 16 ? 0 : 5, tall = sc->halves[0] > 0;   /* (above and below other rooms may be, but in a hall) */
+    for (int y = tall ? -2 : 5; y < (tall ? 31 : 23); y++)
+        for (int x = edge; x < 32 - edge; x++) {
             int u = x + (int)(sc->camera_x >> 3), v = y + (int)(sc->camera_y >> 3);
             int k = u >= 0 && v >= 0 && u < N && v < N ? room_of[v * N + u] : 0;
             seen[k]++;
@@ -2702,6 +2705,7 @@ static void place_lamps(const ct_scene *sc)
 }
 
 /* Among the nearest MAX_LAMPS: a light at pos, q its distance squared. */
+static float lamp_paint;   /* of the next one: 1 if it colors what it falls on */
 static void add_lamp(float *d, float q, const float *pos, const float *c, float on, float reach, float flame)
 {
     if (n_lit == MAX_LAMPS && q >= d[MAX_LAMPS - 1])
@@ -2719,7 +2723,7 @@ static void add_lamp(float *d, float q, const float *pos, const float *c, float 
         lamp_col[j][i] = c[i] * on;
     lamp_etc[j][0] = reach;
     lamp_etc[j][1] = flame;
-    lamp_etc[j][2] = 0;
+    lamp_etc[j][2] = lamp_paint;
 }
 static int torch_age, crystals;
 static const uint8_t *below_px;   /* on its way to the GPU, some rows a frame */
@@ -2852,7 +2856,10 @@ static void light_lamps(const ct_scene *sc, const float *at)
         float pos[3], c[3], reach;   /* and the effects' */
         for (int k = 0; g.s3.fx > 0 && s3d_fx_light(k, pos, c, &reach); k++) {
             float dx = pos[0] - at[0], dz = pos[2] - at[2];
-            add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky ? 0.8f : 1.0f), reach, 0);
+            lamp_paint = s3d_fx_paint(k);
+            add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky && lamp_paint < 0.5f ? 0.8f : 1.0f), reach,
+                     lamp_paint > 0 ? fmodf(3.2f * (float)(g.frame % 360000u) / 60.0f, 6.28319f) : 0);
+            lamp_paint = 0;
         }
         float amt;   /* and of lava that bursts */
         for (int k = 0; g.s3.fx > 0 && s3d_pits_light(k, pos, c, &amt, &reach); k++) {
@@ -2866,7 +2873,10 @@ static void light_lamps(const ct_scene *sc, const float *at)
             add_lamp(d, 0, pos, c, amt * g.s3.lamps, reach, 0);
     }
     float want = fixed ? sc->sky ? 0.45f : 1.0f : 0.0f, lift = 1.0f;
-    lamp_amt += (want - lamp_amt) * 0.08f;
+    /* (as another place comes out of the dark its lamps burn already) */
+    static uint32_t lit_map = ~0u;
+    lamp_amt = lit_map != sc->map_id ? want : lamp_amt + (want - lamp_amt) * 0.08f;
+    lit_map = sc->map_id;
     if (sc->mode == CT_SCENE_FIELD) {
         float m = s3d_art_level(sc);
         const float dark = 0.27f;   /* no darker than this, on average */
@@ -2983,8 +2993,10 @@ static void s3d_upload(GLuint vbo, GLuint ebo, const s3d_mesh *m, GLenum usage)
 
 /* The color of the clouds or the mist on a room's third layer, as the
    console shows it. Returns how thick it is: how much of it is drawn. */
+static int talking;   /* a text box is open */
 static float vapor_color(const ct_scene *sc, float c[3])
 {
+    static int guess;   /* (seen only as the place came, or with a box open) */
     static uint32_t map = ~0u;
     static float col[3], thick;
     const ct_scene_layer *L = &sc->layer[2];
@@ -2992,12 +3004,14 @@ static float vapor_color(const ct_scene *sc, float c[3])
     /* (a text box writes itself over the layer: then what it was counts) */
     static uint32_t first;
     uint32_t now = 2166136261u;
-    int due = L->bpp == 2 && L->tiles && (map != sc->map_id || (!fog_held && !(g.frame & 63)));
+    int due = L->bpp == 2 && L->tiles && (map != sc->map_id || (!fog_held && !(g.frame & (guess ? 7 : 63))));
     for (int y = 0; due && y < H; y++)
         for (int x = 0; x < W; x++)
             now = (now ^ L->tiles[y * CT_SCENE_STRIDE + x]) * 16777619u;
-    if (due && (map != sc->map_id || now == first)) {
+    int same = now == first;   /* (as it was the last time) */
+    if (due)
         first = now;
+    if (due && (map != sc->map_id || same)) {
         double sum[3] = {0}, n = 0;
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {
@@ -3015,17 +3029,18 @@ static float vapor_color(const ct_scene *sc, float c[3])
                     }
                 }
             }
-        /* (its colors are the box's too: darker ones are not the clouds') */
-        if (map != sc->map_id || sum[0] + sum[1] + sum[2] > 0.95 * n * (col[0] + col[1] + col[2])) {
+        /* (its colors are the box's too) */
+        if (map != sc->map_id || (!talking && sc->brightness > 7)) {
             thick = W * H ? fminf(0.35f + (float)(n / (16.0 * W * H)) * 1.3f, 1.0f) : 0.0f;
             for (int j = 0; j < 3; j++)
                 col[j] = n > 0 ? (float)(sum[j] / n) : 0.0f;
+            guess = talking || map != sc->map_id;
         }
         map = sc->map_id;
     }
     for (int j = 0; j < 3; j++)
         c[j] = col[j];
-    return thick;
+    return guess ? 0 : thick;   /* (the box's own colors are no smoke) */
 }
 
 /* Whether a room's third layer is one picture, not a pattern: its ends
@@ -3600,6 +3615,7 @@ static float copies[9][2];
 /* The left and right side of a place its ground goes on past, map px (-1: it
    doesn't): there the map is drawn again, mirrored. */
 static int beyond[2] = {-1, -1};
+static int halves[3];   /* (module.h; and how wide the map is) */
 static int again[2][2];   /* past its top and its foot: the map again, so many px up (0: nothing); the edge's row */
 
 static void s3d_draw(int raised_only, int prog)
@@ -3624,6 +3640,16 @@ static void s3d_draw(int raised_only, int prog)
         p_glUniform2f(U(prog, "uMirror"), 1.0f, 2.0f * (float)beyond[k]);
         p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
         p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
+    }
+    for (int k = 0; k < 2 && prog == P3_SCENE && !raised_only && g.s3.map_ni > 0 && halves[0]; k++) {
+        float at = (float)(k ? halves[2] : 0);
+        if (beyond[k] >= 0)
+            continue;
+        p_glUniform3f(U(prog, "uHalves"), (float)halves[0], (float)halves[1], at);
+        p_glUniform2f(U(prog, "uMirror"), 1.0f, 2.0f * at);
+        p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
+        p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
+        p_glUniform3f(U(prog, "uHalves"), 0.0f, 0.0f, 0.0f);
     }
     for (int j = 0; j < 2 && prog == P3_SCENE && !raised_only && g.s3.map_ni > 0; j++) {
         if (!again[j][0])
@@ -3657,8 +3683,9 @@ static void void_color(uint16_t c, float out[3])
         mean += out[k] / 3;
     }
     float keep = 0.12f + 0.88f * clampf((top - 0.10f) / 0.15f, 0, 1);
+    float white = clampf((fminf(flash_add[0], fminf(flash_add[1], flash_add[2])) - 0.5f) / 0.4f, 0, 1);   /* (all of it white: so is the void) */
     for (int k = 0; k < 3; k++)
-        out[k] = (mean + (out[k] - mean) * keep) * flash_keep[k] + 0.5f * flash_add[k];
+        out[k] = (mean + (out[k] - mean) * keep) * flash_keep[k] + (0.5f + 0.42f * white) * flash_add[k];
 }
 
 #include "hd2d_sunlight.h"
@@ -3727,7 +3754,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform1f(U(P, "uMathFoot"), math_foot);
     p_glUniform4f(U(P, "uKeep"), flash_keep[0], flash_keep[1], flash_keep[2], flash_keep[3]);
     p_glUniform1f(U(P, "uFight"), sc->battle ? sheet_on ? 2.0f : 1.0f : 0.0f);
-    p_glUniform1f(U(P, "uSwapped"), !sc->battle ? 0.0f : sc->painted_foe ? sc->sets_swapped ? 3.0f : 2.0f : sc->sets_swapped ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uSwapped"), !sc->battle ? sc->painted_foe ? 2.0f : 0.0f : sc->painted_foe ? sc->sets_swapped ? 3.0f : 2.0f : sc->sets_swapped ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
     unsigned sky[4] = {0, 0, 0, 0};
@@ -3743,6 +3770,16 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
                   (float)(vc >> 10 & 31) / 31.0f);
     float vf[3];
     void_color(vc, vf);
+    {   /* leaves that are black but for a lit rim: the wood has a color of its own */
+        float wood[4] = {0, 0, 0, world ? 0 : clampf((0.62f - s3d_wood_light()) / 0.16f, 0, 1)}, leaf[3];
+        if (wood[3] > 0 && s3d_leaf_color(sc, leaf)) {
+            float m = 0.3f * leaf[0] + 0.55f * leaf[1] + 0.15f * leaf[2] + 0.02f;
+            for (int i = 0; i < 3; i++)
+                wood[i] = 0.14f * (0.25f * leaf[i] / m + 0.75f * (const float[3]){0.30f, 1.05f, 1.45f}[i]);
+        } else
+            wood[3] = 0;
+        p_glUniform4f(U(P, "uWood"), wood[0], wood[1], wood[2], wood[3]);
+    }
     p_glUniform4f(U(P, "uAround"), vf[0], vf[1], vf[2],
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), 1.0f + (mood_now.tint[0] - 1.0f) * a, 1.0f + (mood_now.tint[1] - 1.0f) * a,
@@ -3942,8 +3979,8 @@ static void s3d_box_mask(const ct_scene *sc, const uint8_t *bgrx, const uint8_t 
         foot -= foot < SCHED_HEIGHT ? 4 : 0;
         for (int ty = cy >> 3; ty * 8 - cy < SCHED_HEIGHT; ty++)
             for (int tx = cx >> 3; tx * 8 - cx < SCHED_WIDTH; tx++) {
-                uint16_t e = tx >= 0 && ty >= 0 && tx < tw && ty < th
-                                 ? L->tiles[ty * CT_SCENE_STRIDE + tx] : 0;
+                /* (the console's map goes on past its edge with its other side) */
+                uint16_t e = tw > 0 && th > 0 ? L->tiles[((ty % th + th) % th) * CT_SCENE_STRIDE + (tx % tw + tw) % tw] : 0;
                 uint32_t a = (L->chr_base + (e & 0x3FFu) * 16u) & 0x7FFFu;
                 int seen = 0, diff = 0;
                 for (int v = 0; v < 8; v++) {
@@ -4189,6 +4226,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             memcpy(ar, sc->area, sizeof ar);
             float to = 1, t = tanf(fovy * 0.5f);
             beyond[0] = beyond[1] = -1;
+            halves[0] = sc->halves[0], halves[1] = sc->halves[1], halves[2] = sc->map_w * 16;
             again[0][0] = again[1][0] = 0;
             if (seen && g.s3.fit > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0) {
                 /* (everyone the console shows stays in the picture as well) */
@@ -4540,6 +4578,20 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uAt"), (float)sc->back_x, (float)sc->back_y, (float)ui_x * k, (float)ui_w * k);
         p_glUniform1f(U(P, "uBright"), bright);
         p_glUniform1i(U(P, "uStill"), sc->back_still);
+        float seam[2] = {0}, way = 0;   /* (that side on the screen: where at the top, and at the foot) */
+        if (sc->dark_side && g.s3.look[0] == 0 && g.s3.look[1] == 0) {
+            float X = sc->dark_side & 1 ? 0.0f : 16.0f * (float)sc->map_w, sx[2], sy[2];
+            for (int i = 0; i < 2; i++) {
+                float q[4];
+                for (int j = 0; j < 4; j++)
+                    q[j] = mvp[j] * X + mvp[4 + j] * (i ? 0.0f : 160.0f) + mvp[8 + j] * at[2] + mvp[12 + j];
+                sx[i] = (0.5f + 0.5f * q[0] / q[3]) * (float)rw, sy[i] = 0.5f - 0.5f * q[1] / q[3];
+            }
+            float per = (sx[1] - sx[0]) / (sy[1] - sy[0]);
+            seam[0] = sx[0] - per * sy[0], seam[1] = seam[0] + per;
+            way = (sc->dark_side & 1 ? -1.0f : 1.0f) / (0.30f * (float)rw);
+        }
+        p_glUniform3f(U(P, "uSeam"), seam[0], seam[1], way);
         p_glUniform4f(U(P, "uDisc"), sc->back_disc[0], sc->back_disc[1], sc->back_disc[2], (float)(g.frame % 360000u) / 60.0f);
         int math = math_tex && math_on;
         bind_tex(9, math_tex ? math_tex : g.t_mat);
@@ -4795,7 +4847,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P3_RAYS, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
         p_glUniform4f(U(P3_RAYS, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
         p_glUniform3f(U(P3_RAYS, "uLightDir"), L[0], L[1], L[2]);
-        p_glUniform4f(U(P3_RAYS, "uAir"), out_, in_, bright, (float)(g.frame % 360000u) / 60.0f);
+        p_glUniform4f(U(P3_RAYS, "uAir"), out_, in_, bright * (1 - clampf(2.5f * fminf(flash_add[0], fminf(flash_add[1], flash_add[2])), 0, 1)), (float)(g.frame % 360000u) / 60.0f);
         s3d_light_uniforms(P3_RAYS, sc, world, a);
         p_glUniform4f(U(P3_RAYS, "uVapor"), 0.034f * thick, sc->vapor == CT_VAPOR_MIST ? 46.0f : 62.0f,
                       sc->vapor == CT_VAPOR_MIST ? 1.0f : 0.0f, fog_mode == 3 ? 0.35f : 1.0f);
@@ -4837,7 +4889,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float fade[3], bleach[3];
     place_fade(sc, fade, bleach);
-    for (int set = 0; set < 6; set++) {
+    for (int turn = 0; turn < 6; turn++) {
+        int set = turn < 2 && !world && s3d_fx_gates() ? 1 - turn : turn;   /* (what grows and lives about a gate is behind it) */
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
             continue;
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
@@ -5174,6 +5227,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
         int talk = 0;
         for (int k = 0; boxes && k < SCHED_WIDTH * SCHED_HEIGHT && !talk; k += 5)
             talk = boxes[k] == 1;
+        talking = talk;
         if (!sc || sc->mode != CT_SCENE_FIELD || sc->map_id != held_map) {
             held_map = sc && sc->mode == CT_SCENE_FIELD ? sc->map_id : ~0u;
             held = 0;

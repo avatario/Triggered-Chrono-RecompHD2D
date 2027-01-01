@@ -35,6 +35,8 @@ vec3 color(ivec2 p)
     return texelFetch(uCgram, ivec2(c == 0u ? 0 : int((e >> 10u & 7u) * 16u + c), 0), 0).rgb;
 }
 
+uniform vec3 uSeam;   // past a dark side of the place: its x at the top and the foot, 1 / how far until it is light
+
 void main()
 {
     vec2 p = vec2((gl_FragCoord.x - uAt.z) * 256.0 / uAt.w, vUV.y * 224.0);
@@ -63,6 +65,8 @@ void main()
         c += vec3(1.0, 0.97, 0.88) * 0.5 * exp(-max(r - uDisc.z, 0.0) / 3.5);
         c *= smoothstep(uDisc.z - 0.6, uDisc.z + 0.6, r);
     }
+    if (uSeam.z != 0.0)
+        c *= smoothstep(0.0, 1.0, (gl_FragCoord.x - mix(uSeam.x, uSeam.y, vUV.y)) * uSeam.z) + step((gl_FragCoord.x - mix(uSeam.x, uSeam.y, vUV.y)) * uSeam.z, -0.05);
     oLit = vec4(c * uBright, 1.0);
     oMat = vec4(0.0, 0.0, 1.0, 0.0);
 }

@@ -10,6 +10,8 @@ typedef struct { int8_t l; int16_t x, y; } art_at;
 static art_at leafy[MAX_LEAFY], bark;
 static int n_leafy, has_bark, wood_side[2];   /* (the last: left, right: a wood closes that side) */
 
+static float wood_light;   /* how light its leaves are, 0-3 */
+
 static float tree_rnd(uint32_t *s)
 {
     *s ^= *s << 13;
@@ -31,11 +33,13 @@ static void find_wood(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h;
     n_leafy = has_bark = 0;
+    wood_light = 3;
     static float lit[2][T][T];   /* a tile all leaves: how light; -1 else */
     for (int l = 0; l < 2; l++)
         for (int y = 0; layer_of(s, l) && y < H; y++)
             for (int x = 0; x < W; x++)
-                lit[l][y][x] = leaves[l][y][x] == 1 && coverage(s, l, x, y) == 64 ? art_light(s, l, x, y) : -1;
+                lit[l][y][x] = leaves[l][y][x] == 1 && coverage(s, l, x, y) == 64 &&
+                               !(layer_of(s, l)->shapes && layer_of(s, l)->shapes[y * CT_SCENE_STRIDE + x] == CT_SHAPE_TRUNKS) ? art_light(s, l, x, y) : -1;   /* (no bark) */
     for (; n_leafy < MAX_LEAFY; n_leafy++) {
         float best = 0;
         for (int l = 0; l < 2; l++)
@@ -55,6 +59,8 @@ static void find_wood(const ct_scene *s)
                 }
         if (best <= 0)
             break;
+        if (!n_leafy)
+            wood_light = best / (LEAF_W * LEAF_H);
     }
     float best = 0;
     for (int l = 0; l < 2; l++)

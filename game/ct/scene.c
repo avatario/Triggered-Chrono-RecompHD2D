@@ -54,6 +54,7 @@ enum { BG3_HOFS = 0x1D8F, BG3_VOFS = 0x1D91 };   /* as BG1_HOFS (docs/SCENE.md A
 static ct_scene_cell cells[CT_SCENE_MAX_CELLS * CT_SCENE_MAX_CELLS];
 static uint64_t last_hash;
 static uint32_t generation;
+static unsigned here;            /* the place on the screen (place_shown) */
 /* The object slot of each object[] entry of the last field scene (poses). */
 static int8_t slot_of[CT_SCENE_MAX_OBJECTS];
 static int n_slots;
@@ -266,7 +267,7 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
     memset(tiles, 0, sizeof tiles);
     memset(cells, 0, sizeof cells);
     /* The location's record (docs/SCENE.md A0.1): byte 1 is its tileset. */
-    int tileset = bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1];
+    int tileset = bus_rom()[0x360000 + 14 * (here) + 1];
     have_shapes = ct_shapes_of(tileset, 0) != NULL;
     find_lamps(w, tileset, mw, mh);
     find_chests(w, tileset, mw, mh);
@@ -507,6 +508,8 @@ static void field_effects(ct_scene *out)
     int big = 0;
     for (int k = 1; k < out->n_objects; k++)
         big = out->object[k].n_pieces > out->object[big].n_pieces ? k : big;
+    if (!out->n_objects || out->object[big].n_pieces < 12)   /* (no tank: who walks there may have such characters too) */
+        return;
     for (int k = 0; k < out->n_objects; k++) {
         ct_scene_object *o = &out->object[k];
         int own = o->n_pieces > 0, front = 0;
@@ -606,7 +609,7 @@ static int is_mark(const ct_scene *out, int e)
 
 static int battle_scene(const uint8_t *w, ct_scene *out)
 {
-    if (!have_field || u16at(w, LOCATION) != field_scene.map_id || !out->oam)
+    if (!have_field || here != field_scene.map_id || !out->oam)
         return -1;
     ct_scene con = *out;   /* the console's side, filled by the engine */
     *out = field_scene;
@@ -705,7 +708,6 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         swap |= c < 0x40 ? 1 : 2;
     }
     out->sets_swapped = swap == 3;
-    out->painted_foe = out->map_id == 0x1DB;   /* (its arms and doors are sprites) */
 #define SET_OF(e) ((out->oam[2 * (e) + 1] >> 9 & 7) ^ (out->sets_swapped && (out->oam[2 * (e) + 1] >> 9 & 3) ? 4 : 0))
     /* Which colors a character of theirs has when no flash is on it. */
     static uint8_t own_set[0x200];
@@ -1078,9 +1080,21 @@ static int map_there(const uint8_t *w)
     return 1;
 }
 
+/* On the way out the game says where it goes to first, with the place it
+   leaves still on the screen: that is the one seen, until the screen was dark
+   or another map lies there. */
+static void place_shown(const uint8_t *w, int dark)
+{
+    static int late;
+    unsigned to = u16at(w, LOCATION) & 0x1FF;
+    if (to == here || !have_field || dark || ++late > 240 || !map_there(w))
+        here = to, late = 0;
+}
+
 int ct_game_scene(ct_scene *out)
 {
     const uint8_t *w = bus_wram();
+    place_shown(w, out->brightness == 0);
     out->mode = CT_SCENE_OTHER;
     /* The machine in space: a picture of its own, told by its tilemap (the
        title and the race go by the same place's number). */
@@ -1107,9 +1121,9 @@ int ct_game_scene(ct_scene *out)
     h = fnv(h, w + META12, 512 * 8);
     h = fnv(h, w + META3, 256 * 8);
     h = fnv(h, w + PROPS, 64 * 256);
-    h = fnv(h, w + LOCATION, 2);
+    h = fnv(h, (const uint8_t *)&here, sizeof here);
     h = fnv(h, w + L1_W, 12);
-    if (bus_rom()[0x360000 + 14 * (u16at(w, LOCATION) & 0x1FF) + 1] == 0x2F)   /* (its ledges go on past the camera's limits) */
+    if (bus_rom()[0x360000 + 14 * (here) + 1] == 0x2F)   /* (its ledges go on past the camera's limits) */
         h = fnv(h, w + AREA, 4);
     if (h != last_hash || !generation) {
         last_hash = h;
@@ -1123,7 +1137,7 @@ int ct_game_scene(ct_scene *out)
     out->cell_px = 16;
     out->map_w = (uint16_t)mw;
     out->map_h = (uint16_t)mh;
-    out->map_id = u16at(w, LOCATION) & 0x1FF;
+    out->map_id = (uint16_t)here;
     out->map_generation = generation;
     /* By tileset (the location's record, as in build). */
     static const uint8_t outside[] = {0x00, 0x01, 0x03, 0x08, 0x0E, 0x14, 0x15, 0x16, 0x1B, 0x28, 0x2D, 0x2F};
@@ -1157,6 +1171,8 @@ int ct_game_scene(ct_scene *out)
     static const uint8_t plates[][3] = {{0x06, 170, 255}, {0x07, 90, 200}, {0x09, 230, 120}, {0x1F, 220, 200}, {0x12, 200, 60}, {0x18, 255, 0}, {0x19, 255, 0}, {0x20, 255, 0}, {0x2A, 255, 0}, {0x2B, 200, 160}};
     out->metal = out->rust = 0;
     out->shore = out->map_id == 0x1ED;
+    out->dark_side = out->map_id == 0x15B ? 1 : out->map_id == 0x01C ? 2 : 0;
+    out->halves[0] = out->map_id == 0x19F ? 24 : 0, out->halves[1] = 232;
     out->ends_here = out->map_id == 0x150 || out->map_id == 0x1AD;   /* (a gate, a peak) */
     for (size_t k = 0; k < sizeof plates / sizeof *plates; k++)
         if (plates[k][0] == ts)
@@ -1197,7 +1213,9 @@ int ct_game_scene(ct_scene *out)
     out->water = ts == 0x0E ? 2 : memchr(wet, ts, sizeof wet) != NULL;
     out->camera_x = on_map(w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7), 256, (int)mw * 16);
     out->camera_y = on_map(w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7), 224, (int)mh * 16);
-    if (ts == 0x0B && mh == 64 && out->camera_y < -70)   /* (seen in passing, over the top and up again from its foot) */
+    if (ts == 0x18 && w[CAM_TY] >= 192)   /* (the view rises out of the hall: over it there is nothing) */
+        out->camera_y = w[CAM_TY] >= 244 ? (int32_t)(w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7)) - 2048 : -96;
+    if ((ts == 0x0B || ts == 0x23) && mh == 64 && out->camera_y < -70)   /* (seen in passing, over the top and up again from its foot) */
         out->camera_y += (int)mh * 16;
     /* (a tour past the limits of the place: they don't hold then) */
     if (out->area[2] && !out->battle && (out->camera_y > out->area[3] - 64 || out->camera_y + 224 < out->area[1] + 64))
@@ -1236,6 +1254,8 @@ int ct_game_scene(ct_scene *out)
         out->back_chr = out->layer[1].chr_base;
         out->layer[1].present = 0;
     }
+    out->cabin = ts == 0x1A;
+    out->painted_foe = out->map_id == 0x1DB;   /* (its arms and doors are sprites, before the fight too) */
     memset(out->back_disc, 0, sizeof out->back_disc);
     if (out->front == 2)   /* (all of a picture is seen, wherever its limits are) */
         memset(out->area, 0, sizeof out->area);

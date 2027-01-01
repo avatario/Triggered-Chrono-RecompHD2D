@@ -358,6 +358,7 @@ typedef struct {
     uint16_t back_w, back_h;      /* tiles */
     uint16_t back_chr;
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
+    uint8_t cabin;                /* a craft from above, open: who is aboard lies under its hull, seen through the hole in it */
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
     int16_t back_disc[3];         /* a black sun before it: its middle on the screen and its radius, px (0: none) */
     uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
@@ -398,6 +399,8 @@ typedef struct {
     uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
     uint8_t metal, rust;     /* how much they are metal, and how far that has rusted, 0-255 */
     uint8_t shore;       /* the ground goes on past its sides and its foot, whatever hangs behind it */
+    uint8_t dark_side;   /* what stands at its edge ends in black: past it the place comes out of the dark (1 left, 2 right) */
+    int16_t halves[2];      /* what stands cut in half at the place's sides is made whole: so many px (0: no), from this row down */
     uint8_t ends_here;   /* what stands at its top edge is there once: the ground isn't drawn on past it */
     const uint8_t *own_set;  /* in a fight: for each character of a sprite the color set it is
                                 otherwise seen in, + 1 (0: not known); NULL: a flash is as it is */

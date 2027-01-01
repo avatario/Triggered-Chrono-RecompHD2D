@@ -499,6 +499,19 @@ static int find_terrain(const ct_scene *s)
     /* What a thing stands on or is painted on is the floor it is by. */
     static uint8_t thing[T][T];
     memset(thing, 0, sizeof thing);
+    for (int k = 0; k < s->n_chests; k++) {   /* and a chest stands level, on the floor one opens it from */
+        static const int8_t by[8][2] = {{0, 2}, {1, 2}, {-1, 1}, {2, 1}, {-1, 0}, {2, 0}, {0, -1}, {1, -1}};
+        int cx = s->chest[k].x / 8, cy = s->chest[k].y / 8, reg = 0;
+        for (int j = 0; j < 8 && !reg; j++) {
+            int x = cx + by[j][0], y = cy + by[j][1];
+            if (x >= 0 && y >= 0 && x < W && y < H && ter_art[y][x] == A_GROUND && s->cells[(y / 2) * CT_SCENE_MAX_CELLS + x / 2].cls == CT_CELL_FLOOR)
+                reg = ter_reg[y][x];
+        }
+        for (int q = 0; q < 4 && reg; q++) {
+            ter_reg[cy + (q >> 1)][cx + (q & 1)] = (int16_t)reg;
+            thing[cy + (q >> 1)][cx + (q & 1)] = 1;
+        }
+    }
     for (int pass = 0; pass < 3; pass++)
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {

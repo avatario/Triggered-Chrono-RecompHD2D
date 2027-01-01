@@ -23,7 +23,7 @@ static bit bits[MAX_BITS];
 static int n_bits;
 static float floor_;   /* how high the ground is where bits are thrown */
 static struct { unsigned char fx, step; short wait; } was[CT_SCENE_MAX_OBJECTS];
-static struct { float at[3], col[3], reach; } glow[MAX_FX_LIGHTS];
+static struct { float at[3], col[3], reach;  float paint; } glow[MAX_FX_LIGHTS];
 static int n_glow;
 static struct { float at[3], col[3], reach; int age, life; } flash[8];
 static uint32_t on_map, rnd_ = 0x9E3779B9u;
@@ -72,8 +72,23 @@ static void add_glow(float x, float y, float z, const unsigned char *c, float am
     glow[n_glow].at[2] = z;
     for (int i = 0; i < 3; i++)
         glow[n_glow].col[i] = (float)c[i] / 255.0f * amt;
+    glow[n_glow].paint = 0;
     glow[n_glow++].reach = reach;
 }
+
+/* A gate's: it paints what it falls on, whatever color that is. */
+static int gates;
+static void add_gate_glow(float x, float y, float z, float amt, float reach)
+{
+    static const unsigned char blue[3] = {70, 150, 255};
+    int k = n_glow;
+    add_glow(x, y, z, blue, amt, reach);
+    if (n_glow > k)
+        glow[k].paint = 1;
+    gates++;
+}
+int s3d_fx_gates(void) { return gates; }
+float s3d_fx_paint(int k) { return k >= 0 && k < n_glow ? glow[k].paint : 0; }
 
 static void add_flash(float x, float y, float z, const unsigned char *c, float reach, int life)
 {
@@ -189,7 +204,7 @@ void s3d_fx_flame(const s3d_flame *f, float on, float stretch)
 
 void s3d_fx_begin(const ct_scene *s)
 {
-    n_glow = n_glowing = 0;
+    n_glow = n_glowing = gates = 0;
     clock_ += 1.0f / 60;
     clock_ = clock_ > 3000 ? 0 : clock_;
     airy = s->sky ? 1.0f : 0.4f;
@@ -213,12 +228,11 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
         was[k].wait--;
     if (fresh && was[k].wait > 0)
         fresh = 0;
-    static const unsigned char blue[3] = {96, 170, 255};
     switch (o->fx) {
     case CT_FX_ORB:   /* a time gate, waiting */
         put(K_HALO, x, y + 11, z + 1, 26, 26, 0.4f, 0, (const float[3]){0.3f, 0.6f, 1.0f}, 0);
         put(K_ORB, x, y + 11, z + 1, 9.5f, 9.5f, 1, 0, (const float[3]){1, 1, 1}, 0);
-        add_glow(x, y + 14, z + 4, blue, 0.75f, 72);
+        add_gate_glow(x, y + 14, z + 6, 0.8f, 84);
         return 1;
     case CT_FX_GATE: {   /* its upper half has all of it, as far as it is open */
         float open = (float)(s->iris < 31 ? s->iris : 31);
@@ -226,7 +240,7 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
             return 1;
         put(K_HALO, x, y + 33, z + 8, 1.9f * open, 1.9f * open, 0.45f * open / 31, 0, (const float[3]){0.3f, 0.6f, 1.0f}, 0);
         put(K_GATE, x, y + 33, z + 8, open, open, 1, 0, (const float[3]){1, 1, 1}, 0);
-        add_glow(x, y + 33, z + 16, blue, open / 31, 40 + 3.5f * open);
+        add_gate_glow(x, y + 33, z + 18, 1.25f * open / 31, 50 + 4.0f * open);
         if (open > 24 && rnd() < 0.5f) {   /* what it draws in */
             float a = rnd() * 6.2832f, r = 46;
             throw_bit(x + r * cosf(a), y + 33 + r * 0.7f * sinf(a), z + 8 + 12 * (rnd() - 0.5f),
