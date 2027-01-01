@@ -124,7 +124,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
     if (accent >= ACC_GAP)
         dir[0] = accent == ACC_SEARCH ? 0.10f : 0.22f, dir[1] = 1, dir[2] = -0.16f;
     else if (accent == ACC_MOON)
-        dir[0] = 0.34f, dir[1] = 1, dir[2] = -0.10f;
+        on *= sc->sky ? 0.5f : 1, dir[0] = 0.34f, dir[1] = 1, dir[2] = -0.10f;
     v3_norm(dir);
     p_glUniform3f(U(P, "uShaftDir"), dir[0], dir[1], dir[2]);
     p_glUniform3f(U(P, "uShaftCol"), col[accent][0], col[accent][1], col[accent][2]);

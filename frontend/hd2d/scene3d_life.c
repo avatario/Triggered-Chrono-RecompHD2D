@@ -154,9 +154,31 @@ static void step_wild(const ct_scene *s, float dt);
 static int bits_age;
 static float rnd(void);
 static void air_reset(void);
+static float night_;
+void s3d_life_hour(float night) { night_ = night; }
+/* The last three places stay as they were left: who lives there and what is
+   in the air are drawn from a number of the visit's, and that is kept until
+   one has been to three others. */
+static uint32_t place_seed, rnd_ = 0x2545F491u;
+static int was_cold, from_cold;   /* the last place; and this one, when it was first come to */
+static void remembered_place(uint32_t id)
+{
+    static struct { uint32_t id, seed; int cold; } last[3] = {{~0u, 0, 0}, {~0u, 0, 0}, {~0u, 0, 0}};
+    static uint32_t visits;
+    int k = 0;
+    while (k < 2 && last[k].id != id)
+        k++;
+    uint32_t seed = last[k].id == id ? last[k].seed : (++visits * 0x9E3779B9u ^ id) * 0x85EBCA6Bu ^ visits << 19;
+    from_cold = last[k].id == id ? last[k].cold : was_cold;
+    for (; k > 0; k--)
+        last[k] = last[k - 1];
+    last[0].cold = from_cold, last[0].id = id, last[0].seed = place_seed = seed;
+    rnd_ = seed | 1;
+}
+static float wind_x(void);
 static int dusty(const ct_scene *s, float x, float z, float *col);
 static void step_air(const ct_scene *s, float dt);
-static uint32_t life_map = ~0u, life_mode, rnd_ = 0x2545F491u;
+static uint32_t life_map = ~0u, life_mode;
 static float dry = 1, clock_, look[3], reach_, calm;   /* calm 0: a fight */
 static const ct_scene *now;
 static float (*seen_)(float, float);
@@ -256,7 +278,7 @@ static void find_homes(const ct_scene *s)
             int green = grassy(s, x, y);
             if (has & CT_LIFE_BUTTERFLIES && green && h % 11 == 0)
                 settle(H_BUTTERFLY, px, py, 130);
-            if (has & CT_LIFE_FIREFLIES && green && h % 3 == 0)
+            if (has & (CT_LIFE_FIREFLIES | CT_LIFE_BUTTERFLIES) && green && h % 3 == 0)
                 settle(H_FIREFLY, px, py, 46);
             int room = floor_cell(s, x - 1, y) && floor_cell(s, x + 1, y) && floor_cell(s, x, y + 1);
             if (has & CT_LIFE_BIRDS && room && h % 11 == 0) {
@@ -439,6 +461,7 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
     if (s->map_id != life_map || s->mode != life_mode) {
         life_map = s->map_id;
         life_mode = s->mode;
+        remembered_place(s->map_id | (uint32_t)s->mode << 16);
         memset(flocks, 0, sizeof flocks);
         leap.on = whale.on = 0;
         wait_flock = 4 + 8 * rnd();
@@ -461,10 +484,14 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
     int world = s->mode == CT_SCENE_WORLD;
     uint32_t has = s->life;
+    if (night_ > 0.6f && has & (CT_LIFE_FLOCKS | CT_LIFE_BUTTERFLIES))   /* the birds sleep, and bats come out */
+        has = (has & ~(uint32_t)(CT_LIFE_FLOCKS | CT_LIFE_PTEROS)) | (world ? 0 : CT_LIFE_BATS);
     if (has & (CT_LIFE_FLOCKS | CT_LIFE_PTEROS) && !flocks[0].on && (wait_flock -= dt) < 0) {
         int big = has & CT_LIFE_PTEROS;
         start(&flocks[0], big ? F_PTERO : rnd() < 0.5f ? F_GULLS : F_DARK, big ? 1 + (int)(2.4f * rnd()) : 4 + (int)(4.9f * rnd()),
               world ? 62.0f : 88.0f + at[1], (world ? 0.75f : 1.5f) * (big ? 0.8f : 1.0f));
+        if (!world && !big && rnd() < 0.5f)   /* one, too high to be seen: only its shadow goes by */
+            flocks[0].n = 1, flocks[0].y = look[1] + 150;
         wait_flock = (world ? 9.0f : 30.0f) + (world ? 14.0f : 40.0f) * rnd();
     }
     if (has & CT_LIFE_BATS && !flocks[1].on && (wait_bats -= dt) < 0) {
@@ -669,6 +696,7 @@ static float near_of(const home *h)
 static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
 {
     float p[3], t = h->t, show = near_of(h) * (h->kind == H_SPIDER || h->kind == H_DRIP || h->kind == H_FISH ? 1 : calm);
+    show *= h->kind == H_BUTTERFLY || h->kind == H_BIRD ? 1 - night_ : h->kind == H_FIREFLY && !(s->life & CT_LIFE_FIREFLIES) ? night_ : 1;
     show *= h->kind == H_BUTTERFLY || h->kind == H_BIRD || h->kind == H_FIREFLY ? dry : 1;   /* (they shelter) */
     if (show < 0.02f)
         return;

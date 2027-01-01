@@ -48,7 +48,7 @@ float cloudAt(vec3 p, vec3 L, float time)
 uniform int uWins;
 uniform vec4 uWin[8];
 uniform float uWinZ[8];
-uniform vec3 uBeam;
+uniform vec3 uBeam, uBeamCol;
 float beamAt(vec3 p)
 {
     float sum = 0.0;
@@ -139,7 +139,7 @@ void main()
         float air = 0.0;
         for (int k = 0; k < N; k++)
             air += beamAt(a + st * (float(k) + 0.5));
-        sum += vec3(1.0, 0.85, 0.58) * air / float(N) * uAir.y;
+        sum += uBeamCol * air / float(N) * uAir.y;
     }
     if (uShafts > 0) {   // with the dust that floats in them
         float air = 0.0, wt = clamp((110.0 - uEye.y) / min(dir.y, -0.05), 0.0, w);

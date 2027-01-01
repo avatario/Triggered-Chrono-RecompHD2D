@@ -418,7 +418,8 @@ float shaftAt(vec3 p, float time)
 }
 uniform vec4 uWin[8];
 uniform float uWinZ[8];
-uniform vec3 uBeam;
+uniform vec3 uBeam, uBeamCol;
+uniform vec4 uPuddle;            // how wet the ground is, rain now, 0, how much it is night
 float beamAt(vec3 p)
 {
     float sum = 0.0;
@@ -1240,10 +1241,40 @@ void main()
         float b = beamAt(at_);
         if (b > 0.01)   // (the sun is far: its shadows stay clear)
             b *= pastThem(at_, -normalize(uBeam) * 200.0, 6.0, obj);
-        lit += (col * 0.95 + 0.03) * vec3(1.0, 0.84, 0.55) * b *
+        lit += (col * 0.95 + 0.03) * uBeamCol * b *
                (obj ? 0.7 * clamp(0.6 * dot(n, -normalize(uBeam)) + 0.4, 0.0, 1.0) : max(dot(n, -normalize(uBeam)), 0.0) + 0.1);
     }
 
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    for (int k = 0; k < 8 && uPuddle.w > 0.0 && !obj; k++) {   // it is night behind the windows too
+        if (k >= uWins)
+            break;
+        vec4 w = uWin[k];
+        vec2 in_ = smoothstep(vec2(-5.0), vec2(1.0), min(at_.xy - w.xz, w.yw - at_.xy));
+        float bright = smoothstep(0.35, 0.75, dot(col, vec3(0.3, 0.55, 0.15)));
+        lit *= mix(vec3(1.0), mix(vec3(0.62, 0.66, 0.82), vec3(0.16, 0.24, 0.50), bright), in_.x * in_.y * uPuddle.w * (1.0 - smoothstep(1.5, 4.0, abs(at_.z - uWinZ[k]))));
+    }
+    if (uPuddle.x > 0.0 && !obj && n.y > 0.55 && ni != 7 && (vTile & (1u << 24)) == 0u) {   // after rain: the ground darker, water where it lies low
+        vec2 q = at_.xz;
+        float low = 0.60 * noise2(q / 37.0 + 3.0) + 0.28 * noise2(q / 15.0 + 11.0) + 0.12 * noise2(q / 5.0);
+        float up = smoothstep(0.90, 0.985, n.y), is = smoothstep(0.0, 0.045, low - 1.0 + 0.44 * uPuddle.x) * up;
+        is *= 1.0 - 0.9 * smoothstep(0.0, 0.07, col.g - max(col.r, col.b));   // (grass drinks it)
+        lit *= 1.0 - 0.24 * uPuddle.x * up;
+        if (is > 0.0) {
+            vec3 V = normalize(uEye - vWorld);
+            vec2 g = 0.05 * (vec2(noise2(q / 6.0 + 0.5 * uSky.y), noise2(q / 6.0 + 9.0 - 0.45 * uSky.y)) - 0.5);
+            for (int k = 0; k < 2 && uPuddle.y > 0.05; k++) {   // rings where drops hit it
+                vec2 c = q / 9.0 + float(k) * 0.5, cell = floor(c), f = fract(c) - 0.5;
+                float own = hash2(cell + 31.0 * float(k)), t = fract(1.3 * uSky.y + own), d = length(f - 0.3 * (vec2(own, fract(7.0 * own)) - 0.5));
+                g += f / max(d, 0.05) * 0.35 * uPuddle.y * (1.0 - t) * exp(-pow((d - 0.42 * t) * 22.0, 2.0));
+            }
+            vec3 m = normalize(vec3(g.x, 1.0, g.y)), R = reflect(-V, m);
+            vec3 sky = mix(vec3(0.34, 0.42, 0.52), vec3(0.72, 0.82, 0.92), clamp(R.y * 1.1 + 2.2 * (g.x + g.y) + 0.35 * noise2(q / 23.0 + R.xz * 2.0), 0.0, 1.0)) * uTint * rel;
+            float fres = 0.22 + 0.50 * pow(1.0 - max(dot(m, V), 0.0), 2.0);
+            lit = mix(lit, mix(lit * 0.55, sky, fres), is) + vec3(1.0, 0.95, 0.85) * uKey * pow(max(dot(R, L), 0.0), 90.0) * 0.5 * shade * is;
+        }
+    }
+#endif
 #ifndef WORLD_MAP
     if (uShafts > 0) {
         float b = shaftAt(at_, uSky.y);

@@ -52,6 +52,8 @@ void hd2d_set_blur(float amount);
    small creatures, drifting leaves and dust. */
 void hd2d_set_weather(int on);
 void hd2d_set_wildlife(int on);
+/* Day and night, and showers, out of doors in the 3D view. */
+void hd2d_set_hours(int on);
 
 /* The next frame's text and menu boxes, SCHED_WIDTH x SCHED_HEIGHT, 1: a
    pixel of one (NULL: none known). They are drawn over the finished

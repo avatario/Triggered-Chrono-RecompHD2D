@@ -263,7 +263,9 @@ enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
        CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
        CT_LIFE_STORM = 1 << 17,        /* lightning, far off */
        CT_LIFE_DINOSAURS = 1 << 18,    /* large and small, over open land; one at sea */
-       CT_LIFE_SPORES = 1 << 19 };     /* in a cave's air */
+       CT_LIFE_SPORES = 1 << 19,       /* in a cave's air */
+       CT_LIFE_STEAM = 1 << 20, CT_LIFE_COLD = 1 << 21,     /* out of old pipes; so cold that one's breath shows */
+       CT_LIFE_FUMES = 1 << 22, CT_LIFE_WISPS = 1 << 23 };  /* bad places: what rises there, and what drifts about */
 /* What grows and lies about in a place, and the small animals on its floor:
    for a view with depth, pictures only, as above. */
 enum { CT_FLORA_TUFTS = 1 << 0, CT_FLORA_FLOWERS = 1 << 1, CT_FLORA_FERNS = 1 << 2, CT_FLORA_SHROOMS = 1 << 3,

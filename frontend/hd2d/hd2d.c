@@ -452,7 +452,8 @@ static int whole_part;
 void hd2d_set_picture(const uint32_t *px, int part) { whole_px = px, whole_part = part; }
 static int ui_mode;
 void hd2d_set_ui(int mode) { ui_mode = mode; }
-static int user_weather = 1, user_life = 1;
+static int user_weather = 1, user_life = 1, user_hours = 1;
+void hd2d_set_hours(int on) { user_hours = on != 0; }
 void hd2d_set_weather(int on) { user_weather = on != 0; }
 void hd2d_set_wildlife(int on) { user_life = on != 0; }
 void hd2d_set_blur(float v) { user_blur = clampf(v, 0.0f, 1.0f); }
@@ -2735,6 +2736,8 @@ static void weather_wind(const ct_scene *sc)
     int d[2] = {(int)(sc->overlay_x - last[0]), (int)(sc->overlay_y - last[1])};
     int c[2] = {(int)(sc->camera_x - last[2]), (int)(sc->camera_y - last[3])};
     last[0] = sc->overlay_x, last[1] = sc->overlay_y, last[2] = sc->camera_x, last[3] = sc->camera_y;
+    if (!falling(sc))
+        return;
     if (map != sc->map_id) {
         map = sc->map_id;
         blow[0] = blow[1] = 0;
@@ -2749,6 +2752,8 @@ static void weather_wind(const ct_scene *sc)
             blow[k] += (clampf(v, -420, 420) - blow[k]) * 0.06f;
     }
 }
+
+#include "hd2d_hours.h"
 
 typedef struct { int kind, n; float size, amt, col[3], v[3], high; int where; } weather_what;
 static void weather_draw(const weather_what *w, int slot, const float *at, const float reach[2])
@@ -2805,7 +2810,16 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
         vapor_color(sc, c);
     float light = (c[0] + c[1] + c[2]) / 3, snow = snow_amt, rain = rain_amt;
     snow += ((sc->vapor == CT_VAPOR_SNOW ? on : 0) - snow) * 0.03f;
-    rain += ((sc->vapor == CT_VAPOR_RAIN ? on * (g.s3.weather > 1.5f ? 1 : clampf(light / 0.05f, 0, 1)) : 0) - rain) * 0.03f;
+    float mine = showers_here(sc) ? shower : 0;
+    if (mine > 0.01f) {   /* (a shower goes with the wind, and is there when one comes) */
+        static uint32_t at_ = ~0u;
+        float wd[2];
+        s3d_wind(wd);
+        blow[0] += (1.5f * wd[0] - blow[0]) * 0.03f;
+        if (at_ != sc->map_id)
+            at_ = sc->map_id, rain = mine;
+    }
+    rain += ((mine > 0.01f ? mine : sc->vapor == CT_VAPOR_RAIN ? on * (g.s3.weather > 1.5f ? 1 : clampf(light / 0.05f, 0, 1)) : 0) - rain) * 0.03f;
     snow_amt = snow;
     rain_amt = rain;
     if (snow > 0.02f && field) {   /* near flakes and far ones, and what the wind drives along */
@@ -2822,6 +2836,13 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
     if (!field && weather_on()) {   /* each age's own air (where: 1 over frozen land, 2 near fire) */
         float t = (float)(g.frame % 360000u) / 60.0f, gust = clampf(0.75f * sinf(0.23f * t) + 0.45f * sinf(0.61f * t + 2) + 0.2f * sinf(1.9f * t) - 0.25f, 0, 1);
         int c_ = sc->climate;
+        /* not everywhere: in some stretches of the land, and there not always */
+        float u = (float)sc->camera_x / 210.0f, z = (float)sc->camera_y / 170.0f;
+        float here = 0.5f + 0.28f * sinf(u + 1.7f * sinf(0.6f * z + 0.013f * t) + 0.021f * t) + 0.22f * sinf(1.3f * z - 0.7f * u + 2 - 0.017f * t);
+        here = clampf((here - 0.52f) / 0.18f, 0, 1);
+        amt *= here * here * (3 - 2 * here);
+        if (amt < 0.01f)
+            c_ = CT_CLIMATE_NONE;
         if (c_ == CT_CLIMATE_RUINED) {
             w[n++] = (weather_what){0, 2200, 0.72f, (0.42f + 0.33f * gust) * amt, {0.74f, 0.62f, 0.54f}, {34 + 190 * gust, -9, 10 + 26 * gust}, 150, 0};
             w[n++] = (weather_what){6, 1100, 1.05f, 0.75f * amt, {0.68f, 0.64f, 0.63f}, {20 + 60 * gust, -8, 6}, 150, 0};
@@ -2854,22 +2875,29 @@ static int weather_list(const ct_scene *sc, float amt, weather_what *w)
         }
     }
     uint32_t life = user_life && g.s3.life > 0 ? sc->life : 0;
-    if (life & (CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES)) {
+    int air_ = life ? s3d_air_now() : AIR_CLEAR;
+    float wind[2];
+    s3d_wind(wind);
+    if (air_ == AIR_LEAVES) {
         static float leaf[3];   /* off its own trees, one now and then */
         static int have;
         static uint32_t of = ~0u;
         if (of != sc->map_id || g.frame % 64 == 0)
             have = s3d_leaf_color(sc, leaf), of = sc->map_id;
         if (have)
-            w[n++] = (weather_what){4, 5, 1.9f, amt, {leaf[0], leaf[1], leaf[2]}, {13, -17, 4}, 150};
+            w[n++] = (weather_what){4, 5, 1.9f, amt, {leaf[0], leaf[1], leaf[2]}, {13 + 0.8f * wind[0], -17, 4 + 0.8f * wind[1]}, 150};
     }
-    if (life & CT_LIFE_DUST)
+    if (air_ == AIR_FOG) {   /* banks of it, low, that come and go */
+        float t = (float)(g.frame % 360000u) / 60.0f;
+        w[n++] = (weather_what){8, 20, 58, (0.26f + 0.10f * sinf(0.09f * t)) * amt, {0.70f, 0.76f, 0.80f}, {5 + 0.3f * wind[0], 0, 1.5f + 0.3f * wind[1]}, 40};
+    }
+    if (life & CT_LIFE_DUST && air_ == AIR_MOTES)
         w[n++] = (weather_what){5, 420, 0.80f, 0.34f * amt, {1, 0.93f, 0.78f}, {1.5f, -1.6f, 0.8f}, 90};
-    if (life & CT_LIFE_SPORES) {   /* they hang in the air, and shine a little */
+    if (life & CT_LIFE_SPORES && air_ == AIR_MOTES) {   /* they hang in the air, and shine a little */
         w[n++] = (weather_what){9, 46, 1.0f, 0.55f * amt, {0.40f, 1, 0.78f}, {1.2f, 1.6f, 0.6f}, 90};
         w[n++] = (weather_what){5, 110, 0.7f, 0.40f * amt, {0.86f, 0.95f, 0.66f}, {-1.0f, 1.1f, 0.5f}, 90};
     }
-    if (life & CT_LIFE_ASH)
+    if (life & CT_LIFE_ASH && air_ == AIR_MOTES)
         w[n++] = (weather_what){6, (int)(260 * more), 0.8f, 0.5f * amt, {0.62f, 0.56f, 0.52f}, {14, -7, 5}, 150};
     if (life & CT_LIFE_SNOW && weather_on())
         w[n++] = (weather_what){7, 800, 0.8f, 0.8f * amt, {0.96f, 0.98f, 1}, {5, -9, 2}, 150};
@@ -3192,7 +3220,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         far_[j] = d;
         at[j] = k;
     }
-    p_glUniform4f(U(P, "uSky"), !world && sc->sky ? 0.62f * a * g.s3.clouds : 0.0f,
+    p_glUniform4f(U(P, "uSky"), !world && sc->sky ? (s3d_air_now() == AIR_CLOUDS ? 0.80f : 0.30f) * a * g.s3.clouds : 0.0f,
                   (float)(g.frame % 360000u) / 60.0f, a * g.s3.water, a * g.s3.lava);
     /* (molten ground goes on past a place's edges: emit_beyond) */
     int shut = !world && !sc->vista && !sc->lava && sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0;
@@ -3214,6 +3242,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform1f(U(P, z[k]), b[4]);
     }
     p_glUniform3f(U(P, "uBeam"), 0.3f, -0.8f, 0.75f);
+    p_glUniform3f(U(P, "uBeamCol"), 1.0f - 0.72f * night_now, 0.84f - 0.48f * night_now - 0.10f * dusk_now, 0.55f + 0.03f * night_now - 0.20f * dusk_now);
+    p_glUniform4f(U(P, "uPuddle"), !world && sc->sky && open_air(sc) ? soaked * a : 0.0f, rain_amt, 0.0f, world ? 0.0f : night_now * a);
     p_glUniform1i(U(P, "uTop"), 8);
     bind_tex(8, t_top ? t_top : g.t_mat);
     p_glUniform1i(U(P, "uRooms"), 4);
@@ -3891,7 +3921,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     light_lamps(sc, at);
     mood_now = moods[world ? CT_MOOD_DAY : dim_sky ? CT_MOOD_NIGHT
                      : sc->mood < CT_MOOD_COUNT ? sc->mood : CT_MOOD_PLAIN];
-    int day = world || (sc->sky && !dim_sky && !front && !sc->vista);
+    hours_step();
+    hours_mood(sc, &mood_now);
+    if (!world && sc->mood == CT_MOOD_HOME)   /* lamps and the fire are left */
+        for (int k = 0; k < 3; k++)
+            mood_now.tint[k] *= 1 - night_now * (k == 0 ? 0.13f : k == 1 ? 0.18f : 0.16f);
+    s3d_life_hour(open_air(sc) ? night_now : 0);
+    int day = (world || (sc->sky && !dim_sky && !front && !sc->vista)) && !(open_air(sc) && night_now > 0.5f);
     for (int k = 0; day && k < 3; k++)   /* a low sun is a little warmer */
         mood_now.key[k] *= 1 + (sun_low - 0.5f) * (k == 0 ? 0.05f : k == 1 ? -0.01f : -0.14f);
     if (!world)
@@ -3900,9 +3936,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         for (int k = 0; k < 3; k++)
             mood_now.tint[k] *= (1.0f - rain_amt * (k == 0 ? 0.26f : k == 1 ? 0.20f : 0.10f)) * (1.0f - snow_amt * (k == 0 ? 0.28f : k == 1 ? 0.21f : 0.13f));
     n_who = 0;
-    if ((n_lit || n_beams || (falling(sc) && weather_on())) && !world) {
+    if ((n_lit || n_beams || ((falling(sc) || rain_amt > 0.02f) && weather_on())) && !world) {
         p_glUseProgram(g.prog[PS]);
-        draw_top(at, falling(sc) && weather_on());
+        draw_top(at, (falling(sc) || rain_amt > 0.02f) && weather_on());
     }
     prof_mark("s3d_shadow");
 
@@ -4167,7 +4203,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
 
     /* The light in the air, added on (the depth in its alpha stays). */
-    float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (1.0f - clampf(rain_amt + snow_amt, 0, 1)) * (dim_sky ? 0.3f : 1.0f) : 0.0f;
+    float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (1.0f - clampf(rain_amt + snow_amt, 0, 1)) * (dim_sky ? 0.3f : open_air(sc) ? 1 - 0.75f * night_now : 1.0f) : 0.0f;
     float in_ = !world && n_beams ? 0.75f * g.s3.rays * a : 0.0f;
     float mist[3] = {0}, thick = !world && fog_mode && sc->vapor && sc->vapor != CT_VAPOR_LIGHTS && !(falling(sc) && !weather_on()) ? vapor_color(sc, mist) * a : 0.0f;
     if (falling(sc))   /* (most of it is the flakes; rain leaves the air grey) */
@@ -4325,7 +4361,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P, "uWet"), 1);
         p_glUniform1i(U(P, "uMat"), 3);
         bind_tex(3, g.s3.t_mat);
-        p_glUniform1f(U(P, "uLand"), falling(sc) ? 1.0f : 0.0f);
+        p_glUniform1f(U(P, "uLand"), falling(sc) || rain_amt > 0.02f ? 1.0f : 0.0f);
         bind_tex(1, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
         p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);

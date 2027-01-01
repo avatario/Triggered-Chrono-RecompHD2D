@@ -117,7 +117,7 @@ static void draw_clutter(const ct_scene *s, const s3d_view *v)
             picture(b->cell, p, (const float[3]){w * cosf(r), 0, w * sinf(r)}, (const float[3]){h * sinf(r), 0, -h * cosf(r)}, show, b->col);
             continue;
         }
-        float gust = b->sways ? 0.10f * lump(1.1f * clock_ + 0.02f * b->x, 0.1f) + 0.06f * sinf(2.7f * clock_ + 0.05f * b->x + 6 * b->seed) : 0;
+        float gust = b->sways ? 0.0045f * wind_x() * (1 + 0.6f * sinf(3.1f * clock_ - 0.05f * b->x)) + 0.07f * lump(1.1f * clock_ + 0.02f * b->x, 0.1f) + 0.06f * sinf(2.7f * clock_ + 0.05f * b->x + 6 * b->seed) : 0;
         float top = b->lies == 2 ? 5.2f : 0;   /* (a flower's head, on its stalk) */
         for (int i = 0; i < 3; i++) {
             a[i] = (b->seed > 0.5f ? -w : w) * v->right[i];

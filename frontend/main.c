@@ -1961,7 +1961,9 @@ static void set_sharpen(void *u, int v) { (void)u; hd2d_set_sharpen(ini_sharpen 
 static int ini_blur = 50;
 static int get_blur(void *u) { (void)u; return ini_blur; }
 static void set_blur(void *u, int v) { (void)u; hd2d_set_blur(0.006f * (float)(ini_blur = v)); }
-static int ini_weather = 1, ini_life = 1;
+static int ini_weather = 1, ini_life = 1, ini_hours = 1;
+static int get_hours(void *u) { (void)u; return ini_hours; }
+static void set_hours(void *u, int v) { (void)u; hd2d_set_hours(ini_hours = v); }
 static int get_weather(void *u) { (void)u; return ini_weather; }
 static void set_weather(void *u, int v) { (void)u; hd2d_set_weather(ini_weather = v); }
 static int get_life(void *u) { (void)u; return ini_life; }
@@ -2405,6 +2407,11 @@ static void register_settings(void)
                                  .enabled = on_3d,
                                  .help = "Birds, bats, spiders, mice, drifting leaves and dust in the "
                                          "3D diorama. To look at only: they change nothing."});
+    settings_register(&(setting){.key = "hours", .label = "Day, night and showers", .category = "Look",
+                                 .type = SETTING_BOOL, .get = get_hours, .set = set_hours,
+                                 .enabled = on_3d,
+                                 .help = "Out of doors the sun goes down and comes up again as you "
+                                         "play, and now and then it rains. To look at only."});
     settings_register(&(setting){.label = "3D camera", .category = "Look", .type = SETTING_INFO,
                                  .flags = SETTING_HEADING});
     settings_register(&(setting){.key = "cam_tilt", .label = "Camera tilt", .category = "Look",
