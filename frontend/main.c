@@ -1337,6 +1337,9 @@ static const uint8_t *boxes_now(void)
     } else
         iced = -1;
     hd2d_set_ice(iced);
+    for (int k = SCHED_WIDTH; fight && k < SCHED_WIDTH * (SCHED_HEIGHT - 1); k++)   /* (a row of a window's own text is no spell) */
+        if (mask[k] >= 4 && mask[k - SCHED_WIDTH] == 1 && mask[k + SCHED_WIDTH] == 1)
+            mask[k] = 1;
     if ((fight && iced < 0) || vista) {   /* in one piece, if it is all at one place */
         static uint8_t mark[SCHED_WIDTH * SCHED_HEIGHT];
         unsigned parts = 0;

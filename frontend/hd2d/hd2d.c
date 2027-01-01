@@ -2197,6 +2197,7 @@ static GLuint math_tex;
 static uint8_t math_out[SCHED_WIDTH * SCHED_HEIGHT * 4];
 static int stays_x, stays_y;   /* the map's point at its corner */
 static int math_on;
+static float math_foot;   /* a beam from above: the picture row it comes down to (else 0) */
 static const uint8_t *math_shown;
 static const sched_ppu_state *math_st;
 static const sched_prov_px *math_px;
@@ -2239,6 +2240,7 @@ static void math_update(const ct_scene *sc)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
     uint8_t *out = math_out;
+    math_foot = 0;
     static float d[H][W][4];   /* what is added, and the part of the place's own light that stays */
     math_on = 0;
     one_color = 0;
@@ -2396,6 +2398,24 @@ static void math_update(const ct_scene *sc)
         for (int x = 0; x < W; x++)
             memcpy(d[y][x], d[last][y - last < 10 || d[last][x][3] == 1 || d[last][whole][3] != 1 ? x : whole], sizeof d[y][x]);
     }
+    /* A narrow light that comes in at the top and ends on the ground stands
+       upright there; one on the floor would lean and break over what is high. */
+    int top = 0, foot = 0, wide = 0, first = 0;
+    while (top < H - 1 && under_[top] < 0 && d[top][0][3] == 1 && !memcmp(d[top][0], d[top][W - 1], sizeof d[0][0]) &&
+           !memcmp(d[top][0], d[top][W / 2], sizeof d[0][0]))
+        top++;
+    for (int y = 0; y < H && !beam; y++) {
+        int n = 0;
+        for (int x = 0; x < W; x++)
+            n += fmaxf(d[y][x][0], fmaxf(d[y][x][1], d[y][x][2])) > 0.3f;
+        wide = n > wide ? n : wide;
+        foot = n ? y : foot;
+        if (n && !math_foot)
+            first = y, math_foot = y < 48 && (y <= top + 2 || under_[y - 1] >= 0) ? 1 : -1;   /* (where it begins) */
+    }
+    math_foot = math_foot > 0 && wide < 72 && foot > 60 && foot < 200 ? (float)foot : 0;
+    for (int y = 0; y < first && math_foot > 0; y++)   /* (and on up, behind a line of text) */
+        memcpy(d[y], d[first + 1], sizeof d[y]);
     for (int y = 0; y < H / 8; y++)
         for (int x = 0; x < W / 8; x++) {
             float a = 0, b = 0;
@@ -3526,6 +3546,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform1i(U(P, "uMath"), 9);
     bind_tex(9, math_tex ? math_tex : g.t_mat);
     p_glUniform1f(U(P, "uMathAmt"), math_tex && math_on ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uMathFoot"), math_foot);
     p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);

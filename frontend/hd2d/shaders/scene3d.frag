@@ -286,7 +286,7 @@ uniform vec3 uCam;               // the game's camera: map px at the screen's to
 uniform vec4 uFog;               // rgb, amount
 uniform vec4 uDepth;             // focus distance, depth range, brightness, shadow amount
 uniform sampler2D uMath;         // what the console's color math adds to a fight's picture (0.5: nothing)
-uniform float uMathAmt, uFight;
+uniform float uMathAmt, uFight, uMathFoot;
 uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
 uniform vec4 uFire;              // the world map: where fire breaks out of it, and how strong it is
 uniform float uStage;            // 1: the place is a picture seen from the front
@@ -1788,6 +1788,15 @@ void main()
             vec4 f2 = texture(uMath, clamp(s, vec2(0.004), vec2(0.996)));
             f2.a = clamp((f2.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
             float over = 1.0 - smoothstep(0.15, 0.45, min(abs(f.a), abs(f2.a)));
+            if (uMathFoot > 0.0) {   // (a beam from above stands where it comes down)
+                // (facing the eye, as who stands there does)
+                vec3 at = vec3(uEye.x, uCam.z, uMathFoot + uCam.y + uCam.z), to = normalize(at - uEye), ray = vWorld - uEye;
+                q = uEye + ray * (dot(at - uEye, to) / max(dot(ray, to), 1.0));
+                s = vec2(q.x - uCam.x, uMathFoot - dot(q - at, vec3(0.0, -to.z, to.y))) / vec2(256.0, 224.0);
+                f2 = texture(uMath, clamp(s, vec2(0.004), vec2(0.996)));
+                f2.a = clamp((f2.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+                over = smoothstep(0.1, 0.3, max(max(f.r, f2.r), max(max(f.g, f2.g), max(f.b, f2.b))) * 2.0 - 1.004);
+            }
             f = mix(f, f2, over);
             sp = mix(sp, s, over);
         }

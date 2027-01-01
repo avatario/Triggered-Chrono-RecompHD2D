@@ -624,7 +624,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         uint32_t h = 2166136261u;
         for (int k = 0; k < 0x400; k++)
             h = (h ^ out->vram[0x5270 + k]) * 16777619u;
-        if (h == 0xA2DC9DFAu)
+        if (h == 0xA2DC9DFAu && (out->cgram[25] >> 10 & 31) >= (out->cgram[25] & 31))   /* (in brown it is a rock) */
             out->ice = (out->cgram[25] >> 10 & 31) < 30 ? 2 : 1;
     }
     battle_effects(out);
