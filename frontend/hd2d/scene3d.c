@@ -78,6 +78,11 @@ static int grow(s3d_mesh *m)
     if (!idx)
         return -1;
     m->idx = idx;
+    /* Every quad's two triangles, once for all. */
+    static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
+    for (int q = m->cap; q < cap; q++)
+        for (int k = 0; k < 6; k++)
+            idx[6 * q + k] = 4 * (uint32_t)q + order[k];
     m->cap = cap;
     return 0;
 }
@@ -106,9 +111,6 @@ void s3d_emit(s3d_mesh *m, const float tl[3], const float u[3], const float v[3]
         q[k].near = near_px;
         q[k].side = q[k].up = q[k].cell = 0;
     }
-    static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
-    for (int k = 0; k < 6; k++)
-        m->idx[m->ni + k] = (uint32_t)m->nv + order[k];
     m->nv += 4;
     m->ni += 6;
 }
@@ -131,9 +133,6 @@ int s3d_emit_corners(s3d_mesh *m, float c[4][3], uint32_t tile, int hflip, int v
         q[k].near = near_px;
         q[k].side = q[k].up = q[k].cell = 0;
     }
-    static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
-    for (int k = 0; k < 6; k++)
-        m->idx[m->ni + k] = (uint32_t)m->nv + order[k];
     m->nv += 4;
     m->ni += 6;
     return 0;
@@ -475,7 +474,8 @@ static void find_sand(const ct_scene *s, uint8_t *out, int W, int H)
 const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
 {
     enum { S = 8 * CT_SCENE_STRIDE, T_ = S / 8 };
-    static uint8_t out[S * S * 4], is[S][S];   /* 0 something, 1 dark, 2 the void */
+    _Alignas(4) static uint8_t out[S * S * 4];
+    static uint8_t is[S][S];   /* 0 something, 1 dark, 2 the void */
     static int todo[S * S];
     static float near_[2][T_][T_];
     uint16_t vc;
@@ -488,10 +488,39 @@ const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
     }
     int W = 16 * s->map_w, H = 16 * s->map_h, n = 0;
     memset(is, 2, sizeof is);
+    /* Of each tile, 1: looked at, 2: it covers all, 4: nothing, 8: some of it is dark. */
+    static uint8_t how[2][0x2000];
+    memset(how, 0, sizeof how);
     for (int y = 0; y < H / 16; y++)
         for (int x = 0; x < W / 16; x++)
             for (int q = 0; q < 4; q++) {
-                int X = 16 * x + 8 * (q & 1), Y = 16 * y + 8 * (q >> 1), dark = 0;
+                int X = 16 * x + 8 * (q & 1), Y = 16 * y + 8 * (q >> 1), dark = 0, plain = 0;
+                for (int l = 0; l < 2; l++) {
+                    const ct_scene_layer *L = layer_of(s, l);
+                    if (!L || L->bpp != 4)
+                        continue;
+                    uint16_t e = entry_at(L, x, y, q);
+                    uint8_t *w = &how[l][e & 0x1FFF];
+                    for (int k = 0, some = 0; !*w || k; k = k + 1 & 63) {
+                        uint32_t a = tile_addr(L, e) + (uint32_t)(k >> 3);
+                        unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (k & 7), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (k & 7);
+                        unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+                        some += c != 0;
+                        *w |= c && s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] == vc ? 8 : 0;
+                        if (k == 63)
+                            *w |= (uint8_t)(1 | (some == 64 ? 2 : !some ? 4 : 0));
+                        if (k == 63)
+                            break;
+                    }
+                    plain = (*w & 10) == 2;
+                    if (!(*w & 4))
+                        break;
+                }
+                if (plain) {   /* (most) */
+                    for (int v = 0; v < 8; v++)
+                        memset(&is[Y + v][X], 0, 8);
+                    continue;
+                }
                 for (int k = 0; k < 64; k++) {
                     int v_ = 1;
                     for (int l = 0; l < 2; l++) {
@@ -544,24 +573,43 @@ const uint8_t *s3d_below_map(const ct_scene *s, float stone[3])
                 near_[!(pass & 1)][y][x] = m / 5;
             }
     float sum[3] = {0}, count = 0.01f;
-    for (int y = 0; y < S; y++)
-        for (int x = 0; x < S; x++) {
-            uint8_t *o = &out[4 * (y * S + x)];
-            int tx = x >> 3, ty = y >> 3, tu = tx + 1 < T_ ? tx + 1 : tx, tv = ty + 1 < T_ ? ty + 1 : ty;
-            float fx = (float)(x & 7) / 8, fy = (float)(y & 7) / 8;
-            float a = near_[0][ty][tx] * (1 - fx) + near_[0][ty][tu] * fx, b = near_[0][tv][tx] * (1 - fx) + near_[0][tv][tu] * fx;
-            o[0] = is[y][x] == 2 ? 0 : 255;
-            o[1] = is[y][x] == 2 ? 255 : 0;
-            o[2] = (uint8_t)(255 * fminf(1.6f * (a * (1 - fy) + b * fy), 1));
-            o[3] = 255;
-            if (x % 7 == 3 && y % 7 == 3 && !is[y][x]) {
-                int c = s3d_color_at(s, x, y);
-                if (c >= 0) {
-                    for (int k = 0; k < 3; k++)
-                        sum[k] += (float)(c >> (5 * k) & 31) / 31.0f;
-                    count++;
-                }
+    for (int ty = 0; ty < T_; ty++)
+        for (int tx = 0; tx < T_; tx++) {
+            int tu = tx + 1 < T_ ? tx + 1 : tx, tv = ty + 1 < T_ ? ty + 1 : ty;
+            float n0 = near_[0][ty][tx], n1 = near_[0][ty][tu], n2 = near_[0][tv][tx], n3 = near_[0][tv][tu];
+            int same = n0 == n1 && n0 == n2 && n0 == n3, all = (int)(255 * fminf(1.6f * n0, 1));   /* (most are) */
+            uint64_t some = 0, both = ~0ull;
+            for (int v = 0; v < 8; v++) {
+                uint64_t w;
+                memcpy(&w, &is[8 * ty + v][8 * tx], 8);
+                some |= w, both &= w;
             }
+            if (same && (!some || both == 0x0202020202020202ull)) {   /* (nearly all) */
+                const uint8_t o[4] = {some ? 0 : 255, some ? 255 : 0, (uint8_t)all, 255};
+                uint32_t w, *to = (uint32_t *)(void *)out + 8 * ty * S + 8 * tx;
+                memcpy(&w, o, 4);
+                for (int k = 0; k < 64; k++)
+                    to[(k >> 3) * S + (k & 7)] = w;
+                continue;
+            }
+            for (int k = 0; k < 64; k++) {
+                int x = 8 * tx + (k & 7), y = 8 * ty + (k >> 3);
+                uint8_t *o = &out[4 * (y * S + x)];
+                float fx = (float)(k & 7) / 8, fy = (float)(k >> 3) / 8;
+                o[0] = is[y][x] == 2 ? 0 : 255;
+                o[1] = is[y][x] == 2 ? 255 : 0;
+                o[2] = (uint8_t)(same ? all : (int)(255 * fminf(1.6f * ((n0 * (1 - fx) + n1 * fx) * (1 - fy) + (n2 * (1 - fx) + n3 * fx) * fy), 1)));
+                o[3] = 255;
+            }
+        }
+    for (int y = 3; y < S; y += 7)
+        for (int x = 3; x < S; x += 7) {
+            int c = is[y][x] ? -1 : s3d_color_at(s, x, y);
+            if (c < 0)
+                continue;
+            for (int k = 0; k < 3; k++)
+                sum[k] += (float)(c >> (5 * k) & 31) / 31.0f;
+            count++;
         }
     for (int k = 0; k < 3; k++)
         stone[k] = sum[k] / count;
@@ -1200,10 +1248,15 @@ static void place_shapes(build_ctx *c)
 }
 
 /* Pixels the tile at (x, y) of layer l draws, of 64. */
+static int8_t covers[2][0x400];   /* while a map is built: 1 + that of each tile, 0: not known yet */
+static int covers_on;
 static int coverage(const ct_scene *s, int l, int x, int y)
 {
     const ct_scene_layer *L = layer_of(s, l);
-    uint32_t a = tile_addr(L, L->tiles[y * CT_SCENE_STRIDE + x]);
+    uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+    if (covers_on && covers[l][e & 0x3FF])
+        return covers[l][e & 0x3FF] - 1;
+    uint32_t a = tile_addr(L, e);
     int n = 0;
     for (uint32_t r = 0; r < 8; r++) {
         unsigned w = s->vram[(a + r) & S3D_ADDR_MASK];
@@ -1212,6 +1265,8 @@ static int coverage(const ct_scene *s, int l, int x, int y)
         for (w = (w | w >> 8) & 0xFF; w; w &= w - 1)
             n++;
     }
+    if (covers_on)
+        covers[l][e & 0x3FF] = (int8_t)(n + 1);
     return n;
 }
 
@@ -1410,16 +1465,23 @@ static float tree_rand(int x, int z, int k)
 }
 
 /* 0.6 to 1.35: how high the trees stand at (x, z), of their usual height. */
+enum { DOMES = (TN + 40) * TG / 30 + 4 };   /* (from -1 on) */
+static float dome_[DOMES][DOMES][3];
+static int domes_known;
 static float tree_dome(float x, float z)
 {
     const float S = 30;
+    for (int k = 0; k < DOMES * DOMES * 3 && !domes_known; k++)
+        dome_[k / 3 / DOMES][k / 3 % DOMES][k % 3] = tree_rand(k / 3 % DOMES - 1, k / 3 / DOMES - 1, k % 3);
+    domes_known = 1;
     int cx = (int)floorf(x / S), cz = (int)floorf(z / S);
     float best = 0.6f;
     for (int j = cz - 1; j <= cz + 1; j++)
         for (int i = cx - 1; i <= cx + 1; i++) {
-            float dx = x - S * ((float)i + 0.25f + 0.5f * tree_rand(i, j, 0));
-            float dz = z - S * ((float)j + 0.25f + 0.5f * tree_rand(i, j, 1));
-            float d2 = (dx * dx + dz * dz) / (S * S), top = 0.85f + 0.5f * tree_rand(i, j, 2);
+            const float *r = dome_[j + 1][i + 1];
+            float dx = x - S * ((float)i + 0.25f + 0.5f * r[0]);
+            float dz = z - S * ((float)j + 0.25f + 0.5f * r[1]);
+            float d2 = (dx * dx + dz * dz) / (S * S), top = 0.85f + 0.5f * r[2];
             float h = d2 < 1 ? 0.45f + (top - 0.45f) * sqrtf(1 - d2) : 0;
             best = h > best ? h : best;
         }
@@ -1469,6 +1531,11 @@ static void grow_trees(const ct_scene *s)
         for (int z = H + 38; z >= 0; z--)
             if (box[z][x].n && box[z][x].lo >= box[z][x].hi)
                 box[z][x].lo = box[z + 1][x].n ? box[z + 1][x].lo : 0;
+    float weigh[2][2][5][5];   /* of the boxes about a point, by where in its own it is */
+    for (int k = 0; k < 100; k++) {
+        float dx = fabsf((float)(k % 5 - 2) * 8 + 4 - (float)(k / 25 % 2 * TG)) / 4, dz = fabsf((float)(k / 5 % 5 - 2) * 8 + 4 - (float)(k / 50 * TG)) / 4;
+        weigh[k / 50][k / 25 % 2][k / 5 % 5][k % 5] = dx < 4 && dz < 4 ? expf(-0.18f * (dx * dx + dz * dz)) : 0;
+    }
     for (int j = 0; j < H * 8 / TG + 39; j++)
         for (int i = 0; i <= W * 8 / TG; i++) {
             float x = (float)(i * TG), z = (float)(j * TG);
@@ -1476,9 +1543,7 @@ static void grow_trees(const ct_scene *s)
             float n = 0, all = 0, lo = 0, hi = 0;
             for (int b = -2; b <= 2; b++)
                 for (int a = -2; a <= 2; a++) {
-                    float dx = fabsf((float)(cx + a) * 8 + 4 - x) / 4;
-                    float dz = fabsf((float)(cz + b) * 8 + 4 - z) / 4;
-                    float w = dx < 4 && dz < 4 ? expf(-0.18f * (dx * dx + dz * dz)) : 0;
+                    float w = weigh[j & 1][i & 1][b + 2][a + 2];
                     /* the map's edge cuts a wood, it doesn't end it */
                     int bx = cx + a < 0 ? 0 : cx + a >= W ? W - 1 : cx + a;
                     int bz = cz + b < 0 ? 0 : cz + b >= T + 39 ? T + 39 : cz + b;
@@ -1578,6 +1643,9 @@ static void hold_leaves(int W, int H, float X, float Y, float q[3])
 static void emit_trees(build_ctx *c)
 {
     const float d = 4;
+    static float at[TN + 1][TN + 1][3];   /* a corner of theirs, and whether it is known */
+    static uint8_t known[TN + 1][TN + 1];
+    memset(known, 0, sizeof known);
     if (have_trees)
         limit_leaves(2 * c->s->map_w, 2 * c->s->map_h);
     for (int l = 1; have_trees && l >= 0; l--)
@@ -1591,8 +1659,13 @@ static void emit_trees(build_ctx *c)
                         float X = 8.0f * (float)x + px + (float)(j & 1) * d;
                         float Y = 8.0f * (float)y + py + (float)(j >> 1) * d;
                         if (leaves[l][y][x] == 1) {
-                            tree_point(X, Y, q[j]);
-                            hold_leaves(2 * c->s->map_w, 2 * c->s->map_h, X, Y, q[j]);
+                            int i = 2 * x + (k & 1) + (j & 1), v = 2 * y + (k >> 1) + (j >> 1);
+                            if (!known[v][i]) {
+                                known[v][i] = 1;
+                                tree_point(X, Y, at[v][i]);
+                                hold_leaves(2 * c->s->map_w, 2 * c->s->map_h, X, Y, at[v][i]);
+                            }
+                            memcpy(q[j], at[v][i], sizeof q[j]);
                             q[j][1] += l ? 0.0f : 0.15f;
                             if (have_terrain) {   /* on the ground it stands on */
                                 float up = ground_at(c->s, X, q[j][2]);
@@ -1735,6 +1808,7 @@ static int free_front(const ct_scene *s, int x, int y)
 
 /* Mean color (0-1) of the tile layer l has at (x, y), and how much of it is
    blue; returns the pixels it has. */
+static struct { float rgb[3], blue; uint8_t n; } means[2][0x2000];   /* as covers; n: 1 + how many px */
 static int tile_mean(const ct_scene *s, int l, int x, int y, float *rgb, float *blue)
 {
     const ct_scene_layer *L = layer_of(s, l);
@@ -1743,6 +1817,12 @@ static int tile_mean(const ct_scene *s, int l, int x, int y, float *rgb, float *
     if (!L || L->bpp != 4)
         return 0;
     uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+    typeof(means[0][0]) *was = &means[l][e & 0x1FFF];
+    if (covers_on && was->n) {
+        memcpy(rgb, was->rgb, sizeof was->rgb);
+        *blue = was->blue;
+        return was->n - 1;
+    }
     for (int k = 0; k < 64; k++) {
         uint32_t a = tile_addr(L, e) + (uint32_t)(k >> 3);
         unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (k & 7), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (k & 7);
@@ -1760,25 +1840,73 @@ static int tile_mean(const ct_scene *s, int l, int x, int y, float *rgb, float *
     for (int k = 0; k < 3; k++)
         rgb[k] = n ? (float)sum[k] / (31.0f * (float)n) : 0;
     *blue = n ? (float)b / (float)n : 0;
+    if (covers_on) {
+        memcpy(was->rgb, rgb, sizeof was->rgb);
+        was->blue = *blue;
+        was->n = (uint8_t)(n + 1);
+    }
     return n;
 }
 
+/* The last built map's quads by where they are across it, 8 px each, for
+   s3d_find_point: a big one is in all it reaches into, in their order. */
+#define FIND_COLS 130
+static const s3d_mesh *found_in, *find_new;   /* (made when first asked for) */
+static int *find_q, find_cap, find_at[FIND_COLS + 1];
+static int find_col(float x) { return x < 0 ? 0 : x >= 8 * (FIND_COLS - 2) ? FIND_COLS - 1 : 1 + (int)(x / 8); }
+
+static void find_index(const s3d_mesh *m)
+{
+    int n[FIND_COLS] = {0}, all = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int q = 0; q < m->nv; q += 4) {
+            const s3d_vertex *v = &m->v[q];
+            float lo = fminf(fminf(v[0].x, v[1].x), fminf(v[2].x, v[3].x)), hi = fmaxf(fmaxf(v[0].x, v[1].x), fmaxf(v[2].x, v[3].x));
+            for (int k = find_col(lo), end = find_col(hi); k <= end; k++)
+                if (pass)
+                    find_q[n[k]++] = q;
+                else
+                    n[k]++, all++;
+        }
+        if (pass)
+            break;
+        if (all > find_cap) {
+            int *to = realloc(find_q, sizeof *to * (size_t)all);
+            if (!to)
+                return;
+            find_q = to, find_cap = all;
+        }
+        find_at[0] = 0;
+        for (int k = 0; k < FIND_COLS; k++) {
+            find_at[k + 1] = find_at[k] + n[k];
+            n[k] = find_at[k];
+        }
+    }
+    found_in = m;
+}
+
+void s3d_find_forget(void) { found_in = find_new = NULL; }
+
 int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos)
 {
-    int found = 0;
-    for (int q = 0; q + 6 <= m->ni; q += 6) {
-        const s3d_vertex *c[6];
+    if (m == find_new) {
+        find_new = NULL;
+        find_index(m);
+    }
+    int found = 0, by = m == found_in, col = find_col(x);
+    for (int i = by ? find_at[col] : 0, end = by ? find_at[col + 1] : m->nv / 4; i < end; i++) {
+        const s3d_vertex *c[4];
         int west = 0, east = 0;
-        for (int k = 0; k < 6; k++) {
-            c[k] = &m->v[m->idx[q + k]];
+        for (int k = 0; k < 4; k++) {
+            c[k] = &m->v[(by ? find_q[i] : 4 * i) + k];
             west += c[k]->x < x;
             east += c[k]->x > x;
         }
-        if (west == 6 || east == 6)   /* (nearly all of them) */
+        if (west == 4 || east == 4)   /* (nearly all of them) */
             continue;
         float lo[3] = {c[0]->x, c[0]->y, c[0]->z}, hi[3] = {lo[0], lo[1], lo[2]}, r0 = lo[2] - lo[1], r1 = r0;
 #define WIDEN(a, b, v) ((a) = (v) < (a) ? (v) : (a), (b) = (v) > (b) ? (v) : (b))
-        for (int k = 1; k < 6; k++) {
+        for (int k = 1; k < 4; k++) {
             float r = c[k]->z - c[k]->y;
             WIDEN(lo[0], hi[0], c[k]->x);
             WIDEN(lo[1], hi[1], c[k]->y);
@@ -1799,10 +1927,10 @@ int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos)
 }
 
 /* The color of pixel (x, y) of layer l, 0-1; 0 where it has none. */
-static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, float *rgb)
+static int map_color(const ct_scene *s, const ct_scene_layer *L, int x, int y)   /* BGR555, -1: none */
 {
     if (x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h)
-        return 0;
+        return -1;
     uint16_t e = L->tiles[(y >> 3) * CT_SCENE_STRIDE + (x >> 3)];
     int cx = x & 7, cy = y & 7;
     cx = e & 0x4000 ? 7 - cx : cx;
@@ -1810,12 +1938,14 @@ static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, f
     uint32_t a = (uint32_t)(L->chr_base + (e & 0x3FF) * 16 + cy);
     unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (7 - cx), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (7 - cx);
     unsigned c = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
-    if (!c)
-        return 0;
-    uint16_t p = s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF];
-    for (int k = 0; k < 3; k++)
+    return c ? s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] & 0x7FFF : -1;
+}
+static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, float *rgb)
+{
+    int p = map_color(s, L, x, y);
+    for (int k = 0; p >= 0 && k < 3; k++)
         rgb[k] = (float)(p >> (5 * k) & 31) / 31.0f;
-    return 1;
+    return p >= 0;
 }
 
 int s3d_content(const ct_scene *s, int box[4], int side[2])
@@ -2602,10 +2732,14 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     n_tents = 0;
     m->nv = m->ni = m->ni_floor = 0;
     oom = 0;
+    s3d_find_forget();
+    memset(covers, 0, sizeof covers);
+    memset(means, 0, sizeof means);
     if (s->mode != CT_SCENE_FIELD || !s->cells || !s->vram || s->map_w > MAXC ||
         s->map_h > MAXC)
         return 0;
     int hmax = p->hmax < 1 ? 1 : p->hmax > HMAX_CAP ? HMAX_CAP : p->hmax;
+    covers_on = 1;
     shaped = p->guess || (layer_of(s, 0) && s->layer[0].shapes) ||
              (layer_of(s, 1) && s->layer[1].shapes);
     if (s->vista) {
@@ -2648,9 +2782,6 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                 break;
             }
             memcpy(&m->v[m->nv], &tmp.v[k], sizeof *m->v * 4);
-            static const uint32_t order[6] = {0, 1, 2, 2, 1, 3};
-            for (int j = 0; j < 6; j++)
-                m->idx[m->ni + j] = (uint32_t)m->nv + order[j];
             m->nv += 4;
             m->ni += 6;
         }
@@ -2661,6 +2792,8 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     if (!shaped && !s->vista)
         emit_sides(c);
     ctx_ok = 1;
+    covers_on = 0;
+    find_new = m;
     return oom ? -1 : m->ni / 6;
 }
 

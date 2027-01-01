@@ -1054,6 +1054,7 @@ static void find_marks(const ct_scene *s)
 
 int s3d_build_world(const ct_scene *s, s3d_mesh *m)
 {
+    s3d_find_forget();
     m->nv = m->ni = m->ni_floor = 0;
     if (s->mode != CT_SCENE_WORLD || !s->cells || !s->vram || !s->cgram || !s->map_w ||
         !s->map_h || s->map_w > WS || s->map_h > WS) {

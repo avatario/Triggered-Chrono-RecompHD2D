@@ -267,34 +267,55 @@ static int by_void(int x, int y, int r, int W, int H)
 
 static void settle(int W, int H, int passes)
 {
-    for (int pass = 0; pass < passes; pass++)
-        for (int y = 0; y <= H; y++)
-            for (int x = 0; x <= W; x++) {
-                if (ter_fix[y][x])
+    /* Each free corner and the four about it, how much each counts, once. */
+    static struct { float *h, *by[4], k[4], add[4], w; } free_[(T + 1) * (T + 1)];
+    int n = 0;
+    for (int y = 0; y <= H; y++)
+        for (int x = 0; x <= W; x++) {
+            if (ter_fix[y][x])
+                continue;
+            float w = 0, *h = &ter_h[y][x];
+            free_[n].h = h;
+            for (int d = -1, j = 0; d <= 1; d += 2, j++) {   /* up and down the picture */
+                int t = d < 0 ? y - 1 : y;       /* the tile row between */
+                free_[n].by[j] = h, free_[n].k[j] = free_[n].add[j] = 0;
+                if (y + d < 0 || y + d > H)
                     continue;
-                float v = 0, w = 0;
-                for (int d = -1; d <= 1; d += 2) {   /* up and down the picture */
-                    int t = d < 0 ? y - 1 : y;       /* the tile row between */
-                    if (y + d < 0 || y + d > H)
-                        continue;
-                    if (is_void(x - 1, t, W, H) && is_void(x, t, W, H))   /* (nothing joins them) */
-                        continue;
-                    int face = 0;
-                    for (int i = -1; i <= 0; i++)
-                        if (x + i >= 0 && x + i < W && t < H)
-                            face += ter_art[t][x + i] == A_ROCK || ter_art[t][x + i] == A_FALL;
-                    float k = face ? 1.0f : 0.5f;
-                    v += k * (ter_h[y + d][x] + 4.0f * (float)(face * d));   /* (north: higher) */
-                    w += k;
-                }
-                for (int d = -1; d <= 1; d += 2)
-                    if (x + d >= 0 && x + d <= W && !(is_void(d < 0 ? x - 1 : x, y - 1, W, H) && is_void(d < 0 ? x - 1 : x, y, W, H))) {
-                        v += 1.2f * ter_h[y][x + d];   /* (much: nothing drawn is bent sideways) */
-                        w += 1.2f;
-                    }
-                if (w > 0)
-                    ter_h[y][x] += 1.5f * (v / w - ter_h[y][x]);
+                if (is_void(x - 1, t, W, H) && is_void(x, t, W, H))   /* (nothing joins them) */
+                    continue;
+                int face = 0;
+                for (int i = -1; i <= 0; i++)
+                    if (x + i >= 0 && x + i < W && t < H)
+                        face += ter_art[t][x + i] == A_ROCK || ter_art[t][x + i] == A_FALL;
+                free_[n].by[j] = &ter_h[y + d][x];
+                free_[n].k[j] = face ? 1.0f : 0.5f;
+                free_[n].add[j] = 4.0f * (float)(face * d);   /* (north: higher) */
+                w += free_[n].k[j];
             }
+            for (int d = -1, j = 2; d <= 1; d += 2, j++) {
+                free_[n].by[j] = h, free_[n].k[j] = free_[n].add[j] = 0;
+                if (x + d >= 0 && x + d <= W && !(is_void(d < 0 ? x - 1 : x, y - 1, W, H) && is_void(d < 0 ? x - 1 : x, y, W, H))) {
+                    free_[n].by[j] = &ter_h[y][x + d];
+                    free_[n].k[j] = 1.2f;   /* (much: nothing drawn is bent sideways) */
+                    w += 1.2f;
+                }
+            }
+            free_[n].w = w;
+            n += w > 0;
+        }
+    float most = 1;
+    int pass = 0;
+    for (; pass < passes && most > 0.003f; pass++) {
+        most = 0;
+        for (int i = 0; i < n; i++) {
+            float v = 0;
+            for (int j = 0; j < 4; j++)
+                v += free_[i].k[j] * (*free_[i].by[j] + free_[i].add[j]);
+            v = 1.8f * (v / free_[i].w - *free_[i].h);
+            *free_[i].h += v;
+            most = fmaxf(most, fabsf(v));
+        }
+    }
 }
 
 /* Each fall is one straight sheet, as high in a row on one side as on the

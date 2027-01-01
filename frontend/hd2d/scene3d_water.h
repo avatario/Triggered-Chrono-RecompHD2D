@@ -35,15 +35,14 @@ static void water_far(float d[T][T], int W, int H, int any)
 /* The color that shows at map px (x, y) where the ground lies: -1: none. */
 static int ground_color(const ct_scene *s, int x, int y)
 {
-    int tx = x >> 3, ty = y >> 3, first = goes_over(s, tx, ty);
-    float c[3];
+    int tx = x >> 3, ty = y >> 3, first = goes_over(s, tx, ty), c;
     for (int k = 0; k < 2; k++) {
         int l = first ? !k : k;
         const ct_scene_layer *L = layer_of(s, l);
         /* (what stands there isn't the ground) */
-        if (!L || L->bpp != 4 || (shaped && !have_terrain && spots[l][ty][tx].kind && spots[l][ty][tx].kind != '_') || !map_pixel(s, L, x, y, c))
+        if (!L || L->bpp != 4 || (shaped && !have_terrain && spots[l][ty][tx].kind && spots[l][ty][tx].kind != '_') || (c = map_color(s, L, x, y)) < 0)
             continue;
-        return (int)(c[0] * 31 + 0.5f) | (int)(c[1] * 31 + 0.5f) << 5 | (int)(c[2] * 31 + 0.5f) << 10;
+        return c;
     }
     return -1;
 }
@@ -60,16 +59,21 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
     int n_in = 0, n_out = 0;
     memset(in_, 0, sizeof in_);
     memset(out_, 0, sizeof out_);
+    static uint8_t inner[T][T];   /* water, with none but water about it */
+    for (int ty = Y0 >> 3; ty <= Y1 >> 3; ty++)
+        for (int tx = X0 >> 3; tx <= X1 >> 3; tx++) {
+            inner[ty][tx] = water_kind[ty][tx] == W_WATER;
+            for (int j = 0; j < 9; j++) {
+                int u = tx + j % 3 - 1, v = ty + j / 3 - 1;
+                inner[ty][tx] &= u < 0 || v < 0 || u >= 2 * s->map_w || v >= 2 * s->map_h || water_kind[v][u] != W_DRY;
+            }
+        }
     for (int y = Y0; y <= Y1; y++)
         for (int x = X0; x <= X1; x++) {
-            int c = ground_color(s, x, y), tx = x >> 3, ty = y >> 3, k = water_kind[ty][tx], all = k == W_WATER;
+            int c = ground_color(s, x, y), k = water_kind[y >> 3][x >> 3], all = inner[y >> 3][x >> 3];
             col[y][x] = (uint16_t)(c < 0 ? 0xFFFF : c);
             if (c < 0)
                 continue;
-            for (int j = 0; j < 9; j++) {
-                int u = tx + j % 3 - 1, v = ty + j / 3 - 1;
-                all &= u < 0 || v < 0 || u >= 2 * s->map_w || v >= 2 * s->map_h || water_kind[v][u] != W_DRY;
-            }
             if (all)
                 in_[c]++, n_in++;
             else if (k == W_DRY)
@@ -93,15 +97,24 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
         }
     /* Glints, dither and specks of dirt are neither shore nor land. */
     for (int pass = 0; pass < 2; pass++) {
-        for (int y = Y0; y <= Y1; y++)
+        static int down[WPX + 5];   /* of each column, the five about this row */
+        memset(down, 0, sizeof down);
+        for (int v = Y0; v < Y0 + 2 && v <= Y1; v++)
+            for (int x = X0; x <= X1; x++)
+                down[x + 2] += is[v][x];
+        for (int y = Y0; y <= Y1; y++) {
+            for (int x = X0; x <= X1 && y + 2 <= Y1; x++)
+                down[x + 2] += is[y + 2][x];
+            for (int x = X0; x <= X1 && y - 3 >= Y0; x++)
+                down[x + 2] -= is[y - 3][x];
+            int rows = (y + 2 < Y1 ? y + 2 : Y1) - (y - 2 > Y0 ? y - 2 : Y0) + 1, n = down[X0 + 2] + (X0 < X1 ? down[X0 + 3] : 0);
             for (int x = X0; x <= X1; x++) {
-                int n = 0, all = 0;
-                for (int v = y - 2; v <= y + 2; v++)
-                    for (int u = x - 2; u <= x + 2; u++)
-                        if (u >= X0 && v >= Y0 && u <= X1 && v <= Y1)
-                            n += is[v][u], all++;
+                n += x + 2 <= X1 ? down[x + 4] : 0;
+                n -= x - 3 >= X0 ? down[x - 1] : 0;
+                int all = rows * ((x + 2 < X1 ? x + 2 : X1) - (x - 2 > X0 ? x - 2 : X0) + 1);
                 to[y][x] = is[y][x] ? 3 * n >= all : 2 * n > all + 2;
             }
+        }
         memcpy(is, to, sizeof is);
     }
     /* Pieces too small, or with no tile that is all water near, are some blue thing. */

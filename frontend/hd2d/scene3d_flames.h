@@ -80,11 +80,14 @@ static void fill_flame(const ct_scene *s, int coals, float soot, int l, int X0, 
     for (int q = 0; q < w * h; q++)
         for (int i = 0; i < 3 && d[q]; i++)
             v[q][i] = n > 0 ? avg[i] / n : 0.05f;
+    static int todo[FILL_W * FILL_W];
+    int n_todo = 0;
+    for (int q = 0; q < w * h; q++)
+        if (d[q] && d[q] != 255)
+            todo[n_todo++] = q;
     for (int t = 0; t < 90; t++)
-        for (int k = 0; k < w * h; k++) {
-            int q = t & 1 ? w * h - 1 - k : k, x = q % w, y = q / w, m = 0, in = 100;
-            if (!d[q] || d[q] == 255)
-                continue;
+        for (int k = 0; k < n_todo; k++) {
+            int q = todo[t & 1 ? n_todo - 1 - k : k], x = q % w, y = q / w, m = 0, in = 100;
             float sum[3] = {0};
             const int at[4] = {x ? q - 1 : -1, x < w - 1 ? q + 1 : -1, y ? q - w : -1, y < h - 1 ? q + w : -1};
             for (int a = 0; a < 4; a++)
@@ -400,8 +403,8 @@ int s3d_flames_step(const ct_scene *s, const s3d_mesh *map, int fresh)
             flames[j].f.ground = -1e9f;
         for (int q = 0; q + 6 <= map->ni; q += 6) {
             float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-            for (int i = 0; i < 6; i++) {
-                const s3d_vertex *p = &map->v[map->idx[q + i]];
+            for (int i = 0; i < 4; i++) {
+                const s3d_vertex *p = &map->v[q / 6 * 4 + i];
                 const float c[3] = {p->x, p->y, p->z};
                 for (int a = 0; a < 3; a++)
                     lo[a] = fminf(lo[a], c[a]), hi[a] = fmaxf(hi[a], c[a]);

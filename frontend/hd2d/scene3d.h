@@ -203,6 +203,7 @@ int s3d_off_floor(const ct_scene *s, int x, int y);
 /* Where the thing drawn at map px (x, y) stands in the last built map m:
    the point of the frontmost surface there. 0: none. */
 int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos);
+void s3d_find_forget(void);   /* the mesh s3d_build_map built last is another now */
 
 /* The color (0-1) of what shines at map px (x, y) of a layer, off its
    bright pixels; returns how bright those are (0: out). */

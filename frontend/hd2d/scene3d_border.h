@@ -31,6 +31,11 @@ static void find_wood(const ct_scene *s)
 {
     int W = 2 * s->map_w, H = 2 * s->map_h;
     n_leafy = has_bark = 0;
+    static float lit[2][T][T];   /* a tile all leaves: how light; -1 else */
+    for (int l = 0; l < 2; l++)
+        for (int y = 0; layer_of(s, l) && y < H; y++)
+            for (int x = 0; x < W; x++)
+                lit[l][y][x] = leaves[l][y][x] == 1 && coverage(s, l, x, y) == 64 ? art_light(s, l, x, y) : -1;
     for (; n_leafy < MAX_LEAFY; n_leafy++) {
         float best = 0;
         for (int l = 0; l < 2; l++)
@@ -42,8 +47,8 @@ static void find_wood(const ct_scene *s)
                         ok = leafy[k].l != l || abs(leafy[k].x - x) >= LEAF_W || abs(leafy[k].y - y) >= LEAF_H;
                     for (int k = 0; k < LEAF_W * LEAF_H && ok; k++) {
                         int u = x + k % LEAF_W, v = y + k / LEAF_W;
-                        ok = leaves[l][v][u] == 1 && coverage(s, l, u, v) == 64;
-                        light += ok ? art_light(s, l, u, v) : 0;
+                        ok = lit[l][v][u] >= 0;
+                        light += ok ? lit[l][v][u] : 0;
                     }
                     if (ok && light > best)
                         best = light, leafy[n_leafy] = (art_at){(int8_t)l, (int16_t)x, (int16_t)y};
@@ -91,19 +96,27 @@ static void crown(build_ctx *c, const float at[3], float r, float flat, const ar
     n_ = n_ < 4 ? 4 : n_;
     int off = (int)(tree_rnd(s) * LEAF_W), row = (int)(tree_rnd(s) * LEAF_H);
     const float ey = 0.77f, ez = 0.64f;   /* towards the eye */
+    enum { NET = 24 };
+    static float P_[NET + 1][NET + 1][3], N_[NET + 1][NET + 1][3];
+    n_ = n_ > NET ? NET : n_;
+    for (int j = 0; j <= n_; j++)
+        for (int i = 0; i <= n_; i++) {
+                float u = 2 * (float)i / (float)n_ - 1, v = 2 * (float)j / (float)n_ - 1, *N = N_[j][i], *P = P_[j][i];
+                float x = u * sqrtf(1 - v * v / 2), y = -v * sqrtf(1 - u * u / 2);   /* (an even net, bent to a disc) */
+                float q = fminf(sqrtf(x * x + y * y), 1), b = 1.75f * q, m = q > 0.001f ? sinf(b) / q : 1.75f, e = cosf(b);   /* (a little past its rim) */
+                x *= m, y *= m;
+                N[0] = x, N[1] = y * ez + e * ey, N[2] = e * ez - y * ey;
+                float d = r * (1 + 0.10f * sinf(4 * x + w0) * cosf(3 * y + w1) + 0.07f * sinf(6 * y + 3 * x + w1));
+                P[0] = at[0] + d * N[0];
+                P[1] = at[1] + d * flat * N[1];
+                P[2] = at[2] + d * N[2];
+        }
     for (int j = 0; j < n_; j++)
         for (int i = 0; i < n_; i++) {
             float p[4][3], n[4][3];
             for (int k = 0; k < 4; k++) {
-                float u = 2 * (float)(i + (k & 1)) / (float)n_ - 1, v = 2 * (float)(j + (k >> 1)) / (float)n_ - 1;
-                float x = u * sqrtf(1 - v * v / 2), y = -v * sqrtf(1 - u * u / 2);   /* (an even net, bent to a disc) */
-                float q = fminf(sqrtf(x * x + y * y), 1), b = 1.75f * q, m = q > 0.001f ? sinf(b) / q : 1.75f, e = cosf(b);   /* (a little past its rim) */
-                x *= m, y *= m;
-                n[k][0] = x, n[k][1] = y * ez + e * ey, n[k][2] = e * ez - y * ey;
-                float d = r * (1 + 0.10f * sinf(4 * x + w0) * cosf(3 * y + w1) + 0.07f * sinf(6 * y + 3 * x + w1));
-                p[k][0] = at[0] + d * n[k][0];
-                p[k][1] = at[1] + d * flat * n[k][1];
-                p[k][2] = at[2] + d * n[k][2];
+                memcpy(p[k], P_[j + (k >> 1)][i + (k & 1)], sizeof p[k]);
+                memcpy(n[k], N_[j + (k >> 1)][i + (k & 1)], sizeof n[k]);
             }
             wood_quad(c, a->l, a->x + (i + off) % LEAF_W, a->y + (j + row) % LEAF_H, p, n);
         }
