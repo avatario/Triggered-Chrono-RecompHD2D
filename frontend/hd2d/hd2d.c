@@ -587,7 +587,7 @@ static struct {
     hd2d_mpart *m_part;
     int m_nparts;
     /* Uniform locations, looked up once (key: program, name literal). */
-    struct { const char *name; int prog; GLint loc; } uloc[256];
+    struct { const char *name; int prog; GLint loc; } uloc[2048];
 } g;
 
 /* port: a pack's transparent texels show the behind G-buffer's pixel. */
@@ -2244,6 +2244,9 @@ static void math_update(const ct_scene *sc)
     static float d[H][W][4];   /* what is added, and the part of the place's own light that stays */
     math_on = 0;
     one_color = 0;
+    static unsigned quiet_at;   /* the last frame that was in no fight */
+    if (!sc->battle)
+        quiet_at = g.frame;
     if (!math_shown || !math_px || !math_mem)
         return;
     /* (Out of a fight: a light laid over part of the place, one color inside
@@ -2450,6 +2453,31 @@ static void math_update(const ct_scene *sc)
             o[3] = (uint8_t)(128.5f + 127 * stays * ((left[j][i] * (1 - bx) + left[j][i1] * bx) * (1 - by) +
                                     (left[j1][i] * (1 - bx) + left[j1][i1] * bx) * by));
         }
+    /* A bright haze that only stays over a place in the open, as the fight
+       goes on, would wash it out (the sun has lit it already): little of it.
+       What comes and goes or moves is a spell's. */
+    static float was[H / 16][W / 16], haze;
+    static int calm, own;   /* own: it was there when the fight began */
+    static unsigned before;
+    float sum = 0, off = 0;
+    for (int y = 0; y < H / 16; y++)
+        for (int x = 0; x < W / 16; x++) {
+            const float *q = d[y * 16 + 8][x * 16 + 8];
+            float v = (q[0] + q[1] + q[2]) / 3;
+            sum += v, off += fabsf(v - was[y][x]);
+            was[y][x] = v;
+        }
+    sum /= (float)(H / 16 * (W / 16)), off /= (float)(H / 16 * (W / 16));
+    int anew = g.frame - before > 30;
+    before = g.frame;
+    if (anew || !sc->battle)
+        own = g.frame - quiet_at < 60;
+    calm = anew ? 60 : off < 0.02f ? calm + 1 : calm > 60 ? 40 : 0;
+    float want = sc->battle && own && sc->sky && calm >= 30 && sum > 0.08f ? 0.25f : 1.0f;
+    haze = anew ? want : haze + clampf(want - haze, -0.04f, 0.1f);
+    for (int i = 0; i < W * H && haze < 0.99f; i++)
+        for (int k = 0; k < 3; k++)
+            out[i * 4 + k] = (uint8_t)(128.5f + haze * (float)(out[i * 4 + k] - 128));
     if (!math_tex)
         math_tex = make_tex(W, H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
     bind_tex(9, math_tex);
@@ -2471,6 +2499,25 @@ static float room_at(float x, float y)
     if (!n_rooms || u < 0 || v < 0 || u >= S3D_ROOM_TILES || v >= S3D_ROOM_TILES)
         return 1.0f;
     return room_open[room_of[v * S3D_ROOM_TILES + u]];
+}
+/* A spell may fade the place's own colors, to black, blue or white: what is
+   left of each (1: all), and how far it has gone to white (0). */
+static void place_fade(const ct_scene *sc, float left[3], float white[3])
+{
+    static float was[3];
+    float now[3] = {0};
+    for (int c = 16; c < 128 && sc->cgram; c++)
+        for (int i = 0; i < 3; i++)
+            now[i] += (float)(sc->cgram[c] >> (5 * i) & 31) / (31.0f * 112);
+    for (int i = 0; i < 3; i++) {
+        left[i] = 1, white[i] = 0;
+        if (!sc->battle)
+            was[i] = now[i];
+        else if (was[i] > 0.02f && now[i] < 0.88f * was[i])
+            left[i] = now[i] / (0.88f * was[i]);
+        else if (was[i] > 0.02f && now[i] > was[i] + 0.06f)
+            white[i] = clampf((now[i] - was[i] - 0.06f) / (0.94f - was[i]), 0, 1);
+    }
 }
 /* The same, and not where a spell has swallowed the place. */
 static float lit_at(float x, float y)
@@ -3441,12 +3488,15 @@ static float copies[9][2];
 /* The left and right side of a place its ground goes on past, map px (-1: it
    doesn't): there the map is drawn again, mirrored. */
 static int beyond[2] = {-1, -1};
+static int again[2][2];   /* past its top and its foot: the map again, so many px up (0: nothing); the edge's row */
 
 static void s3d_draw(int raised_only, int prog)
 {
     p_glBindVertexArray(g.s3.vao[0]);
     int first = raised_only ? g.s3.map_ni_floor : 0;
     int world = prog == P3_WSCENE || prog == P3_WSHADOW;
+    if (prog == P3_SCENE)
+        p_glUniform2f(U(prog, "uJoin"), again[0][0] ? (float)again[0][1] : 0.0f, again[1][0] ? (float)again[1][1] : (float)s3d_foot());
     for (int k = 0; k < (world ? n_copies : 1); k++) {
         if (world)
             p_glUniform3f(U(prog, "uOffset"), copies[k][0], 0.0f, copies[k][1]);
@@ -3463,6 +3513,21 @@ static void s3d_draw(int raised_only, int prog)
         p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
         p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
     }
+    for (int j = 0; j < 2 && prog == P3_SCENE && !raised_only && g.s3.map_ni > 0; j++) {
+        if (!again[j][0])
+            continue;
+        p_glUniform2f(U(prog, "uAgain"), (float)again[j][0], (float)again[j][1]);
+        for (int k = -1; k < 2; k++) {
+            if (k >= 0 && beyond[k] < 0)
+                continue;
+            p_glUniform2f(U(prog, "uMirror"), k < 0 ? 0.0f : 1.0f, k < 0 ? 0.0f : 2.0f * (float)beyond[k]);
+            p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
+        }
+        p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
+        p_glUniform2f(U(prog, "uAgain"), 0.0f, 0.0f);
+    }
+    if (prog == P3_SCENE)
+        p_glUniform2f(U(prog, "uJoin"), 0.0f, 0.0f);
     p_glBindVertexArray(g.s3.vao[1]);
     if (g.s3.spr_ni)
         p_glDrawElements(GL_TRIANGLES, g.s3.spr_ni, GL_UNSIGNED_INT, NULL);
@@ -3547,7 +3612,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     bind_tex(9, math_tex ? math_tex : g.t_mat);
     p_glUniform1f(U(P, "uMathAmt"), math_tex && math_on ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uMathFoot"), math_foot);
-    p_glUniform1f(U(P, "uFight"), sc->battle ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uFight"), sc->battle ? sheet_on ? 2.0f : 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uSwapped"), !sc->battle ? 0.0f : sc->painted_foe ? sc->sets_swapped ? 3.0f : 2.0f : sc->sets_swapped ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
     p_glUniform1i(U(P, "uLamps"), lit);
     unsigned sky[4] = {0, 0, 0, 0};
@@ -3983,7 +4049,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
            but all the console shows of it stays in. Past sides painted to
            the edge the ground goes on, mirrored (s3d_draw). */
         {
-            static int box[4], side[2], seen;
+            static int box[4], side[2], seen, up_, down_;
             static float fit = 1;
             static uint32_t gen, map = ~0u;
             static int16_t ar[4];
@@ -3993,6 +4059,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             int moved = (sc->camera_x ^ cam[0]) >> 5 || (sc->camera_y ^ cam[1]) >> 5;
             if (fresh || moved || gen != sc->map_generation || !seen || (seen < 40 && ++seen % 8 == 0)) {   /* (its colors may come late) */
                 int ok = s3d_content(sc, box, side);
+                up_ = ok ? s3d_again(sc, box, side, 0) : 0;
+                down_ = ok ? s3d_again(sc, box, side, 1) : 0;
+                if (g.s3.camlog)
+                    fprintf(stderr, "cam map %03X goes on above: %d, below: %d\n", sc->map_id, up_, down_);
                 seen = !ok ? 0 : fresh || !seen ? 1 : seen;
                 fresh |= seen == 1;
             }
@@ -4001,6 +4071,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             memcpy(ar, sc->area, sizeof ar);
             float to = 1, t = tanf(fovy * 0.5f);
             beyond[0] = beyond[1] = -1;
+            again[0][0] = again[1][0] = 0;
             if (seen && g.s3.fit > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0) {
                 /* (everyone the console shows stays in the picture as well) */
                 int in[4] = {box[0], box[1], box[2], box[3]};
@@ -4027,6 +4098,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 }
                 if (box[0] > x0) x0 = box[0], m_left = 0;
                 if (box[1] > z0) z0 = box[1], m_top = 0;
+                if (up_)   /* (so the camera needn't stay that far from it) */
+                    again[0][0] = up_, again[0][1] = box[1], m_top = 0.6f * (float)up_;
+                again[1][0] = -down_, again[1][1] = box[3];
                 if (box[2] < x1) x1 = box[2], m_right = 0;
                 if (box[3] < z1) z1 = box[3];
             }
@@ -4058,6 +4132,18 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             float lo = cz + 222.0f - near_z, hi = cz + 2.0f - far_z;
             if (lo < hi)
                 at[2] = at[2] < lo ? lo : at[2] > hi ? hi : at[2];
+            /* (and the leader has some of the picture over their head) */
+            int lead = sc->battle ? 0 : sc->player;
+            if (lead < sc->n_objects) {
+                float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), tall_ = 34 * clampf(1 / st, 1, 1.4f), foot = (float)sc->object[lead].y;
+                float all = foot - cz < 30 ? 0 : 40;   /* (not who is leaving there) */
+                for (float up = 0; up < all && foot - cz < 224; up += 1) {
+                    float dz = foot - at[2];
+                    if (0.5f - 0.5f * (tall_ * st - dz * ct) / ((dist - tall_ * ct - dz * st) * t) > 0.10f)
+                        break;
+                    at[2] -= 1;
+                }
+            }
             lo = cx + 254.0f - mid_w, hi = cx + 2.0f + mid_w;
             if (lo < hi)
                 at[0] = at[0] < lo ? lo : at[0] > hi ? hi : at[0];
@@ -4085,11 +4171,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* A fight: everyone clear of the menu's bar, whichever side it is on, and
        in the picture, with some ground before them for the lens to blur: it
        is sharp as far as they stand. As they stand, not as they leap. */
+    static float floor_y;   /* (the floor the camera is over) */
     if (!world && !vista) {
         static float way, far_ = 1, speed[2];
         static uint32_t fight_map;
         static int bar[2], still[11];
         static int16_t stood[11][4];
+        static float top_of[11][2];   /* (over its ground, and before its feet) */
         float to_way = 0, to_far = 1;
         if (!sc->battle) {
             bar[0] = bar[1] = 0;
@@ -4109,7 +4197,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 bar[0] = top > bar[0] && top < 90 ? top : bar[0];
                 bar[1] = SCHED_HEIGHT - low > bar[1] && low > 130 ? SCHED_HEIGHT - low : bar[1];
             }
-            float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), head[11], foot[11];
+            float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), head[11], foot[11], on_[11], fore[11];
             float tall_ = g.s3.stretch > 0 ? g.s3.stretch : clampf(1 / st, 1, 1.4f);
             int n = 0;
             for (int k = 0; k < 11 && k < sc->n_objects; k++) {
@@ -4125,18 +4213,25 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                     stood[k][0] = (int16_t)o->x, stood[k][1] = (int16_t)o->y;
                 if (still[k] == 16)
                     stood[k][2] = (int16_t)(fy - y0 > 100 ? 100 : fy - y0 < 24 ? 24 : fy - y0), stood[k][3] = 1;
+                if (still[k] == 16) {
+                    const float *q = s3d_top(k);
+                    float g_ = s3d_ground(sc, k);
+                    top_of[k][0] = clampf(q[0] - g_, 24, 160), top_of[k][1] = clampf(q[1] - g_ - (float)o->y, -40, 100);
+                }
                 if (y0 == 999 || still[k] < 16)
                     continue;
-                head[n] = (float)stood[k][2] * tall_;
+                head[n] = fmaxf((float)stood[k][2] * tall_, top_of[k][0]);
+                fore[n] = top_of[k][1];
+                on_[n] = clampf(s3d_ground(sc, k) - floor_y, -40, 80);   /* (what they stand on) */
                 foot[n++] = (float)o->y;
             }
-            float lo = (float)bar[0] / SCHED_HEIGHT + 0.02f, hi = 1 - fmaxf((float)bar[1] / SCHED_HEIGHT + 0.01f, 0.09f);
+            float lo = (float)bar[0] / SCHED_HEIGHT + (bar[0] ? 0.02f : 0.06f), hi = 1 - fmaxf((float)bar[1] / SCHED_HEIGHT + 0.01f, 0.09f);
             for (int step = 0; n && step < 60; step++) {
                 int high = 0, deep = 0;
                 for (int k = 0; k < n; k++) {
-                    float dz = foot[k] - at[2] - to_way, D = dist * to_far;
-                    high |= 0.5f - 0.5f * (head[k] * st - dz * ct) / ((D - head[k] * ct - dz * st) * t) < lo;
-                    deep |= 0.5f + 0.5f * dz * ct / ((D - dz * st) * t) > hi;
+                    float dz = foot[k] + on_[k] - at[2] - to_way, D = dist * to_far, up = head[k] + on_[k];
+                    high |= 0.5f - 0.5f * (up * st - (dz + fore[k]) * ct) / ((D - up * ct - (dz + fore[k]) * st) * t) < lo;
+                    deep |= 0.5f - 0.5f * (on_[k] * st - dz * ct) / ((D - on_[k] * ct - dz * st) * t) > hi;
                 }
                 if (!high && !deep)
                     break;
@@ -4158,7 +4253,6 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         dist *= far_;
     }
     /* Up with the floor the leader is on, so nobody grows on the stairs. */
-    static float floor_y;
     static uint32_t floor_map;
     float to = 0;
     if (vista)
@@ -4597,6 +4691,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         for (int k = g.s3.life > 1.5f ? (int)g.s3.life : 1; k > 0; k--)
             s3d_life_step(sc, at, side, rain_amt, world ? NULL : sc->battle && math_on ? lit_at : room_at);
     }
+    float fade[3], bleach[3];
+    place_fade(sc, fade, bleach);
     for (int set = 0; set < 6; set++) {
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
             continue;
@@ -4607,6 +4703,11 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             int P = P3_DROPS;
             p_glUseProgram(g.prog[P]);
             p_glUniform1i(U(P, "uDepth"), 0);
+            p_glUniform1i(U(P, "uMath"), 9);
+            bind_tex(9, math_tex ? math_tex : g.t_mat);
+            p_glUniform3f(U(P, "uFaded"), fade[0], fade[1], fade[2]);
+            p_glUniform3f(U(P, "uBleached"), bleach[0], bleach[1], bleach[2]);
+            p_glUniform3f(U(P, "uMathAt"), (float)sc->camera_x, (float)sc->camera_y, !world && sc->battle && math_tex && math_on ? 1.0f : 0.0f);
             p_glUniform1i(U(P, "uShadowMap"), 2);
             bind_tex(0, g.s3.t_depth);
             bind_tex(2, g.s3.t_shadow);

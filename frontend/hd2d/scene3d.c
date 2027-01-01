@@ -1456,6 +1456,7 @@ static void emit_patch(build_ctx *c, int l, int x, int y, float c4[4][3], float 
 #define TN (T * 8 / TG)
 static float tree_h[TN + 40][TN + 1], tree_c[TN + 40][TN + 1];
 static int have_trees;
+static int wood_top;   /* trees stand behind the map's top edge (emit_border) */
 
 static float tree_rand(int x, int z, int k)
 {
@@ -1948,10 +1949,10 @@ static int map_pixel(const ct_scene *s, const ct_scene_layer *L, int x, int y, f
     return p >= 0;
 }
 
+static uint8_t lit[CT_SCENE_STRIDE][CT_SCENE_STRIDE];   /* 1: painted, 2: and part of this place */
 int s3d_content(const ct_scene *s, int box[4], int side[2])
 {
     enum { N = CT_SCENE_STRIDE };
-    static uint8_t lit[N][N];   /* 1: painted, 2: and part of this place */
     static int todo[N * N];
     int W = 2 * s->map_w, H = 2 * s->map_h, x0 = 0, y0 = 0, x1 = W, y1 = H, n = 0;
     uint16_t vc = 0;
@@ -2018,6 +2019,72 @@ int s3d_content(const ct_scene *s, int box[4], int side[2])
             side[k] = k ? 8 * x + 8 : 8 * x;
     }
     return 1;
+}
+
+static void mean_color(const ct_scene *s, int tx, int ty, float out[3])
+{
+    out[0] = out[1] = out[2] = 0;
+    for (int k = 0; k < 8; k++)
+        for (int l = 0; l < 2; l++) {
+            const ct_scene_layer *L = layer_of(s, l);
+            float q[3];
+            if (!L || L->bpp != 4 || !map_pixel(s, L, 8 * tx + (k * 3 & 7), 8 * ty + k, q))
+                continue;
+            for (int c = 0; c < 3; c++)
+                out[c] += q[c] / 8;
+            break;
+        }
+}
+int s3d_again(const ct_scene *s, const int box[4], const int side[2], int low)
+{
+    enum { LEAST = 12, MOST = 40 };
+    int H = 2 * s->map_h, y0 = s->area[2] > 0 ? s->area[1] / 8 : 0, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
+    int a = box[0] / 8, c = box[2] / 8, b = box[1] / 8, d = box[3] / 8, n = c - a, best = 0;
+    int edge = low ? d - 1 : b, to = low ? -1 : 1;   /* the row at the edge; into the place */
+    if (s->mode != CT_SCENE_FIELD || s->vista || s->front || s->back_tiles || n < 24 || (side[0] < 0 && side[1] < 0))
+        return 0;
+    /* (the console shows two rows less than the map it looks at) */
+    if (low ? d < y1 - 4 || have_terrain : b != y0 || (wood_top && !have_terrain) || s->ends_here)
+        return 0;
+    static float first[CT_SCENE_STRIDE][4];
+    int there = 0;
+    for (int x = a; x < c; x++) {
+        there += lit[edge][x] == 2;
+        mean_color(s, x, edge, first[x]);
+        first[x][3] = ground_at(s, 8.0f * (float)x + 4, 8.0f * (float)edge + 4);
+    }
+    if (there * 100 < 88 * n)
+        return 0;
+    /* (how unlike the edge each row is: what stands out is there once) */
+    static float odd[CT_SCENE_STRIDE];
+    for (int k = 0; k < MOST && k < d - b; k++) {
+        odd[k] = 0;
+        for (int x = a; x < c; x++) {
+            float q[3];
+            mean_color(s, x, edge + to * k, q);
+            for (int i = 0; i < 3; i++)
+                odd[k] += fabsf(q[i] - first[x][i]) / (float)n;
+        }
+    }
+    float least = 9;
+    for (int N = LEAST; N <= MOST && N < d - b; N++) {
+        float off = 0;
+        int whole = 0;
+        for (int x = a; x < c; x++) {
+            whole += lit[edge + to * N][x] == 2;
+            off += fabsf(ground_at(s, 8.0f * (float)x + 4, 8.0f * (float)(edge + to * N) + 4) - first[x][3]) / 24;
+        }
+        if (whole * 100 < 80 * n)
+            break;   /* (a hole in it) */
+        off = off / (float)n + (N < MOST ? odd[N] : 1);
+        if (off > 0.42f)
+            continue;
+        for (int k = 1; k <= LEAST; k++)
+            off += 1.5f * odd[N - k] / LEAST;
+        if (off < least)
+            least = off, best = N;
+    }
+    return 8 * best;
 }
 
 float s3d_glow_at(const ct_scene *s, int l, int x, int y, float *rgb)
@@ -3323,6 +3390,20 @@ static float hangs_at(const ct_scene *s, const ct_scene_object *o)
     return 0;
 }
 
+/* Where the top of each object's picture came to be, as last drawn. */
+static float tops[CT_SCENE_MAX_OBJECTS][2];
+static void note_top(int k, int v0, const s3d_mesh *m)
+{
+    tops[k][0] = -1000;
+    for (int j = v0; j < m->nv; j++)
+        if (m->v[j].y > tops[k][0])
+            tops[k][0] = m->v[j].y, tops[k][1] = m->v[j].z;
+}
+const float *s3d_top(int k)
+{
+    return tops[k];
+}
+
 /* How high the floor under object k lies; eased, as it steps from one floor
    straight to another where the game has no stairs. */
 float s3d_ground(const ct_scene *s, int k)
@@ -3623,6 +3704,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             for (int j = v0; j < m->nv && o->fx && p->fx; j++)
                 m->v[j].tile |= S3D_SHINE;
             stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
+            note_top(k, v0, m);
             continue;
         }
         s3d_sprite_image im;
@@ -3638,6 +3720,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                          (s3d_hole && s->battle && prio < 2 ? S3D_SUNK : 0),
                      im.hflip, im.vflip);
             stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
+            note_top(k, v0, m);
             for (int j = 0; j < o->n_pieces; j++)
                 owned[o->piece[j] & 127] = 1;
             continue;
@@ -3658,6 +3741,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         for (int j = v0; j < m->nv && o->fx && p->fx; j++)
             m->v[j].tile |= S3D_SHINE;
         stand(v0, m, (float)o->x, base_y, foot_z, p->stretch);
+        note_top(k, v0, m);
         if (lying || (!shaped && !s->vista))   /* (elsewhere tiles would jump out as someone comes near) */
             emit_cover(s, m, o, foot_z, base_y, foot_sy, lift, p->stretch);
     }

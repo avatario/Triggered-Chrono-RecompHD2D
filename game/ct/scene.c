@@ -689,6 +689,22 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         since = 0;
     }
     in_battle = 1;
+    /* The party has sets 5-7, the enemies 1-3; in one fight it is the other
+       way round (the party's characters are the first 0x40). */
+    int swap = 0;
+    for (int e = 0; e < 128; e++) {
+        int set = out->oam[2 * e + 1] >> 9 & 7, c = out->oam[2 * e + 1] & 0x1FF;
+        if (!bs[e] || !(set & 3) || c >= 0x100 || (c < 8 && set < 4))
+            continue;
+        if ((c < 0x40) != (set < 4)) {
+            swap = 0;
+            break;
+        }
+        swap |= c < 0x40 ? 1 : 2;
+    }
+    out->sets_swapped = swap == 3;
+    out->painted_foe = out->map_id == 0x1DB;   /* (its arms and doors are sprites) */
+#define SET_OF(e) ((out->oam[2 * (e) + 1] >> 9 & 7) ^ (out->sets_swapped && (out->oam[2 * (e) + 1] >> 9 & 3) ? 4 : 0))
     for (int g = 0; g < 128; g++) {
         int x0 = 999, y0 = 999, x1 = -999, y1 = -999, whose[FIGHTERS], n = 0;
         for (int e = 0; e < 128; e++)
@@ -702,13 +718,26 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             continue;
         /* The fighters standing in it; else the nearest one it is by (a
            weapon, a number over a head); else a thing of its own. */
-        unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = out->oam[2 * g + 1] >> 9 & 7;
+        unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = SET_OF(g);
         int may[FIGHTERS];   /* colors 5-7: the party's, 1-3: the enemies' */
         for (int k = 0; k < FIGHTERS; k++)
             may[k] = on[k] && !(k < 3 ? pal >= 1 && pal <= 3 : pal >= 5);
         for (int k = 0; k < FIGHTERS; k++)
             if (may[k] && fx[k] > x0 && fx[k] < x1 && fy[k] > y0 + 8 && fy[k] <= y1 + 8)
                 whose[n++] = k;
+        int fits = 0;   /* (not one known to have other colors, if there is another) */
+        for (int j = 0; j < n; j++)
+            fits += !set_of[whose[j]] || set_of[whose[j]] == pal + 1;
+        for (int j = 0; n > 1 && fits && pal >= 1 && pal <= 3 && j < n;)
+            if (set_of[whose[j]] && set_of[whose[j]] != pal + 1)
+                whose[j] = whose[--n];
+            else
+                j++;
+        /* (two halves of one body, a step apart: as deep as each other) */
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (whose[i] >= 3 && whose[j] >= 3 && fy[whose[j]] > fy[whose[i]] && fy[whose[j]] - fy[whose[i]] <= 2)
+                    out->object[whose[i]].y = out->camera_y + fy[whose[j]];
         if (!n) {
             int best = 1 << 30;
             for (int k = 0; k < FIGHTERS; k++) {
@@ -779,7 +808,9 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             o->y = out->camera_y + y1;
             o->facing = 0xFF;
         }
+        int8_t to[128];
         for (int e = 0; e < 128; e++) {
+            to[e] = -1;
             if (!bs[e] || group[e] != g)
                 continue;
             int k = whose[0];
@@ -797,13 +828,28 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
                 char_of[c] = (int8_t)(k + 1), set_of[k] = (uint8_t)(pal + 1);
             else if ((n > 1 || pal == 4) && learned >= 0 && on[learned])
                 k = learned;
-            int set = out->oam[2 * e + 1] >> 9 & 7;
+            int set = SET_OF(e);
             if (k >= 3 && k < FIGHTERS && !made && c < 0x100 && set >= 5 && on[set - 5])
                 k = set - 5;   /* (the party's three each have their own colors, whoever they stand on) */
-            ct_scene_object *o = &out->object[k];
-            if (o->n_pieces < CT_SCENE_MAX_PIECES)
-                o->piece[o->n_pieces++] = (uint8_t)e;
+            to[e] = (int8_t)k;
         }
+        /* Everyone's pieces follow each other in the list: a few given to
+           one with others elsewhere, amid another's, are that other's. */
+        for (int e = 1; n > 1 && e < 128; e++) {
+            int k = to[e], by_ = to[e - 1], end = e, others = 0;
+            if (k < 3 || by_ < 3 || k == by_ || k >= FIGHTERS || by_ >= FIGHTERS)
+                continue;
+            while (end < 128 && to[end] == k)
+                end++;
+            for (int i = 0; i < 128; i++)
+                others += to[i] == k && (i < e || i >= end);
+            if (end - e <= 3 && end < 128 && to[end] == by_ && others)
+                for (int i = e; i < end; i++)
+                    to[i] = (int8_t)by_;
+        }
+        for (int e = 0; e < 128; e++)
+            if (to[e] >= 0 && out->object[to[e]].n_pieces < CT_SCENE_MAX_PIECES)
+                out->object[to[e]].piece[out->object[to[e]].n_pieces++] = (uint8_t)e;
     }
     /* Someone all in the flash's colors is lit up; where those are not one
        bright color but many (frozen blue, glowing like coals), they are seen. */
@@ -819,13 +865,13 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         int flash = 0;   /* (a loose piece or two may keep its own colors) */
         int own = 0;   /* (nor who stands on it, who counts as a part of it then) */
         for (int j = 0; j < o->n_pieces; j++) {
-            int pal = out->oam[2 * o->piece[j] + 1] >> 9 & 7;
+            int pal = SET_OF(o->piece[j]);
             flash += pal == 4;
             own += pal == 4 || k < 3 || pal < 5;
         }
         flash = flash && (flash == o->n_pieces || (set_of[k] && flash * 4 >= own * 3));
         o->fx = flash && !set_of[k] ? CT_FX_SHINE : CT_FX_NONE;
-        o->hit = flash && plain ? set_of[k] : 0;
+        o->hit = flash && plain ? out->sets_swapped && set_of[k] ? ((set_of[k] - 1) ^ 4) + 1 : set_of[k] : 0;
     }
     /* A giant is two of them, one exactly over the other: as the fight begins
        it shows who that is, and both stand where the lower one does. */
@@ -1084,6 +1130,7 @@ int ct_game_scene(ct_scene *out)
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
     static const uint8_t plates[][3] = {{0x06, 170, 255}, {0x07, 90, 200}, {0x09, 230, 120}, {0x1F, 220, 200}, {0x12, 200, 60}, {0x18, 255, 0}, {0x19, 255, 0}, {0x20, 255, 0}, {0x2A, 255, 0}, {0x2B, 200, 160}};
     out->metal = out->rust = 0;
+    out->ends_here = out->map_id == 0x150;   /* (a gate) */
     for (size_t k = 0; k < sizeof plates / sizeof *plates; k++)
         if (plates[k][0] == ts)
             out->metal = plates[k][1], out->rust = plates[k][2];

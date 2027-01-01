@@ -101,6 +101,8 @@ void s3d_vista_view(const ct_scene *s, float cy, float at[3], float *tilt);
    their own bottom edge). Returns the number of quads. */
 /* How high the floor lies under object k, and at map px (x, y). */
 float s3d_ground(const ct_scene *s, int k);
+/* The top of object k's picture as last drawn: its height, and its depth (z). */
+const float *s3d_top(int k);
 /* What there is to see of the place (the map, or its area): the box around
    every tile of it that isn't black or the void, as far as they hang
    together with what the console shows now, map px. side: where its left and
@@ -108,6 +110,12 @@ float s3d_ground(const ct_scene *s, int k);
    its area (no room with a wall there), so that it can go on
    (-1: nowhere). 0: nothing yet. */
 int s3d_content(const ct_scene *s, int box[4], int side[2]);
+/* After s3d_content: where its ground goes on past its top edge (low: the one
+   at its foot), drawn again that many px further up (down) so that it joins best; 0: it ends there (as
+   a room does, which has walls at its sides too). */
+/* The row (px) at which hills go on past the place's foot (0: they don't). */
+int s3d_foot(void);
+int s3d_again(const ct_scene *s, const int box[4], const int side[2], int low);
 /* Who stands k-th in the last sprite mesh: its feet, half its width and its
    height, its part of the index list. 1: it is solid, 0: an effect or a
    light, -1: no more. */

@@ -395,6 +395,9 @@ typedef struct {
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
     uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
     uint8_t metal, rust;     /* how much they are metal, and how far that has rusted, 0-255 */
+    uint8_t ends_here;   /* what stands at its top edge is there once: the ground isn't drawn on past it */
+    uint8_t sets_swapped;   /* in a fight, just now: the enemies have the sprite colors light is mixed into (4-7) */
+    uint8_t painted_foe;    /* who they fight is the place's own picture, its sprites pieces of it: no line round them */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */
     uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
     uint8_t n_wear;          /* CT_SCENE_FIELD */

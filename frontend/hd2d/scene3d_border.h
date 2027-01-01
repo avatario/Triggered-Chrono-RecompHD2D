@@ -160,11 +160,11 @@ static void emit_border(build_ctx *c)
 {
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, n = 0;
-    wood_side[0] = wood_side[1] = 0;
+    wood_side[0] = wood_side[1] = wood_top = 0;
     if (!have_trees || s->mode != CT_SCENE_FIELD || s->vista || s->back_tiles || s->front)
         return;
     find_wood(s);
-    if (!n_leafy)
+    if (!n_leafy || (!has_bark && !have_terrain))   /* (heaps of rubble are no wood) */
         return;
     int x0 = 0, y0 = 0, x1 = W, y1 = H;
     if (s->area[2] > 0) {
@@ -184,6 +184,8 @@ static void emit_border(build_ctx *c)
             got += wooded(W, H, k ? x1 - 1 : x0, y, k ? -1 : 1, 0), all++;
         wood_side[k] = ends[2 * k] && all && 5 * got > 2 * all;
     }
+    for (int x = x0, got = 0; x < x1 && ends[1]; x++)
+        got += wooded(W, H, x, y0, 0, 1), wood_top = 5 * got > 2 * (x1 - x0);
     /* The ground goes on under them, and ends nowhere in a line; without
        grass it is undergrowth. */
     for (int y = y0 - 9; y < y1 + 12 && !have_terrain; y++)
@@ -258,13 +260,20 @@ static void emit_border(build_ctx *c)
 }
 /* Hills and cliffs go on past the map's foot: level where they are level
    there, a face further down; with the last rows' pictures, to and fro. */
+static int foot_row;   /* (where, px; 0: they don't) */
+int s3d_foot(void)
+{
+    return foot_row;
+}
 static void emit_foot(build_ctx *c)
 {
+    foot_row = 0;
     enum { OUT = 16, BACK = 5 };
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
     if (!have_terrain || s->mode != CT_SCENE_FIELD || s->vista || s->front || s->mood == CT_MOOD_CAVE || y1 < 2 * BACK || (!s->back_tiles && y1 < H - 4))
         return;
+    foot_row = 8 * y1;
     for (int x = 0; x < W; x++) {
         int free = 1;   /* (not over what lies below) */
         for (int y = y1; y < H && y < y1 + 3 && y1 < H - 4; y++)

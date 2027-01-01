@@ -36,7 +36,8 @@ uniform vec3 uOffset;
 // Past a side of the place its ground goes on, mirrored there (on, twice the
 // side's x): lit as the piece it is a picture of.
 uniform vec2 uMirror;
-#define SHOWN (uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos)
+uniform vec2 uAgain;   // past its top edge: drawn again so far up (0: itself); the edge
+#define SHOWN ((uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos) - vec3(0.0, 0.0, uAgain.x))
 #endif
 out vec2 vUV;
 out vec3 vWorld;

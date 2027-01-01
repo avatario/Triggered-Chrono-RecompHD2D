@@ -728,13 +728,14 @@ static const uint8_t *boxes_now(void);
    between pixels of that picture, or of a window (a cursor). */
 static uint8_t flat_px[SCHED_WIDTH * SCHED_HEIGHT];
 static int n_flat_px;
+static int sheet_was;   /* the picture on BG3 is light in a shape, on the place (boxes_now) */
 static void find_flat_sprites(ct_scene *sc)
 {
     const sched_prov_px *q = sched_prov();
     int all[128] = {0}, in[128] = {0};
     n_flat_px = 0;
     memset(sc->sprite_off, 0, sizeof sc->sprite_off);
-    if (!q)
+    if (!q || sheet_was)
         return;
 #define ON_TOP(p) (((p).layer & 7) == 2 && (p).layer >> 4 == 15)
     for (int y = 0; y < SCHED_HEIGHT; y++) {
@@ -1145,6 +1146,7 @@ static void aim_spell(const ct_scene *sc, uint8_t *mask)
    shows. NULL: its tiles aren't found (or bend from line to line). */
 enum { PIC_W = 2 * SCHED_WIDTH, PIC_H = 2 * SCHED_HEIGHT };
 static int sheet_cut;   /* the last one was: a sheet of color over it all, of which a window lets a shape show */
+static int menu_from = 144;   /* its rows from here on may be the menu's */
 static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, int below)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT, X0 = W / 2, Y0 = H / 2 };
@@ -1231,7 +1233,7 @@ static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, in
             int c = (int)((w & 1) | (w >> 8 & 1) << 1), i = (e >> 10 & 7) * 4 + c;
             if (!c)
                 continue;
-            cut += in && y < 144 && (q[k].layer & 7) < 2 && !(q[k].flags & SCHED_PROV_OBJ);
+            cut += in && y < menu_from && (q[k].layer & 7) < 2 && !(q[k].flags & SCHED_PROV_OBJ);
             for (int d = 0; d < 2 * H; d++) {   /* (a line that shows none of it: the nearest that does) */
                 int l = y + (d & 1 ? -(d + 1) / 2 : d / 2);
                 if (l < 0 || l >= H || !have[l][i])
@@ -1297,6 +1299,7 @@ static const uint8_t *boxes_now(void)
     int vista = sc && q && sc->mode == CT_SCENE_FIELD && !fight && sc->vista;
     hd2d_set_picture(NULL, 0);
     hd2d_set_ice(-1);
+    sheet_was = 0;
     if (!n_flat_px && !fight && !loose && !vista)
         return b;
     /* (the rows the game keeps black at the foot, and what is left of its
@@ -1360,6 +1363,10 @@ static const uint8_t *boxes_now(void)
             while (!(parts >> part & 1))
                 part++;
             sheet_cut = 0;
+            int high = 0;   /* (the fight's menu is at the top) */
+            for (int k = 20 * SCHED_WIDTH; k < 21 * SCHED_WIDTH; k++)
+                high += mask[k] == 1;
+            menu_from = high > 200 ? 200 : 144;
             hd2d_set_picture(whole_picture(sc, mark, vista ? 40 : 999), part);
             /* (a picture that is no light, and not a black hole either, stays one) */
             mixed = pst && pst->add_subscreen && pst->sub_enabled ? mixed : 0;
@@ -1381,6 +1388,7 @@ static const uint8_t *boxes_now(void)
         if (mask[k] >= 4 && (q[k].layer & 7) == 2 && !(q[k].flags & SCHED_PROV_OBJ))
             mask[k] = 2;
     hd2d_set_sheet(sheet);
+    sheet_was = sheet;
     return mask;
 }
 

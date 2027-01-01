@@ -286,7 +286,7 @@ uniform vec3 uCam;               // the game's camera: map px at the screen's to
 uniform vec4 uFog;               // rgb, amount
 uniform vec4 uDepth;             // focus distance, depth range, brightness, shadow amount
 uniform sampler2D uMath;         // what the console's color math adds to a fight's picture (0.5: nothing)
-uniform float uMathAmt, uFight, uMathFoot;
+uniform float uMathAmt, uFight, uMathFoot, uSwapped;   // uSwapped: 1: enemies take it as the place does, 2: they are a part of it
 uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
 uniform vec4 uFire;              // the world map: where fire breaks out of it, and how strong it is
 uniform float uStage;            // 1: the place is a picture seen from the front
@@ -387,6 +387,8 @@ float pastThem(vec3 p, vec3 to, float wide, bool obj)
 // meets the floor and how wide; how strong, its beat, 1: through a grate, 1: a lamp's.
 #if !defined(WORLD_MAP) && !defined(MODEL)
 uniform vec2 uMirror;            // on, twice the side's x: this is its picture past the side
+uniform vec2 uJoin;              // the rows past which those go on (top, foot; 0: none)
+uniform vec2 uAgain;             // (and so its picture past the top, or below 0 past the foot)
 #endif
 uniform int uShafts;
 uniform vec4 uShaft[4], uShaftAmt[4];
@@ -1214,12 +1216,28 @@ void main()
             discard;
     }
     bool outside = false;   // the wood around the place
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    float row = vWorld.z - vWorld.y;
+    if ((row - uAgain.x - uAgain.y) * uAgain.x > 0.0)
+        discard;
+#endif
 #if !defined(MODEL)
     outside = ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && vRound.y > 6.0;
 #endif
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    if (uAgain.x == 0.0 && !outside && ((uJoin.x > 0.0 && row < uJoin.x) || (uJoin.y > 0.0 && row > uJoin.y)))
+        discard;
+#endif
     float open = 1.0;   // the rooms the game doesn't show just now: not there
     if (uAround.w > 0.7 && !outside) {
-        open = texture(uRooms, vec2(vWorld.x, vWorld.z - vWorld.y - 0.05) / 1024.0).r;
+        float at = vWorld.z - vWorld.y - 0.05;
+#if !defined(WORLD_MAP) && !defined(MODEL)
+        if (uJoin.x > 0.0)   // (it is soft at its edges: not where the ground goes on)
+            at = max(at, uJoin.x + 12.0);
+        if (uJoin.y > 0.0)
+            at = min(at, uJoin.y - 12.0);
+#endif
+        open = texture(uRooms, vec2(vWorld.x, at) / 1024.0).r;
         if (((vTile >> 20u) & 7u) == 0u && (vTile & (1u << 19)) == 0u && vWorld.y < -0.5)   // (the void under it)
             open = 1.0;
         if (open < 0.02)
@@ -1234,6 +1252,10 @@ void main()
         if ((uSides.x >= 0.0 && q.x < uSides.x) || (uSides.y >= 0.0 && q.x > uSides.y))
             discard;
         far.x = uSides.x >= 0.0 && q.x < uSides.x + 16.0 ? 0.0 : uSides.y >= 0.0 && q.x > uSides.y - 16.0 ? 0.0 : far.x;
+#if !defined(WORLD_MAP) && !defined(MODEL)
+        if ((uJoin.x > 0.0 && q.y < uArea.y + 40.0) || (uJoin.y > 0.0 && q.y > uArea.w - 40.0))
+            far.y = 0.0;
+#endif
         open *= smoothstep(uArea.y > 0.0 && q.y < uArea.y ? 1.5 : 12.0, 0.0, max(far.x, far.y));
         if (uStage > 0.0)   // a stage: dark comes in from its sides
             open *= smoothstep(0.0, -36.0, far.x);
@@ -1343,7 +1365,7 @@ void main()
     if (tex.a < 0.5)
         discard;
     vec3 col = tex.rgb;
-    bool obj = false;
+    bool obj = false, painted = false;
     vec3 n = normalize(vNrm);
     if (dot(n, uEye - vWorld) < 0.0)   // a face seen from behind: lit as its other side
         n = -n;
@@ -1359,6 +1381,9 @@ void main()
         discard;
     vec3 col = tex.rgb;
     bool obj = (vTile & (1u << 19)) != 0u;
+    int set_ = int((vTile >> 15u) & 7u), swapped = int(uSwapped + 0.5);
+    bool painted = obj && (swapped & 1) != 0 && set_ > 4;   // an enemy the light falls on as on the place
+    bool piece = obj && swapped > 1 && (swapped == 3 ? set_ > 4 : set_ > 0 && set_ < 4);   // of one who is else the place's own picture
     if (landWater())
         col = calmTexel(vTile, vUV, col);
     vec4 back = behind();
@@ -1379,6 +1404,8 @@ void main()
     if (obj && vCell > 0) {
         int k = vCell - 1;
         edge = texelFetch(uEdges, ivec2(k % 64, k / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0).r;
+        if (piece)
+            edge = 0u;
         // Full colors and contrast: the art's own steps, further apart.
         float m = dot(col, vec3(0.3, 0.55, 0.15));
         float s = mix(m, m * m * (3.0 - 2.0 * m), 0.5) * 1.06;
@@ -1807,7 +1834,7 @@ void main()
         m *= step(vec3(0.012), abs(m));
         if (obj && uFight > 0.0 && (vTile & (1u << 31)) != 0u && f.a > 0.5)   // S3D_SUNK
             discard;
-        if (obj)
+        if (obj && !painted)
             lit += col * m * (m.r + m.g + m.b > 0.0 ? 1.1 * clamp(0.5 + 0.7 * n.y, 0.0, 1.0) : 0.6);
         else
             lit = max(lit * mix(1.0, f.a, uMathAmt) + max(m, vec3(0.0)), vec3(0.0));
@@ -1833,7 +1860,7 @@ void main()
     float lim = obj ? max(full, min(0.2 + 0.92 * full, 0.86)) : max(full * 1.08, min(0.42 + 0.95 * full, 0.92));
     lim = mix(lim, 1.0, 0.8 * struck);
     float knee = min(max(max(0.65 * lim, full), 0.9 * molten), lim - 0.01);
-    if (!obj)
+    if (!obj || painted)
         lim = max(lim, min(full + max(more, molten), 1.0));
     if (top > knee)
         lit *= (knee + (lim - knee) * (1.0 - exp((knee - top) / (lim - knee)))) / top;
@@ -1847,6 +1874,11 @@ void main()
     vec3 none = uAround.rgb;
     if (nothing && uMathAmt > 0.0 && uFight < 0.5)   // (but a beam of light is seen before it)
         none += 0.55 * max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
+    if (nothing && uFight > 1.5) {   // (a dome of light over the place, and over what is black of it)
+        vec4 q = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));
+        vec2 o2 = max(-sp, sp - 1.0);
+        none = mix(none, max(none * clamp((q.a * 255.0 - 128.0) / 127.0, 0.0, 1.0) + (q.rgb * 2.0 - 1.004) * uMathAmt, vec3(0.0)), 1.0 - smoothstep(0.0, 0.05, max(o2.x, o2.y)));
+    }
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (nothing && uStone.y > 0.0) {
         vec4 under = belowAt(vWorld);

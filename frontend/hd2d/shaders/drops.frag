@@ -14,6 +14,9 @@ uniform vec4 uAir;               // brightness, time (s), sun's part, 0
 uniform vec3 uTint, uRoom;
 uniform vec3 uLightDir;
 uniform sampler2D uLife;         // small creatures' pictures (scene3d_life.c)
+uniform sampler2D uMath;         // what a spell does to the place's light (scene3d.frag)
+uniform vec3 uMathAt;            // the screen's corner on the map, how much
+uniform vec3 uFaded, uBleached;  // the place's colors in a fight: what is left of them; how far to white
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 in vec2 vUV;                     // -1 to 1
@@ -330,7 +333,14 @@ void main()
             float d = max(1.0 - length(uLampPos[k] - vWorld) / uLampEtc[k].x, 0.0);
             light += uLampCol[k] * 0.7 * d * d;
         }
-        oLit = vec4(min(c.rgb * vCol * light, vec3(0.94)) * uAir.x, 1.0) * vWhat.x;
+        vec3 own = min(c.rgb * vCol * light, vec3(0.94)) * uFaded;
+        own += (1.0 - own) * uBleached;
+        if (uMathAt.z > 0.0) {    // (a spell's light and dark fall on it too)
+            vec2 sp = (vec2(vWorld.x, vWorld.z - vWorld.y) - uMathAt.xy) / vec2(256.0, 224.0);
+            vec4 q = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));
+            own = min(own * mix(1.0, clamp((q.a * 255.0 - 128.0) / 127.0, 0.0, 1.0), uMathAt.z) + max(q.rgb * 2.0 - 1.012, vec3(0.0)) * uMathAt.z, vec3(1.0));
+        }
+        oLit = vec4(own * uAir.x, 1.0) * vWhat.x;
         return;
     }
     if (kind > 2) {
