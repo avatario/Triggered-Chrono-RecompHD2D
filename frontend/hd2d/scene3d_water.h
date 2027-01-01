@@ -47,6 +47,33 @@ static int ground_color(const ct_scene *s, int x, int y)
     return -1;
 }
 
+/* All of a tile's; 0xFFFF: none. */
+static void ground_colors(const ct_scene *s, int tx, int ty, uint16_t out[64])
+{
+    int first = goes_over(s, tx, ty);
+    memset(out, 0xFF, 64 * sizeof *out);
+    if (tx >= 2 * s->map_w || ty >= 2 * s->map_h)
+        return;
+    for (int k = 1; k >= 0; k--) {   /* back to front */
+        int l = first ? !k : k;
+        const ct_scene_layer *L = layer_of(s, l);
+        if (!L || L->bpp != 4 || (shaped && !have_terrain && spots[l][ty][tx].kind && spots[l][ty][tx].kind != '_'))
+            continue;
+        uint16_t e = L->tiles[ty * CT_SCENE_STRIDE + tx];
+        const uint16_t *pal = &s->cgram[(L->pal_base + (e >> 10 & 7) * 16) & 0xFF];
+        for (int y = 0; y < 8; y++) {
+            uint32_t a = (uint32_t)(L->chr_base + (e & 0x3FF) * 16 + (e & 0x8000 ? 7 - y : y));
+            unsigned w0 = s->vram[a & S3D_ADDR_MASK], w1 = s->vram[(a + 8) & S3D_ADDR_MASK];
+            for (int x = 0; x < 8; x++) {
+                int sh = e & 0x4000 ? x : 7 - x;
+                unsigned c = (w0 >> sh & 1) | (w0 >> (sh + 8) & 1) << 1 | (w1 >> sh & 1) << 2 | (w1 >> (sh + 8) & 1) << 3;
+                if (c)
+                    out[8 * y + x] = pal[c] & 0x7FFF;
+            }
+        }
+    }
+}
+
 /* Which pixels are water. Its colors are learnt from where there is nothing
    else; what has them, in one piece with that, is water, as far as it goes:
    to the art's own edge, in a tile of sand and out of the next one. */
@@ -55,7 +82,7 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
     static uint16_t col[WPX][WPX];
     static uint8_t is[WPX][WPX], to[WPX][WPX];
     static int in_[32768], out_[32768], st[WPX * WPX];
-    static float d[2][WPX][WPX];
+    static uint16_t d[2][WPX][WPX];   /* 1/512 px */
     int n_in = 0, n_out = 0;
     memset(in_, 0, sizeof in_);
     memset(out_, 0, sizeof out_);
@@ -68,16 +95,21 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
                 inner[ty][tx] &= u < 0 || v < 0 || u >= 2 * s->map_w || v >= 2 * s->map_h || water_kind[v][u] != W_DRY;
             }
         }
-    for (int y = Y0; y <= Y1; y++)
-        for (int x = X0; x <= X1; x++) {
-            int c = ground_color(s, x, y), k = water_kind[y >> 3][x >> 3], all = inner[y >> 3][x >> 3];
-            col[y][x] = (uint16_t)(c < 0 ? 0xFFFF : c);
-            if (c < 0)
-                continue;
-            if (all)
-                in_[c]++, n_in++;
-            else if (k == W_DRY)
-                out_[c]++, n_out++;
+    for (int ty = Y0 >> 3; ty <= Y1 >> 3; ty++)
+        for (int tx = X0 >> 3; tx <= X1 >> 3; tx++) {
+            int k = water_kind[ty][tx], all = inner[ty][tx];
+            uint16_t c64[64];
+            ground_colors(s, tx, ty, c64);
+            for (int i = 0; i < 64; i++) {
+                int c = c64[i];
+                col[8 * ty + (i >> 3)][8 * tx + (i & 7)] = (uint16_t)c;
+                if (c == 0xFFFF)
+                    continue;
+                if (all)
+                    in_[c]++, n_in++;
+                else if (k == W_DRY)
+                    out_[c]++, n_out++;
+            }
         }
     for (int y = Y0; y <= Y1; y++)
         for (int x = X0; x <= X1; x++) {
@@ -140,41 +172,51 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
                 is[st[k] / WPX][st[k] % WPX] = 0;
         }
     /* How far in, and how far out. */
-    for (int w = 0; w < 2; w++)
+    enum { ONE = 512, SLANT = 724, FAR_ = 99 * ONE };
+    for (int w = 0; w < 2; w++) {
         for (int y = Y0; y <= Y1; y++)
             for (int x = X0; x <= X1; x++)
-                d[w][y][x] = (is[y][x] != 0) == w ? 0.0f : 99.0f;
-    for (int w = 0; w < 2; w++)
+                d[w][y][x] = (is[y][x] != 0) == w ? 0 : FAR_;
         for (int pass = 0; pass < 2; pass++)
-            for (int j = 0; j <= Y1 - Y0; j++)
-                for (int i = 0; i <= X1 - X0; i++) {
-                    int x = pass ? X1 - i : X0 + i, y = pass ? Y1 - j : Y0 + j, r = pass ? 1 : -1;
-                    float m = d[w][y][x];
-                    if (x + r >= X0 && x + r <= X1)
-                        m = fminf(m, d[w][y][x + r] + 1);
-                    if (y + r >= Y0 && y + r <= Y1) {
-                        m = fminf(m, d[w][y + r][x] + 1);
-                        if (x > X0)
-                            m = fminf(m, d[w][y + r][x - 1] + 1.414f);
-                        if (x < X1)
-                            m = fminf(m, d[w][y + r][x + 1] + 1.414f);
+            for (int j = 0; j <= Y1 - Y0; j++) {
+                int y = pass ? Y1 - j : Y0 + j, r = pass ? 1 : -1;
+                uint16_t *a = d[w][y];
+                if (j) {   /* from the row before, then along this one */
+                    const uint16_t *b = d[w][y + r];
+                    for (int x = X0; x <= X1; x++) {
+                        int m = b[x] + ONE, p = (x > X0 ? b[x - 1] : FAR_) + SLANT, q = (x < X1 ? b[x + 1] : FAR_) + SLANT;
+                        m = p < m ? p : m;
+                        m = q < m ? q : m;
+                        a[x] = (uint16_t)(m < a[x] ? m : a[x]);
                     }
-                    d[w][y][x] = m;
                 }
-    for (int y = Y0; y <= Y1; y++)
-        for (int x = X0; x <= X1; x++) {
-            float in2 = is[y][x] ? d[0][y][x] - 0.5f : 0.5f - d[1][y][x];   /* px from the edge, < 0: on land */
-            float fx = ((float)x + 0.5f) / 8 - 0.5f, fy = ((float)y + 0.5f) / 8 - 0.5f;
-            int tx = (int)fx, ty = (int)fy, ux = tx + 1 < T ? tx + 1 : tx, uy = ty + 1 < T ? ty + 1 : ty;
-            fx = fx < 0 ? 0 : fx - (float)tx, fy = fy < 0 ? 0 : fy - (float)ty;
-            for (int k = 0; k < 3; k++) {
-                float a = (float)water_map[ty][tx][k] * (1 - fx) + (float)water_map[ty][ux][k] * fx;
-                float b_ = (float)water_map[uy][tx][k] * (1 - fx) + (float)water_map[uy][ux][k] * fx;
-                water_px[y][x][k] = (uint8_t)(a * (1 - fy) + b_ * fy + 0.5f);
+                int m = FAR_;
+                for (int i = 0; i <= X1 - X0; i++) {
+                    int x = pass ? X1 - i : X0 + i;
+                    m += ONE;
+                    m = a[x] < m ? a[x] : m;
+                    a[x] = (uint16_t)m;
+                }
             }
-            float a = 1 - (fmaxf(in2, -4) + 4) / 32;
+    }
+    for (int y = Y0; y <= Y1; y++) {
+        static float row[T + 1][3];
+        float fy = ((float)y + 0.5f) / 8 - 0.5f;
+        int ty = (int)fy, uy = ty + 1 < T ? ty + 1 : ty;
+        fy = fy < 0 ? 0 : fy - (float)ty;
+        for (int tx = X0 > 8 ? (X0 >> 3) - 1 : 0; tx <= (X1 >> 3) + 1; tx++)
+            for (int k = 0; k < 3; k++)
+                row[tx][k] = tx < T ? (float)water_map[ty][tx][k] * (1 - fy) + (float)water_map[uy][tx][k] * fy : row[T - 1][k];
+        for (int x = X0; x <= X1; x++) {
+            float in2 = is[y][x] ? (float)d[0][y][x] / ONE - 0.5f : 0.5f - (float)d[1][y][x] / ONE;   /* px from the edge, < 0: on land */
+            int at = x - 4 < 0 ? 0 : x - 4, tx = at >> 3;
+            float fx = x < 4 ? 0 : ((float)(at & 7) + 0.5f) / 8;
+            for (int k = 0; k < 3; k++)
+                water_px[y][x][k] = (uint8_t)(row[tx][k] * (1 - fx) + row[tx + 1][k] * fx + 0.5f);
+            float a = 1 - ((in2 > -4 ? in2 : -4) + 4) / 32;
             water_px[y][x][3] = (uint8_t)(255 * (a < 0.004f ? 0.004f : a));   /* (0 is for: none at all) */
         }
+    }
 }
 
 /* A tile of still, nearly black water (ct_scene.water 2). */

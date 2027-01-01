@@ -14,6 +14,7 @@ uniform float uBright;
 uniform int uStill;          // a picture, no pattern: mirrored past its sides, not repeated
 uniform sampler2D uMath;     // a fight's flashes and spells: what the console adds (scene3d.frag)
 uniform float uMathAmt;
+uniform vec4 uDisc;          // a black sun: where, its radius (0: none), px; the time, s
 in vec2 vUV;
 layout(location = 0) out vec4 oLit;
 layout(location = 1) out vec4 oMat;
@@ -49,6 +50,18 @@ void main()
         vec2 sp = vec2((gl_FragCoord.x - uAt.z) / uAt.w, vUV.y);
         vec3 m = (texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.004) * uMathAmt;
         c = max(c + m * step(vec3(0.012), abs(m)), vec3(0.0));
+    }
+    if (uDisc.z > 0.0) {
+        float px = (gl_FragCoord.x - uAt.z) * 256.0 / uAt.w;
+        c = mix(c, vec3(0.008, 0.015, 0.045), smoothstep(-6.0, 44.0, max(-px, px - 256.0)));   // (one crown only)
+        vec2 d = vec2(px, vUV.y * 224.0) - uDisc.xy;
+        float r = length(d), a = atan(d.x, d.y), t = uDisc.w;
+        // its crown: streams of light that wander, and a thin bright rim
+        float ray = 0.5 + 0.5 * sin(a * 9.0 + t * 0.13 + 1.7 * sin(a * 4.0 - t * 0.09));
+        ray *= 0.6 + 0.4 * sin(a * 23.0 - t * 0.21 + 2.0 * sin(a * 7.0 + t * 0.11));
+        c *= 1.0 + 0.55 * (ray - 0.35) * smoothstep(0.02, 0.2, c.g) * exp(-max(r - uDisc.z, 0.0) / 90.0);
+        c += vec3(1.0, 0.97, 0.88) * 0.5 * exp(-max(r - uDisc.z, 0.0) / 3.5);
+        c *= smoothstep(uDisc.z - 0.6, uDisc.z + 0.6, r);
     }
     oLit = vec4(c * uBright, 1.0);
     oMat = vec4(0.0, 0.0, 1.0, 0.0);

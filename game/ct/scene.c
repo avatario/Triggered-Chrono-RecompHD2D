@@ -677,6 +677,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     static int8_t char_of[0x100];   /* fighter + 1 */
     static int stood_[FIGHTERS], under[FIGHTERS], since;   /* under: whom it is on top of, + 1 */
     static uint8_t set_of[FIGHTERS];                       /* its own colors, + 1 */
+    static uint8_t may_be[FIGHTERS];                       /* (or so it seems, where two stand in one) */
     int fresh = !in_battle;
     for (int k = 0; k < FIGHTERS; k++) {
         fresh |= stood_[k] != on[k] && on[k];
@@ -686,6 +687,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         memset(char_of, 0, sizeof char_of);
         memset(under, 0, sizeof under);
         memset(set_of, 0, sizeof set_of);
+        memset(may_be, 0, sizeof may_be);
         since = 0;
     }
     in_battle = 1;
@@ -705,6 +707,15 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
     out->sets_swapped = swap == 3;
     out->painted_foe = out->map_id == 0x1DB;   /* (its arms and doors are sprites) */
 #define SET_OF(e) ((out->oam[2 * (e) + 1] >> 9 & 7) ^ (out->sets_swapped && (out->oam[2 * (e) + 1] >> 9 & 3) ? 4 : 0))
+    /* Which colors a character of theirs has when no flash is on it. */
+    static uint8_t own_set[0x200];
+    if (fresh)
+        memset(own_set, 0, sizeof own_set);
+    for (int e = 0; e < 128; e++) {
+        unsigned c = out->oam[2 * e + 1] & 0x1FF, set = out->oam[2 * e + 1] >> 9 & 7;
+        if (bs[e] && c < 0x190 && set & 3)
+            own_set[c] = (uint8_t)(set + 1);
+    }
     for (int g = 0; g < 128; g++) {
         int x0 = 999, y0 = 999, x1 = -999, y1 = -999, whose[FIGHTERS], n = 0;
         for (int e = 0; e < 128; e++)
@@ -719,6 +730,8 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         /* The fighters standing in it; else the nearest one it is by (a
            weapon, a number over a head); else a thing of its own. */
         unsigned chr = out->oam[2 * g + 1] & 0x1FF, pal = SET_OF(g);
+        if (pal == 4 && own_set[chr])
+            pal = (own_set[chr] - 1u) ^ (out->sets_swapped ? 4 : 0);
         int may[FIGHTERS];   /* colors 5-7: the party's, 1-3: the enemies' */
         for (int k = 0; k < FIGHTERS; k++)
             may[k] = on[k] && !(k < 3 ? pal >= 1 && pal <= 3 : pal >= 5);
@@ -826,6 +839,8 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             int learned = c < 0x100 ? char_of[c] - 1 : -1;
             if (n == 1 && k < FIGHTERS && c < 0x100 && pal != 4 && !made)
                 char_of[c] = (int8_t)(k + 1), set_of[k] = (uint8_t)(pal + 1);
+            else if (n > 1 && k >= 3 && k < FIGHTERS && pal >= 1 && pal <= 3 && !may_be[k])
+                may_be[k] = (uint8_t)(pal + 1);
             else if ((n > 1 || pal == 4) && learned >= 0 && on[learned])
                 k = learned;
             int set = SET_OF(e);
@@ -860,6 +875,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         bright = l > bright ? l : bright;
     }
     int plain = dim * 3 >= bright * 2;
+    out->own_set = plain ? own_set : NULL;
     for (int k = 0; k < FIGHTERS; k++) {
         ct_scene_object *o = &out->object[k];
         int flash = 0;   /* (a loose piece or two may keep its own colors) */
@@ -869,9 +885,14 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
             flash += pal == 4;
             own += pal == 4 || k < 3 || pal < 5;
         }
-        flash = flash && (flash == o->n_pieces || (set_of[k] && flash * 4 >= own * 3));
-        o->fx = flash && !set_of[k] ? CT_FX_SHINE : CT_FX_NONE;
-        o->hit = flash && plain ? out->sets_swapped && set_of[k] ? ((set_of[k] - 1) ^ 4) + 1 : set_of[k] : 0;
+        int its = set_of[k] ? set_of[k] : may_be[k];
+        for (int j = 0; j < o->n_pieces && !its; j++) {
+            int c = out->oam[2 * o->piece[j] + 1] & 0x1FF;
+            its = own_set[c] ? ((own_set[c] - 1) ^ (out->sets_swapped ? 4 : 0)) + 1 : 0;
+        }
+        flash = flash && (flash == o->n_pieces || (its && flash * 4 >= own * 3));
+        o->fx = flash && !its ? CT_FX_SHINE : CT_FX_NONE;
+        o->hit = flash && plain ? out->sets_swapped && its ? ((its - 1) ^ 4) + 1 : its : 0;
     }
     /* A giant is two of them, one exactly over the other: as the fight begins
        it shows who that is, and both stand where the lower one does. */
@@ -1118,19 +1139,25 @@ int ct_game_scene(ct_scene *out)
     out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
     out->life = life_of(ts);
     grounds_of(ts, out);
+    if (out->vapor == CT_VAPOR_SNOW) {   /* nothing that wants it warm */
+        out->life = (out->life & ~(uint32_t)(CT_LIFE_BUTTERFLIES | CT_LIFE_FISH | CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES | CT_LIFE_FIREFLIES)) | CT_LIFE_COLD;
+        out->wild &= CT_WILD_HARES | CT_WILD_FOXES | CT_WILD_OWLS;
+        out->flora &= CT_FLORA_PEBBLES;
+    }
     if (out->map_id == 0x050 || out->map_id == 0x051)   /* the fair at night */
     {
         out->vapor = CT_VAPOR_LIGHTS;
         out->life = CT_LIFE_FIREFLIES;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
-    out->front = ts == 0x1C ? 1 : ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
+    out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
     lights_of(out);
     wear_of(out);
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
     static const uint8_t plates[][3] = {{0x06, 170, 255}, {0x07, 90, 200}, {0x09, 230, 120}, {0x1F, 220, 200}, {0x12, 200, 60}, {0x18, 255, 0}, {0x19, 255, 0}, {0x20, 255, 0}, {0x2A, 255, 0}, {0x2B, 200, 160}};
     out->metal = out->rust = 0;
-    out->ends_here = out->map_id == 0x150;   /* (a gate) */
+    out->shore = out->map_id == 0x1ED;
+    out->ends_here = out->map_id == 0x150 || out->map_id == 0x1AD;   /* (a gate, a peak) */
     for (size_t k = 0; k < sizeof plates / sizeof *plates; k++)
         if (plates[k][0] == ts)
             out->metal = plates[k][1], out->rust = plates[k][2];
@@ -1170,6 +1197,11 @@ int ct_game_scene(ct_scene *out)
     out->water = ts == 0x0E ? 2 : memchr(wet, ts, sizeof wet) != NULL;
     out->camera_x = on_map(w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7), 256, (int)mw * 16);
     out->camera_y = on_map(w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7), 224, (int)mh * 16);
+    if (ts == 0x0B && mh == 64 && out->camera_y < -70)   /* (seen in passing, over the top and up again from its foot) */
+        out->camera_y += (int)mh * 16;
+    /* (a tour past the limits of the place: they don't hold then) */
+    if (out->area[2] && !out->battle && (out->camera_y > out->area[3] - 64 || out->camera_y + 224 < out->area[1] + 64))
+        memset(out->area, 0, sizeof out->area);
     for (int l = 0; l < CT_SCENE_LAYERS; l++) {
         out->layer[l] = (ct_scene_layer){
             .present = l < 2 || (w[L3_ON] & 1),
@@ -1201,6 +1233,37 @@ int ct_game_scene(ct_scene *out)
     if (ts == 0x2F && out->layer[1].present) {   /* the snow bridges: far mountains behind them, one screen of them */
         out->back_tiles = out->layer[1].tiles;
         out->back_w = out->back_h = 32;
+        out->back_chr = out->layer[1].chr_base;
+        out->layer[1].present = 0;
+    }
+    memset(out->back_disc, 0, sizeof out->back_disc);
+    if (out->front == 2)   /* (all of a picture is seen, wherever its limits are) */
+        memset(out->area, 0, sizeof out->area);
+    out->front_once = out->map_id == 0x1A7 && out->camera_y < 128;   /* (the machine that hangs there) */
+    if (out->front_once) {   /* (what comes next lies below it on the map) */
+        static uint16_t top[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+        memcpy(top, out->layer[0].tiles, sizeof top);
+        for (int y = 32; y < 64; y++)
+            memcpy(&top[y * CT_SCENE_STRIDE], &top[24 * CT_SCENE_STRIDE], CT_SCENE_STRIDE * sizeof *top);
+        out->layer[0].tiles = top;
+    }
+    if (out->map_id == 0x1ED && out->layer[1].present) {   /* the great wave, as it comes up behind the shore */
+        out->back_tiles = out->layer[1].tiles;
+        out->back_w = 32;
+        out->back_h = 64;
+        out->back_chr = out->layer[1].chr_base;
+        out->back_x = u16at(w, 0x1D8B), out->back_y = u16at(w, 0x1D8D);
+        out->layer[1].present = 0;
+    }
+    if (out->map_id == 0x1AD && out->layer[1].present) {   /* the peak under the black sun: the sky is a picture with its own place */
+        out->back_tiles = out->layer[1].tiles;
+        out->back_w = 32;
+        out->back_h = 64;
+        static char flat[sizeof shapes[0]];   /* (seen from the front: a picture) */
+        memset(flat, '_', sizeof flat);
+        out->back_disc[0] = 124, out->back_disc[1] = 6, out->back_disc[2] = 40;
+        out->back_x = u16at(w, 0x1D8B), out->back_y = u16at(w, 0x1D8D);
+        out->layer[0].shapes = flat;
         out->back_chr = out->layer[1].chr_base;
         out->layer[1].present = 0;
     }

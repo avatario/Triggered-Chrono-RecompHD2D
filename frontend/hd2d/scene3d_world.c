@@ -145,10 +145,14 @@ typedef struct {
 
 /* The cell as the console composites it: the front layer over the back
    one, color 0 of both the backdrop. */
+static struct { uint32_t of; feat f; } known[4096];   /* (the same pair of tiles comes again and again; cleared with each map) */
 static feat features(const ct_scene *s, int x, int y)
 {
     const ct_scene_layer *F = layer_of(s, 0), *B = layer_of(s, 1);
     uint16_t ef = F ? entry(F, x, y) : 0, eb = B ? entry(B, x, y) : 0;
+    uint32_t of = ((uint32_t)ef << 16 | eb) + 1, at = (of * 2654435761u) >> 20;
+    if (of && known[at].of == of)
+        return known[at].f;
     feat f = {0};
     int nblue = 0;
     for (int py = 0; py < 8; py++)
@@ -172,6 +176,8 @@ static feat features(const ct_scene *s, int x, int y)
     f.b /= 64.0f;
     f.lum = 0.3f * f.r + 0.6f * f.g + 0.1f * f.b;
     f.blue = (float)nblue / 64.0f;
+    known[at].of = of;
+    known[at].f = f;
     return f;
 }
 
@@ -217,8 +223,13 @@ static void spread(float f[WS][WS], int r)
         for (int y = 0; y < gh; y++)
             for (int x = 0; x < gw; x++) {
                 float sum = 0;
-                for (int k = -r; k <= r; k++)
-                    sum += pass & 1 ? f[cell_y(y + k)][x] : f[y][cell_x(x + k)];
+                if (pass & 1) {
+                    for (int k = -r; k <= r; k++)
+                        sum += f[y + k >= 0 && y + k < gh ? y + k : cell_y(y + k)][x];
+                } else {
+                    for (int k = -r; k <= r; k++)
+                        sum += f[y][x + k >= 0 && x + k < gw ? x + k : cell_x(x + k)];
+                }
                 t[y][x] = sum / (float)(2 * r + 1);
             }
         memcpy(f, t, sizeof t);
@@ -270,6 +281,31 @@ int s3d_world_vent(int k, const float near_[3], float at[3], float *size)
     return 1;
 }
 
+/* A distance field's cheapest way in from the eight cells about each. */
+static void nearer(float d[WS][WS], int passes)
+{
+    for (int pass = 0; pass < passes; pass++) {
+        int changed = 0;
+        for (int y = 0; y < gh; y++) {
+            int yn = y > 0 ? y - 1 : gwrap ? gh - 1 : y, ys = y + 1 < gh ? y + 1 : gwrap ? 0 : y;
+            const float *n = d[yn], *s = d[ys];
+            float *o = d[y];
+            for (int x = 0; x < gw; x++) {
+                if (o[x] <= 0)
+                    continue;
+                int w = x > 0 ? x - 1 : gwrap ? gw - 1 : x, e = x + 1 < gw ? x + 1 : gwrap ? 0 : x;
+                float a = n[x] < s[x] ? n[x] : s[x], b = n[w] < n[e] ? n[w] : n[e], c = s[w] < s[e] ? s[w] : s[e];
+                a = o[w] < a ? o[w] : a, a = o[e] < a ? o[e] : a;
+                b = (c < b ? c : b) + 11.3f, a += 8.0f;
+                a = b < a ? b : a;
+                if (a < o[x])
+                    o[x] = a, changed = 1;
+            }
+        }
+        if (!changed)
+            return;
+    }
+}
 static void find_shores(void)
 {
     spread(cold_, 4);
@@ -277,29 +313,40 @@ static void find_shores(void)
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
             d[y][x] = wcls[y][x] != S3D_W_WATER ? 0.0f : beach[y][x] ? 3.0f : 40.0f;
-    for (int pass = 0; pass < 5; pass++)
-        for (int y = 0; y < gh; y++)
-            for (int x = 0; x < gw; x++)
-                for (int k = 0; k < 9; k++) {
-                    int nx = x + k % 3 - 1, ny = y + k / 3 - 1;
-                    if (!gwrap && (nx < 0 || ny < 0 || nx >= gw || ny >= gh))
+    nearer(d, 5);
+    /* (how blue the water is within three cells: along the rows, then down) */
+    static float rb[WS][WS];
+    static uint16_t rn[WS][WS];
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            float b = 0;
+            int n = 0;
+            for (int k = -3; k <= 3; k++) {
+                int u = x + k;
+                if (u < 0 || u >= gw) {
+                    if (!gwrap)
                         continue;
-                    float v = d[cell_y(ny)][cell_x(nx)] + (k & 1 ? 8.0f : k == 4 ? 0.0f : 11.3f);
-                    d[y][x] = v < d[y][x] ? v : d[y][x];
+                    u = cell_x(u);
                 }
+                if (wcls[y][u] == S3D_W_WATER)
+                    b += sea_blue[y][u], n++;
+            }
+            rb[y][x] = b, rn[y][x] = (uint16_t)n;
+        }
     memset(shore_map, 0, sizeof shore_map);
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
         {
             float blue = 0;
             int n = 0;
-            for (int k = 0; k < 49; k++) {
-                int nx = x + k % 7 - 3, ny = y + k / 7 - 3;
-                if (!gwrap && (nx < 0 || ny < 0 || nx >= gw || ny >= gh))
-                    continue;
-                nx = cell_x(nx), ny = cell_y(ny);
-                if (wcls[ny][nx] == S3D_W_WATER)
-                    blue += sea_blue[ny][nx], n++;
+            for (int k = -3; k <= 3; k++) {
+                int v = y + k;
+                if (v < 0 || v >= gh) {
+                    if (!gwrap)
+                        continue;
+                    v = cell_y(v);
+                }
+                blue += rb[v][x], n += rn[v][x];
             }
             blue = n ? (blue / (float)n - 0.045f) / 0.06f : 0;
             blue = blue < 0 ? 0 : blue > 1 ? 1 : blue;
@@ -417,6 +464,11 @@ static void find_vents(void)
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
             near_[y][x] = red_[y][x];
+    int any = 0;
+    for (int y = 0; y < gh && !any; y++)
+        any = memchr(red_[y], 1, (size_t)gw) != NULL;
+    if (!any)   /* (shore_map's other channel is 0 then) */
+        return;
     spread(near_, 1);
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
@@ -426,13 +478,7 @@ static void find_vents(void)
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
             d[y][x] = red_[y][x] ? 48.0f : 0.0f;
-    for (int pass = 0; pass < 7; pass++)
-        for (int y = 0; y < gh; y++)
-            for (int x = 0; x < gw; x++)
-                for (int k = 0; k < 9 && d[y][x] > 0; k++) {
-                    float v = d[cell_y(y + k / 3 - 1)][cell_x(x + k % 3 - 1)] + (k & 1 ? 8.0f : k == 4 ? 0.0f : 11.3f);
-                    d[y][x] = v < d[y][x] ? v : d[y][x];
-                }
+    nearer(d, 7);
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++) {
             int by_ = red_[y][x];
@@ -1052,6 +1098,20 @@ static void find_marks(const ct_scene *s)
         }
 }
 
+/* The first world of a session would wait for all this memory to be handed
+   over, a page at a time: asked for before anything is to be seen. */
+void s3d_world_warm(void)
+{
+    memset(dome, 0, sizeof dome);
+    memset(over, 0, sizeof over);
+    memset(pkind, 0, sizeof pkind);
+    memset(proof, 0, sizeof proof);
+    memset(pown, 0, sizeof pown);
+    memset(lean, 0, sizeof lean);
+    memset(ph, 0, sizeof ph);
+    memset(col, 0, sizeof col);
+    memset(list, 0, sizeof list);
+}
 int s3d_build_world(const ct_scene *s, s3d_mesh *m)
 {
     s3d_find_forget();
@@ -1061,6 +1121,7 @@ int s3d_build_world(const ct_scene *s, s3d_mesh *m)
         gw = gh = 0;
         return 0;
     }
+    memset(known, 0, sizeof known);
     gw = s->map_w;
     gh = s->map_h;
     gwrap = s->wrap != 0;

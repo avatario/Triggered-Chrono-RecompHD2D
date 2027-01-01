@@ -358,6 +358,8 @@ typedef struct {
     uint16_t back_w, back_h;      /* tiles */
     uint16_t back_chr;
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
+    uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
+    int16_t back_disc[3];         /* a black sun before it: its middle on the screen and its radius, px (0: none) */
     uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
                                      that stands still (a machine coming down): layer[0] isn't
                                      present, the console's picture of it goes on top */
@@ -395,7 +397,10 @@ typedef struct {
     struct { uint8_t kind, who; int16_t x, y, x2, y2; } effect[8];   /* who: index in object[], 0xFF: nobody */
     uint8_t rocky;           /* how much its ground and walls are bare rock, 0-255 */
     uint8_t metal, rust;     /* how much they are metal, and how far that has rusted, 0-255 */
+    uint8_t shore;       /* the ground goes on past its sides and its foot, whatever hangs behind it */
     uint8_t ends_here;   /* what stands at its top edge is there once: the ground isn't drawn on past it */
+    const uint8_t *own_set;  /* in a fight: for each character of a sprite the color set it is
+                                otherwise seen in, + 1 (0: not known); NULL: a flash is as it is */
     uint8_t sets_swapped;   /* in a fight, just now: the enemies have the sprite colors light is mixed into (4-7) */
     uint8_t painted_foe;    /* who they fight is the place's own picture, its sprites pieces of it: no line round them */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */

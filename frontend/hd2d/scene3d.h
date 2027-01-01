@@ -303,6 +303,7 @@ int s3d_height_at(int x, int z);
    its pixels look like (docs/HD2D.md, "The world map"). Floor quads
    first (m->ni_floor), then the raised ones. Rebuild when the scene's
    map_generation changes. Returns the number of quads, or -1. */
+void s3d_world_warm(void);   /* before the first of them, where nobody waits */
 int s3d_build_world(const ct_scene *s, s3d_mesh *m);
 const uint8_t *s3d_world_shores(void);   /* its cells, 256 x 256, RGBA: how near the shore,
                                            how lively the water is, how frozen it is there, how near fire */

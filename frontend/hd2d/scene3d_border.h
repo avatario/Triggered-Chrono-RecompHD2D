@@ -271,6 +271,9 @@ static void emit_foot(build_ctx *c)
     enum { OUT = 16, BACK = 5 };
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
+    for (int on = 0; s->shore && y1 > 2 * BACK && !on; y1 -= !on)   /* (only so much of it is painted) */
+        for (int x = 0; x < W; x++)
+            on += layer_of(s, 0) && coverage(s, 0, x, y1 - 1) > 20;
     if (!have_terrain || s->mode != CT_SCENE_FIELD || s->vista || s->front || s->mood == CT_MOOD_CAVE || y1 < 2 * BACK || (!s->back_tiles && y1 < H - 4))
         return;
     foot_row = 8 * y1;

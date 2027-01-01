@@ -211,6 +211,9 @@ static void log_ppu_write(uint16_t reg, uint8_t v)
 static long profile_from;
 static long max_stack_allowed = -1;
 static long poke_frame = -1;
+/* port: --set-wram F:ADDR=V, as many as needed: a byte written at a frame's start */
+static struct { long frame; uint32_t addr; uint8_t val; } set_wram[64];
+static int n_set_wram;
 static uint32_t poke_addr;
 static uint8_t poke_val;
 static unsigned force_pc, force_addr, force_val;   /* port: --force-wram16 */
@@ -573,6 +576,9 @@ static void on_frame(long f)
 {
     if (profile_from && f + 1 == profile_from)
         sched_profile_clear();   /* the edge where frame F starts */
+    for (int k = 0; k < n_set_wram; k++)
+        if (f == set_wram[k].frame)
+            bus_wram()[set_wram[k].addr] = set_wram[k].val;
     if (f == poke_frame)
         bus_wram()[poke_addr] ^= poke_val;
     for (int k = 0; k < n_expect_wram; k++)
@@ -890,6 +896,16 @@ int main(int argc, char **argv)
             }
             poke_addr = a;
             poke_val = (uint8_t)v;
+        } else if (!strcmp(argv[k], "--set-wram") && k + 1 < argc) {
+            unsigned a, v;
+            long f;
+            if (n_set_wram >= 64 || sscanf(argv[++k], "%ld:%x=%x", &f, &a, &v) != 3 || f < 1 || a > 0x1FFFF || v > 0xFF) {
+                fprintf(stderr, "ct_boot: bad --set-wram %s\n", argv[k]);
+                return 2;
+            }
+            set_wram[n_set_wram].frame = f;
+            set_wram[n_set_wram].addr = a;
+            set_wram[n_set_wram++].val = (uint8_t)v;
         } else if (!strcmp(argv[k], "--force-wram16") && k + 1 < argc) {
             /* port: PC:ADDR=VALUE, hex: at every entry of PC, write the word
                there (a research aid: load any map, tools/map_scan.sh) */
@@ -905,7 +921,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "usage: ct_boot [--frames N] [--dump DIR] [--shot-every N DIR] [--thumbs FILE] [--resync REF LAG OUT] [--needed-hw FILE] "
                             "[--min-nmis K] [--require-render] [--wav FILE] [--audio-interp gaussian|cubic|sinc] [--music-pack DIR] [--music-log] "
                             "[--require-audio] [--input F1-F2:BUTTONS] [--script FILE] "
-                            "[--expect-pc ADDR] [--expect-wram F:ADDR=V] [--poke-wram F:ADDR^M] [--force-wram16 PC:ADDR=V] [--log-ppu LO:HI[@F] FILE] [--hash-log FILE] [--ref-log FILE] [--wram FILE] [--vram FILE] [--aram FILE] [--scene FILE] [--profile N[@F]] [--min-native P] [--max-stack N] [--watch A[:N]] [--at ADDR] [--log-entry ADDR[:MEM]] [--snap-at ADDR[@F] DIR] [--wram-entries FILE] [--overlay-strict|--overlay-fallback] [--first-exec FILE] [--trace LO:HI[@N] FILE] [--ref-quirk NAME] [--interp-only] [--module FILE] [--behind] [--coop] [--coop-chars L] [--coop-chars3 L] [--coop-split] [--always-run] [--log-rumble FILE] [--rumble-sound] [--shot F:PATH] [--prov] [--save-state F:PATH] [--load-state PATH] [--state-roundtrip N]\n");
+                            "[--expect-pc ADDR] [--expect-wram F:ADDR=V] [--poke-wram F:ADDR^M] [--set-wram F:ADDR=V] [--force-wram16 PC:ADDR=V] [--log-ppu LO:HI[@F] FILE] [--hash-log FILE] [--ref-log FILE] [--wram FILE] [--vram FILE] [--aram FILE] [--scene FILE] [--profile N[@F]] [--min-native P] [--max-stack N] [--watch A[:N]] [--at ADDR] [--log-entry ADDR[:MEM]] [--snap-at ADDR[@F] DIR] [--wram-entries FILE] [--overlay-strict|--overlay-fallback] [--first-exec FILE] [--trace LO:HI[@N] FILE] [--ref-quirk NAME] [--interp-only] [--module FILE] [--behind] [--coop] [--coop-chars L] [--coop-chars3 L] [--coop-split] [--always-run] [--log-rumble FILE] [--rumble-sound] [--shot F:PATH] [--prov] [--save-state F:PATH] [--load-state PATH] [--state-roundtrip N]\n");
             return 2;
         }
     }

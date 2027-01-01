@@ -817,6 +817,8 @@ static void find_backdrop(ct_scene *sc)
         at[0] = last[0], at[1] = last[1];
     }
     sc->back_still = !moved;
+    if (at[0] < 0 && !most)   /* (only seen through another layer: as the game says) */
+        return;
     sc->back_x = last[0];
     sc->back_y = last[1];
 }
@@ -835,8 +837,9 @@ static int scene_shown(const ct_scene *sc)
     }
     /* Nothing at all on the screen (every layer off): a black picture. */
     int drawn = !q;
+    const uint8_t *px = sched_frame();
     for (int k = 0; q && k < SCHED_WIDTH * SCHED_HEIGHT && !drawn; k += 37)
-        drawn = q[k].flags != 0;
+        drawn = q[k].flags != 0 || (q[k].layer & 8 && px && px[4 * k] + px[4 * k + 1] + px[4 * k + 2] > 24);   /* (all of it may come from the other screen) */
     if (!drawn)
         return 0;
     if (sc->mode != CT_SCENE_FIELD) {
@@ -867,6 +870,27 @@ static int scene_shown(const ct_scene *sc)
     /* (Or near enough, where nothing is being loaded any more.) */
     seen = n < 20 ? still > 1 : same * 5 >= n * 4 || (still > 12 && same * 3 >= n);
     return seen;
+}
+
+/* In a place that is one painted picture: sprites the game keeps under it,
+   none of which shows, are moved off the screen. */
+static void park_hidden(ct_scene *sc)
+{
+    static uint16_t oam[0x110];
+    const sched_prov_px *q = sched_prov();
+    if (!sc->front || sc->battle || !q || !sc->oam)
+        return;
+    uint8_t seen[128] = {0};
+    int n = 0;
+    for (int k = 0; k < SCHED_WIDTH * SCHED_HEIGHT; k++)
+        if (q[k].flags & SCHED_PROV_OBJ)
+            seen[q[k].index & 127] = 1;
+    memcpy(oam, sc->oam, sizeof oam);
+    for (int e = 0; e < 128; e++)
+        if (!seen[e] && (oam[2 * e + 1] >> 12 & 3) < 2 && oam[2 * e] >> 8 < 224)
+            oam[2 * e] = (uint16_t)((oam[2 * e] & 0xFF) | 0xF000), n++;
+    if (n)
+        sc->oam = oam;
 }
 
 /* port: the scene the 3D diorama look draws (module.h), captured once per
@@ -917,7 +941,7 @@ static const ct_scene *scene_capture_now(void)
         if (sc.mode == CT_SCENE_FIELD && at - fight_at < 45 && fight_at != at)
             sc.back_x = fight_back[0], sc.back_y = fight_back[1], backdrop_sure = 1, n_flat_px = 0;
         else if (sc.mode == CT_SCENE_FIELD)
-            find_flat_sprites(&sc), find_backdrop(&sc), fight_back[0] = sc.back_x, fight_back[1] = sc.back_y;
+            park_hidden(&sc), find_flat_sprites(&sc), find_backdrop(&sc), fight_back[0] = sc.back_x, fight_back[1] = sc.back_y;
         else
             n_flat_px = 0;
     }

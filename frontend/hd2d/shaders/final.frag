@@ -214,12 +214,15 @@ vec3 shade(vec2 fc)
         fg = mix(fg, texture(uFgDof, uv), fgBlur);
     c = bg * (1.0 - fg.a) + fg.rgb;
     }
+    if (uSideW > 0.0 && mat.b < 0.06)   // (what is behind it all goes on past the sides: one color there and here)
+        c = texture(uOrig, uv).bgr;
     c += uGrade.x * (texture(uBloomA, uv).rgb * 0.6 + texture(uBloomB, uv).rgb * 0.8);
     c = grade(c, whole);
     c += (hash(fc + fract(uTime) * 61.0) - 0.5) * uGrade2.x;
     return clamp(c, 0.0, 1.0);
 }
 
+uniform vec2 uWhite;   // the whole picture goes white: how far, how bright
 void main()
 {
     vec2 fc = vec2(gl_FragCoord.x, uFlip == 1 ? uOut.y - gl_FragCoord.y : gl_FragCoord.y);
@@ -229,6 +232,7 @@ void main()
         float x = fc.x / uOut.x;
         c *= step(r.x, x) * step(x, r.y);
     }
+    c = mix(c, vec3(uWhite.y), uWhite.x);
     if (uPage.x > 0.0) {
         vec2 q = fc / uOut;
         vec3 far = mix(vec3(0.050, 0.075, 0.130), vec3(0.012, 0.016, 0.034), smoothstep(0.0, 1.0, q.y));

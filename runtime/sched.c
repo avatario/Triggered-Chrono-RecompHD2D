@@ -634,7 +634,7 @@ static void start_line(void)
             }
             if (ppu->forcedBlank || mode7_lines <= 16)
                 painted = 0;
-            else if (lit[0] > 30 || lit[1] > 30)
+            else if (lit[0] > 8 || lit[1] > 8)
                 painted = 1;
         }
         present_sides_valid = ppu_side_px && mode7_lines > 16 && painted;

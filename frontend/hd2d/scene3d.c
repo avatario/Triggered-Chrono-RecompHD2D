@@ -1253,6 +1253,8 @@ static int covers_on;
 static int coverage(const ct_scene *s, int l, int x, int y)
 {
     const ct_scene_layer *L = layer_of(s, l);
+    if (!L)   /* (some places have one only) */
+        return 0;
     uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
     if (covers_on && covers[l][e & 0x3FF])
         return covers[l][e & 0x3FF] - 1;
@@ -2010,12 +2012,15 @@ int s3d_content(const ct_scene *s, int box[4], int side[2])
         int x = k ? c : a, m = 0, sea = 0;
         if (x != (k ? x1 - 1 : x0))
             continue;
-        for (int y = b; y <= d; y++) {
+        int from = b;   /* (over a shore is only what hangs behind it) */
+        while (s->shore && from < b + (d - b) / 2 && lit[from][x] != 2)
+            from++;
+        for (int y = from; y <= d; y++) {
             m += lit[y][x] == 2;
             sea += s3d_is_water(8 * x + 4, 8 * y + 4) != 0;
         }
         /* (a sea goes on, whatever dark there is in the sky over it) */
-        if (m * 100 >= (5 * sea > 2 * (d - b) ? 70 : 90) * (d - b + 1))
+        if (m * 100 >= (5 * sea > 2 * (d - b) ? 70 : s->shore ? 80 : 90) * (d - from + 1))
             side[k] = k ? 8 * x + 8 : 8 * x;
     }
     return 1;
@@ -2041,10 +2046,10 @@ int s3d_again(const ct_scene *s, const int box[4], const int side[2], int low)
     int H = 2 * s->map_h, y0 = s->area[2] > 0 ? s->area[1] / 8 : 0, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
     int a = box[0] / 8, c = box[2] / 8, b = box[1] / 8, d = box[3] / 8, n = c - a, best = 0;
     int edge = low ? d - 1 : b, to = low ? -1 : 1;   /* the row at the edge; into the place */
-    if (s->mode != CT_SCENE_FIELD || s->vista || s->front || s->back_tiles || n < 24 || (side[0] < 0 && side[1] < 0))
+    if (s->mode != CT_SCENE_FIELD || s->vista || s->front || (s->back_tiles && !(s->shore && low)) || n < 24 || (side[0] < 0 && side[1] < 0))
         return 0;
     /* (the console shows two rows less than the map it looks at) */
-    if (low ? d < y1 - 4 || have_terrain : b != y0 || (wood_top && !have_terrain) || s->ends_here)
+    if (low ? (d < y1 - 4 && !s->shore) || have_terrain : b != y0 || (wood_top && !have_terrain) || s->ends_here)
         return 0;
     static float first[CT_SCENE_STRIDE][4];
     int there = 0;
@@ -2563,6 +2568,13 @@ static void build_shaped(build_ctx *c)
     int W = 2 * s->map_w, H = 2 * s->map_h;
     static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
     place_shapes(c);
+    for (int l = 0; l < 2; l++)
+        if (!layer_of(s, l)) {   /* (a place may have one layer only) */
+            memset(spots[l], 0, sizeof spots[l]);
+            memset(posts[l], 0, sizeof posts[l]);
+            memset(leaves[l], 0, sizeof leaves[l]);
+            memset(rails[l], 0, sizeof rails[l]);
+        }
     find_levels(c);
     find_tents(c->s);
     find_windows(c->s);
@@ -2579,7 +2591,7 @@ static void build_shaped(build_ctx *c)
     int void_l = -1;
     uint16_t void_ink;
     if (!have_terrain && !s->sky && s3d_void_color(s, &void_ink))
-        void_l = layer_of(s, 0) && !tile_empty(s, layer_of(s, 0), layer_of(s, 0)->tiles[0]) ? 0 : 1;
+        void_l = layer_of(s, 0) && !tile_empty(s, layer_of(s, 0), layer_of(s, 0)->tiles[0]) ? 0 : layer_of(s, 1) ? 1 : -1;
     int dark_l = -1, dark_at = 0;   /* a tile of the dark itself */
     for (int i = 0; have_terrain && dark_l < 0 && i < W * H; i++)
         for (int l = 0; ter_void[i / W][i % W] && dark_l < 0 && l < 2; l++)
@@ -3027,7 +3039,10 @@ static void emit_piece(const ct_scene *s, s3d_mesh *m, int e, float foot_z, floa
     int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8;
     uint32_t base = s->obj_chr[(w1 >> 8) & 1], pal = (w1 >> 9) & 7;
     int hit = hit_set && pal == 4;
-    pal = hit ? hit_set - 1 : pal;
+    /* (Someone made of several figures: each piece knows its own colors.) */
+    int own = s->battle && pal == 4 && s->own_set ? s->own_set[w1 & 0x1FF] : 0;
+    pal = own ? (uint32_t)own - 1 : hit ? hit_set - 1 : pal;
+    hit |= own > 0;
     /* Lower OAM entries draw in front: a hair toward the camera. */
     float push = (float)(127 - e) * 0.004f;
     for (int ty = 0; ty < n; ty++)
@@ -3605,6 +3620,13 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         lift = steady_lift(s, k, lift) - (float)o->z;
         if (lift < 0)
             lift = 0;
+        /* (Who leaps at a foe that is raised so goes up with it.) */
+        static float raised[CT_SCENE_MAX_OBJECTS];
+        raised[k] = s->battle ? lift : 0;
+        for (int j = 3; s->battle && k < 3 && bottom < foot_sy - 4 && j < 11 && j < s->n_objects; j++)
+            if (first[j] < 128 && first[k] < 128 && raised[j] > lift && box[j][0] < box[k][2] && box[j][2] > box[k][0] &&
+                box[j][1] < box[k][3] && box[j][3] > box[k][1])
+                lift = raised[j];
         int v0 = m->nv;
         /* Standing in a raised cell: the console drew it over the wall
            there if its priority beats the wall's tiles (always for

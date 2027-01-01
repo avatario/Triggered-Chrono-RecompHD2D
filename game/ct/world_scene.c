@@ -545,6 +545,10 @@ int ct_world_scene(ct_scene *out)
         cap[e] = ey[e] >= CAPTION_Y && (out->oam[2 * e + 1] & 0x1FF) >= 0x180;
         vis[e] = ey[e] < 224 && ex[e] > -16 && !(out->sprite_off[e / 32] >> (e % 32) & 1);   /* all pieces 16 x 16 here (OBSEL $60) */
     }
+    for (int e = 0; e < 128; e++)   /* (nor is the lower half of something that reaches down there) */
+        for (int k = 0; k < 128 && cap[e]; k++)
+            if (vis[k] && !cap[k] && ex[k] == ex[e] && ey[k] == ey[e] - 16 && !((out->oam[2 * k + 1] ^ out->oam[2 * e + 1]) & 0x0E00))
+                cap[e] = 0;
     /* In the air: the flat shadows are out, and mark the places below. */
     static float lift;
     int shade[CT_SCENE_MAX_FLYERS], n_shade = 0;

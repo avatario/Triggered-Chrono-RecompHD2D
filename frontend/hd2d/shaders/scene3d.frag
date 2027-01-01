@@ -286,11 +286,13 @@ uniform vec3 uCam;               // the game's camera: map px at the screen's to
 uniform vec4 uFog;               // rgb, amount
 uniform vec4 uDepth;             // focus distance, depth range, brightness, shadow amount
 uniform sampler2D uMath;         // what the console's color math adds to a fight's picture (0.5: nothing)
+uniform vec4 uKeep;              // all of the place at once: what is left of each color, whether
 uniform float uMathAmt, uFight, uMathFoot, uSwapped;   // uSwapped: 1: enemies take it as the place does, 2: they are a part of it
 uniform sampler2D uRooms;        // how much of each tile's room shows (s3d_rooms)
 uniform vec4 uFire;              // the world map: where fire breaks out of it, and how strong it is
 uniform float uStage;            // 1: the place is a picture seen from the front
 uniform vec4 uArea;              // the place on its map, px: left, top, right (0: all of it), bottom
+uniform float uSolo;             // its front layer isn't repeated there
 uniform vec2 uSides;             // where it goes on mirrored, left and right (-1: nowhere)
 uniform vec4 uAround;            // the void's color, whether there are rooms
 #if !defined(MODEL)
@@ -1249,6 +1251,8 @@ void main()
         vec2 far = max(uArea.xy - q, q - uArea.zw);
         if (outside)
             far = vec2(0.0);
+        if (uSolo > 0.0 && vWorld.y > 0.03 && (vWorld.x < uSides.x || vWorld.x > uSides.y))
+            discard;
         if ((uSides.x >= 0.0 && q.x < uSides.x) || (uSides.y >= 0.0 && q.x > uSides.y))
             discard;
         far.x = uSides.x >= 0.0 && q.x < uSides.x + 16.0 ? 0.0 : uSides.y >= 0.0 && q.x > uSides.y - 16.0 ? 0.0 : far.x;
@@ -1304,6 +1308,8 @@ void main()
         }
         float there = 1.0;   // one picture, as large as the console's screen: not a second one beside it
         vec2 on = at - uOnce.xy;
+        if (((vTile >> 20u) & 7u) == 6u && vRound.y > 6.0 && on.y > 222.0)   // (ground past the map's foot: nobody drew that layer for it)
+            discard;
         if (mod(uOnce.z, 2.0) > 0.5)
             there *= smoothstep(-2.0, 14.0, on.x) * smoothstep(258.0, 242.0, on.x);
         if (uOnce.z > 1.5)
@@ -1839,6 +1845,7 @@ void main()
         else
             lit = max(lit * mix(1.0, f.a, uMathAmt) + max(m, vec3(0.0)), vec3(0.0));
         more = max(m.r, max(m.g, m.b));
+        lit *= obj ? 0.5 + 0.5 * uKeep.rgb : uKeep.rgb;
     }
     if ((vTile & (1u << 28)) != 0u)   // it gives light itself (S3D_SHINE)
         lit = obj && uFight > 0.0 ? pow(col, vec3(0.72)) : col;   // (a spell's dim parts too)
@@ -1872,7 +1879,7 @@ void main()
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
     bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
     vec3 none = uAround.rgb;
-    if (nothing && uMathAmt > 0.0 && uFight < 0.5)   // (but a beam of light is seen before it)
+    if (nothing && uMathAmt > 0.0 && uFight < 0.5 && uKeep.w < 0.5)   // (but a beam of light is seen before it)
         none += 0.55 * max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
     if (nothing && uFight > 1.5) {   // (a dome of light over the place, and over what is black of it)
         vec4 q = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));

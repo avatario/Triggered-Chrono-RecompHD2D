@@ -434,6 +434,7 @@ static float user_render_scale, user_sharpen = -1.0f, user_ao = -1.0f;
 static int user_ao_div;
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static void white_out(float out[2]);
 void hd2d_set_render_scale(float v) { user_render_scale = v > 0.0f ? clampf(v, 0.5f, 1.0f) : 0.0f; }
 float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
@@ -1655,6 +1656,9 @@ static void post(const settings *s, int px, int py, int pw, int ph, int ow, int 
     p_glUniform2f(U(pf, "uCurve"), threeD ? 1.50f - 0.20f * low_light : 0.0f, 0.34f - 0.17f * low_light);
     p_glUniform3f(U(pf, "uShadowTint"), 0.92f, 0.98f, 1.08f);
     p_glUniform3f(U(pf, "uHighTint"), 1.06f, 1.0f, 0.9f);
+    float white[2];
+    white_out(white);
+    p_glUniform2f(U(pf, "uWhite"), white[0], white[1]);
     p_glUniform1i(U(pf, "uFill"), fills && !threeD && px > 0 && aspect_mode == HD2D_ASPECT_WIDE);
     p_glUniform1i(U(pf, "uWiped"), threeD && wipe);   /* (the console's own picture has it in it) */
     if (threeD && wipe) {
@@ -1847,6 +1851,7 @@ static int s3d_init(void)
     free(pic);
     free(prep);
     g.s3.t_vram = make_tex(256, 128 + CT_SCENE_MAX_OBJECTS * PART_ROWS, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, GL_NEAREST);
+    s3d_world_warm();
     g.s3.t_cgram = make_tex(256, 1 + CT_SCENE_MAX_OBJECTS / 16, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     /* The world map's (units 6 and 7, bound for every 3D draw). */
     g.s3.t_world_nrm = make_tex(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
@@ -2197,11 +2202,34 @@ static GLuint math_tex;
 static uint8_t math_out[SCHED_WIDTH * SCHED_HEIGHT * 4];
 static int stays_x, stays_y;   /* the map's point at its corner */
 static int math_on;
+static float flash_add[3], flash_keep[4] = {1, 1, 1, 0};   /* all of the place at once: the light added, what is left of each color, whether */
 static float math_foot;   /* a beam from above: the picture row it comes down to (else 0) */
 static const uint8_t *math_shown;
 static const sched_ppu_state *math_st;
 static const sched_prov_px *math_px;
 static const sched_vmem *math_mem;
+/* A scene may end in white: every color of the palette goes there, until
+   nothing is left of the picture. How far it is, and how bright it is then
+   (it fades to black from there). No line, shadow or cloud stays behind. */
+static void white_out(float out[2])
+{
+    out[0] = 0, out[1] = 1;
+    if (!math_mem || !math_st)
+        return;
+    int n[32] = {0}, all = 0;
+    for (int c = 16; c < 256; c++)
+        if (c & 15) {
+            uint16_t v = math_mem->cgram[c];
+            int r = v & 31, g_ = v >> 5 & 31, b = v >> 10 & 31, least = r < g_ ? r : g_;
+            n[least < b ? least : b]++, all++;
+        }
+    int at = 0;
+    for (int sum = 0; at < 31 && (sum += n[at]) * 5 < all; at++)
+        ;
+    out[0] = clampf(((float)at - 15) / 14, 0, 1);
+    out[0] *= out[0];
+    out[1] = g.s3.scene ? (float)g.s3.scene->brightness / 15.0f : 1;
+}
 void hd2d_set_math(const uint8_t *shown, const sched_prov_px *px, const sched_vmem *mem)
 {
     math_shown = shown;
@@ -2236,6 +2264,16 @@ static void wash_update(const ct_scene *sc, const sched_ppu_state *st)
         wash[k] = n < 200 || fabsf(wash[k]) < 0.04f ? 0 : wash[k];
 }
 
+static void math_show(const ct_scene *sc)
+{
+    if (!math_tex)
+        math_tex = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+    bind_tex(9, math_tex);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SCHED_WIDTH, SCHED_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, math_out);
+    stays_x = (int)sc->camera_x, stays_y = (int)sc->camera_y;
+    math_on = 1;
+}
+
 static void math_update(const ct_scene *sc)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
@@ -2244,6 +2282,9 @@ static void math_update(const ct_scene *sc)
     static float d[H][W][4];   /* what is added, and the part of the place's own light that stays */
     math_on = 0;
     one_color = 0;
+    for (int k = 0; k < 3; k++)
+        flash_add[k] = 0, flash_keep[k] = 1;
+    flash_keep[3] = 0;
     static unsigned quiet_at;   /* the last frame that was in no fight */
     if (!sc->battle)
         quiet_at = g.frame;
@@ -2252,8 +2293,13 @@ static void math_update(const ct_scene *sc)
     /* (Out of a fight: a light laid over part of the place, one color inside
        a window's edges.) */
     int beam = !sc->battle;
-    if (beam && (sc->mode != CT_SCENE_FIELD || !math_st || math_st->sub_enabled || math_st->subtract_color || !(math_st->math_enabled & 3) ||
-                 sc->brightness < 4 || mix_mode || fog_mode))
+    static float usual[3];
+    static int map = -1;
+    if (beam && math_st && !(math_st->math_enabled & 3) && sc->brightness > 3 && map != (int)sc->map_id)
+        map = (int)sc->map_id, usual[0] = usual[1] = usual[2] = 0;
+    int over = beam && math_st && fog_mode == 3 && !fog_main && !fog_held && math_st->sub_enabled == 4;   /* over a light of the third layer */
+    if (beam && (sc->mode != CT_SCENE_FIELD || !math_st || (math_st->sub_enabled && !over) || !(math_st->math_enabled & 3) ||
+                 sc->brightness < 4 || mix_mode || (fog_mode && !over)))
         return;
     /* how bright the picture is: its pixels without math against their colors */
     double shown = 0, tile = 0;
@@ -2282,12 +2328,83 @@ static void math_update(const ct_scene *sc)
     if (some < 64)
         return;
     if (beam) {
-        int in = 0, all = 0;
-        for (int i = 0; i < W * H; i += 3)
-            if (math_px[i].flags && !(math_px[i].flags & SCHED_PROV_OBJ) && (math_px[i].layer & 7) < 2)
-                all++, in += math_px[i].layer >> 3 & 1;
-        if (in * 50 < all || in * 20 > all * 19)
+        /* (the whole place at once: a flash, a pulse of an alarm. What is always
+           there from the start is its mood, and the lights have made that already.) */
+        int in = 0, all = 0, every = 0;
+        float mean[3] = {0}, own[3] = {0};
+        for (int i = 0; i < W * H; i += 3) {
+            const sched_prov_px *q = &math_px[i];
+            if (!q->flags || q->flags & SCHED_PROV_OBJ || (q->layer & 7) > 1)
+                continue;
+            every++;
+            if (!(math_st->math_enabled >> (q->layer & 7) & 1))
+                continue;
+            all++;
+            if (!(q->layer & 8))
+                continue;
+            in++;
+            uint16_t c = math_mem->cgram[q->cidx];
+            for (int k = 0; k < 3; k++) {
+                float t = (float)(c >> (5 * k) & 31) / 31.0f;
+                mean[k] += (float)math_shown[i * 4 + 2 - k] / 17.0f / (float)sc->brightness - t;
+                own[k] += t;
+            }
+        }
+        if (in * 50 < all)
             return;
+        /* (Beside a light of the third layer, everywhere that one isn't: what
+           most of the place has added to it.) */
+        int beside = over && in * 10 > all * 6;
+        if (beside) {
+            static uint16_t n[3][64];
+            if (math_st->half_color || math_st->subtract_color)
+                return;
+            memset(n, 0, sizeof n);
+            for (int i = 0; i < W * H; i += 3) {
+                const sched_prov_px *q = &math_px[i];
+                if (!q->flags || q->flags & SCHED_PROV_OBJ || (q->layer & 7) > 1 || !(q->layer & 8))
+                    continue;
+                uint16_t c = math_mem->cgram[q->cidx];
+                for (int k = 0; k < 3; k++) {
+                    float d = ((float)math_shown[i * 4 + 2 - k] / 17.0f / (float)sc->brightness - (float)(c >> (5 * k) & 31) / 31.0f) * 31.0f;
+                    n[k][(int)clampf(d + 0.5f, 0, 63)]++;
+                }
+            }
+            for (int k = 0; k < 3; k++) {
+                int at = 0;
+                for (int sum = 0; at < 31 && (sum += n[k][at]) * 2 < in; at++)
+                    ;
+                mean[k] = (float)at / 31.0f * (float)in;
+            }
+        }
+        if (beside || in * 20 > all * 19 || math_st->subtract_color) {
+            if ((over && !beside) || (!beside && in * 20 <= all * 19))
+                return;
+            if (in * 20 < every * 17)   /* (one layer's own: the clouds under a ship) */
+                return;
+            float most = 0;
+            for (int k = 0; k < 3; k++) {
+                mean[k] /= (float)in;
+                usual[k] = map != (int)sc->map_id ? mean[k] : usual[k];
+                mean[k] -= usual[k];
+                most = fmaxf(most, fabsf(mean[k]));
+            }
+            map = (int)sc->map_id;
+            if (most < 0.01f)
+                return;
+            for (int k = 0; k < 3; k++) {
+                flash_add[k] = fmaxf(mean[k], 0);
+                flash_keep[k] = clampf(1 + mean[k] * (float)in / fmaxf(own[k], 1), 0.15f, 1);
+            }
+            flash_keep[3] = 1;
+            for (int i = 0; i < W * H; i++) {
+                for (int k = 0; k < 3; k++)
+                    out[i * 4 + k] = (uint8_t)(clampf(mean[k], -1, 1) * 127.0f + 128.0f);
+                out[i * 4 + 3] = 255;
+            }
+            math_show(sc);
+            return;
+        }
     }
     float lum = tile > 4000 ? (float)(shown / tile) : 1.0f;
     lum = lum > 0.93f ? 1.0f : lum < 0.05f ? 0.05f : lum;
@@ -2478,13 +2595,8 @@ static void math_update(const ct_scene *sc)
     for (int i = 0; i < W * H && haze < 0.99f; i++)
         for (int k = 0; k < 3; k++)
             out[i * 4 + k] = (uint8_t)(128.5f + haze * (float)(out[i * 4 + k] - 128));
-    if (!math_tex)
-        math_tex = make_tex(W, H, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
-    bind_tex(9, math_tex);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out);
-    stays_x = (int)sc->camera_x, stays_y = (int)sc->camera_y;
+    math_show(sc);
     s3d_hole = holes > 300;
-    math_on = 1;
 }
 
 /* A map's rooms (s3d_rooms): those the game has in its own picture show,
@@ -2780,7 +2892,7 @@ static void s3d_draw(int casters, int prog);
    blue night's: nothing warm, nothing plain), and their color. */
 static int clouds_below(const ct_scene *s, float *col)
 {
-    if (!s->back_tiles || !s->vram || !s->cgram)
+    if (!s->back_tiles || !s->vram || !s->cgram || s->front)
         return 0;
     float sum[3] = {0, 0, 0}, lo = 9, hi = 0;
     int n = 0;
@@ -3546,7 +3658,7 @@ static void void_color(uint16_t c, float out[3])
     }
     float keep = 0.12f + 0.88f * clampf((top - 0.10f) / 0.15f, 0, 1);
     for (int k = 0; k < 3; k++)
-        out[k] = mean + (out[k] - mean) * keep;
+        out[k] = (mean + (out[k] - mean) * keep) * flash_keep[k] + 0.5f * flash_add[k];
 }
 
 #include "hd2d_sunlight.h"
@@ -3590,6 +3702,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform4f(U(P, "uFire"), fire[0], fire[1], fire[2], fire[3]);
     p_glUniform1f(U(P, "uStage"), sc->front == 1 ? 1.0f : 0.0f);
     p_glUniform2f(U(P, "uSides"), (float)beyond[0], (float)beyond[1]);
+    p_glUniform1f(U(P, "uSolo"), sc->front_once ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uLava"), sc->lava ? clampf(a * g.s3.lava, 0, 1) : 0.0f);
     p_glUniform1i(U(P, "uWins"), n);
     for (int k = 0; k < n; k++) {
@@ -3612,6 +3725,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     bind_tex(9, math_tex ? math_tex : g.t_mat);
     p_glUniform1f(U(P, "uMathAmt"), math_tex && math_on ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uMathFoot"), math_foot);
+    p_glUniform4f(U(P, "uKeep"), flash_keep[0], flash_keep[1], flash_keep[2], flash_keep[3]);
     p_glUniform1f(U(P, "uFight"), sc->battle ? sheet_on ? 2.0f : 1.0f : 0.0f);
     p_glUniform1f(U(P, "uSwapped"), !sc->battle ? 0.0f : sc->painted_foe ? sc->sets_swapped ? 3.0f : 2.0f : sc->sets_swapped ? 1.0f : 0.0f);
     int lit = world ? 0 : n_lit;
@@ -4059,6 +4173,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             int moved = (sc->camera_x ^ cam[0]) >> 5 || (sc->camera_y ^ cam[1]) >> 5;
             if (fresh || moved || gen != sc->map_generation || !seen || (seen < 40 && ++seen % 8 == 0)) {   /* (its colors may come late) */
                 int ok = s3d_content(sc, box, side);
+                if (ok && sc->front == 2 && !sc->ends_here) {   /* (a picture is never narrower than the console's) */
+                    box[0] = sc->camera_x < box[0] ? sc->camera_x : box[0];
+                    box[2] = sc->camera_x + 256 > box[2] ? sc->camera_x + 256 : box[2];
+                }
                 up_ = ok ? s3d_again(sc, box, side, 0) : 0;
                 down_ = ok ? s3d_again(sc, box, side, 1) : 0;
                 if (g.s3.camlog)
@@ -4094,7 +4212,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 beyond[0] = s3d_wood_side(0) ? -1 : side[0], beyond[1] = s3d_wood_side(1) ? -1 : side[1];
                 if (sc->front == 2) {   /* a picture: as the console frames it, on past its sides */
                     to = 1;
-                    beyond[0] = box[0], beyond[1] = box[2];
+                    if (!sc->ends_here)
+                        beyond[0] = box[0], beyond[1] = box[2];
                 }
                 if (box[0] > x0) x0 = box[0], m_left = 0;
                 if (box[1] > z0) z0 = box[1], m_top = 0;
@@ -4140,6 +4259,30 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 for (float up = 0; up < all && foot - cz < 224; up += 1) {
                     float dz = foot - at[2];
                     if (0.5f - 0.5f * (tall_ * st - dz * ct) / ((dist - tall_ * ct - dz * st) * t) > 0.10f)
+                        break;
+                    at[2] -= 1;
+                }
+            }
+            /* (so has anyone larger the console shows from head to foot, as far
+               as the leader stays in it too) */
+            for (int k = 0; k < sc->n_objects && !sc->battle && sc->oam && !sc->front; k++) {
+                const ct_scene_object *o = &sc->object[k];
+                int head = 999;
+                for (int i = 0; i < sc->n_objects && o->n_pieces; i++) {   /* (one figure can be several) */
+                    const ct_scene_object *p = &sc->object[i];
+                    for (int j = 0; abs(p->x - o->x) <= 32 && o->y - p->y >= 0 && o->y - p->y <= 34 && j < p->n_pieces; j++) {
+                        int y = sc->oam[2 * (p->piece[j] & 127)] >> 8;
+                        head = y < head ? y : head;
+                    }
+                }
+                float foot = (float)o->y - cz, tall_ = fminf(foot - (float)head, 120);
+                if (head < 4 || head > 200 || tall_ < 56 || foot > 216 || o->x < sc->camera_x || o->x > sc->camera_x + 256)
+                    continue;
+                float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), low = (float)(lead < sc->n_objects ? sc->object[lead].y : o->y);
+                tall_ *= clampf(1 / st, 1, 1.4f);
+                for (float up = 0; up < 120; up += 1) {
+                    float dz = (float)o->y - at[2], dl = low - at[2];
+                    if (0.5f - 0.5f * (tall_ * st - dz * ct) / ((dist - tall_ * ct - dz * st) * t) > 0.04f || 0.5f + 0.5f * dl * ct / ((dist - dl * st) * t) > 0.84f)
                         break;
                     at[2] -= 1;
                 }
@@ -4397,6 +4540,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uAt"), (float)sc->back_x, (float)sc->back_y, (float)ui_x * k, (float)ui_w * k);
         p_glUniform1f(U(P, "uBright"), bright);
         p_glUniform1i(U(P, "uStill"), sc->back_still);
+        p_glUniform4f(U(P, "uDisc"), sc->back_disc[0], sc->back_disc[1], sc->back_disc[2], (float)(g.frame % 360000u) / 60.0f);
         int math = math_tex && math_on;
         bind_tex(9, math_tex ? math_tex : g.t_mat);
         p_glUniform1i(U(P, "uMath"), 9);
