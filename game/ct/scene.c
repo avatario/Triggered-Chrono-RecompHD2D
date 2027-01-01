@@ -175,6 +175,30 @@ static uint8_t mood_of(int tileset)
     return tileset < 64 ? moods[tileset] : CT_MOOD_PLAIN;
 }
 
+/* Who else lives there, by tileset (module.h: pictures only). */
+static uint32_t life_of(int tileset)
+{
+    static const uint32_t life[64] = {
+        [0x00] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS, [0x01] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS | CT_LIFE_BUTTERFLIES,
+        [0x02] = CT_LIFE_DUST, [0x05] = CT_LIFE_DUST, [0x32] = CT_LIFE_DUST,
+        [0x03] = CT_LIFE_FIREFLIES | CT_LIFE_LEAVES,
+        [0x04] = CT_LIFE_DUST | CT_LIFE_SPIDERS, [0x24] = CT_LIFE_DUST | CT_LIFE_SPIDERS,
+        [0x09] = CT_LIFE_DUST | CT_LIFE_CRAWLERS,
+        [0x0B] = CT_LIFE_SPIDERS | CT_LIFE_BATS | CT_LIFE_MICE,
+        [0x0C] = CT_LIFE_BATS | CT_LIFE_DRIPS | CT_LIFE_CRAWLERS,
+        [0x0D] = CT_LIFE_FLOCKS,
+        [0x0E] = CT_LIFE_BUTTERFLIES | CT_LIFE_LEAVES | CT_LIFE_PTEROS | CT_LIFE_FISH,
+        [0x0F] = CT_LIFE_ASH | CT_LIFE_BATS,
+        [0x13] = CT_LIFE_MICE | CT_LIFE_DRIPS | CT_LIFE_SPIDERS,
+        [0x14] = CT_LIFE_FLOCKS | CT_LIFE_BIRDS | CT_LIFE_BUTTERFLIES | CT_LIFE_RED_LEAVES | CT_LIFE_FISH,
+        [0x16] = CT_LIFE_FLOCKS | CT_LIFE_BUTTERFLIES, [0x1B] = CT_LIFE_FIREFLIES | CT_LIFE_BATS,
+        [0x1E] = CT_LIFE_BATS | CT_LIFE_STORM,
+        [0x21] = CT_LIFE_SPIDERS | CT_LIFE_MICE | CT_LIFE_DRIPS,
+        [0x23] = CT_LIFE_SPIDERS | CT_LIFE_BATS, [0x28] = CT_LIFE_FLOCKS, [0x2D] = CT_LIFE_FLOCKS,
+    };
+    return tileset < 64 ? life[tileset] : 0;
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -597,13 +621,18 @@ int ct_game_scene(ct_scene *out)
     out->mood = mood_of(ts);
     /* By the third layer's set. */
     uint8_t set3 = bus_rom()[0x360000 + 14 * out->map_id + 2];
-    out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST : CT_VAPOR_NONE;
+    out->vapor = set3 == 0x0B || set3 == 0x07 ? CT_VAPOR_CLOUDS : set3 == 0x09 ? CT_VAPOR_MIST
+                 : set3 == 0x10 ? ts == 0x0E ? CT_VAPOR_RAIN : CT_VAPOR_SNOW : CT_VAPOR_NONE;
+    out->life = life_of(ts);
     if (out->map_id == 0x050 || out->map_id == 0x051)   /* the fair at night */
+    {
         out->vapor = CT_VAPOR_LIGHTS;
+        out->life = CT_LIFE_FIREFLIES;
+    }
     out->vista = ts == 0x1E ? &night_castle : NULL;
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
-    out->water = memchr(wet, ts, sizeof wet) != NULL;
+    out->water = ts == 0x0E ? 2 : memchr(wet, ts, sizeof wet) != NULL;
     out->camera_x = w[CAM_TX] * 8 + (u16at(w, BG1_HOFS) & 7);
     out->camera_y = w[CAM_TY] * 8 + (u16at(w, BG1_VOFS) & 7);
     for (int l = 0; l < CT_SCENE_LAYERS; l++) {

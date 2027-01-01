@@ -48,6 +48,10 @@ float hd2d_ao(void);
 void hd2d_set_ao_size(int div);
 /* The depth of field blur in every look, 0 (off) to 1 (the preset's). */
 void hd2d_set_blur(float amount);
+/* The 3D view's own snow and rain (0: the console's pictures of them), and
+   small creatures, drifting leaves and dust. */
+void hd2d_set_weather(int on);
+void hd2d_set_wildlife(int on);
 
 /* The next frame's text and menu boxes, SCHED_WIDTH x SCHED_HEIGHT, 1: a
    pixel of one (NULL: none known). They are drawn over the finished

@@ -686,6 +686,24 @@ Where a room's third layer is a picture of clouds or mist (`ct_scene.vapor`), th
 isn't drawn: `shaders/rays.frag` marches through a slab of it over the floor, in the
 layer's color. The world map's clouds get their thickness in `scene3d.frag` the same way.
 
+**Rain and snow.** Where that layer is falling snow or rain (`CT_VAPOR_SNOW`,
+`CT_VAPOR_RAIN`) it is particles in the room instead (`weather.vert`, no
+buffers: each is worked out from its number). Each raindrop has a place on the
+ground where it lands (the map seen from above, `uTop`) and falls there along
+the wind; some splash, and some open a ring where the water is still. Snow
+sinks slowly and lies a moment where it lands; light flakes drift. Outdoors
+there are leaves, dust or ash by the place (`ct_scene.life`). In a storm
+lightning strikes now and then: `flash.frag` lights the picture from the
+strike's side, with a shadow map drawn from there.
+
+**Wildlife.** `scene3d_life.c` puts small creatures where they fit, by the
+bits the module gives (`CT_LIFE_*`): butterflies, birds that fly up, mice,
+spiders under webs, bats, fish, flocks with their shadows over the world map.
+They are only drawn: the game knows nothing of them.
+
+Settings: "3D weather" and "Wildlife" (Look tab). `CT_HD2D_3D=weather=2`
+always rains or snows, `storm=2` holds a strike, `life=8` hurries the flocks.
+
 **Slopes and spray.** Where a landscape is so steep that its picture would be
 drawn out, the map's own plain ground or rock is laid on it instead
 (`find_plain`, the shader's `landAt`). Falls have one even sheet of color. The

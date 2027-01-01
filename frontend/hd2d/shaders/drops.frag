@@ -12,6 +12,10 @@ uniform vec3 uEye, uFwd;
 uniform vec4 uProj;              // near, far, 1 / the picture's size
 uniform vec4 uAir;               // brightness, time (s), sun's part, 0
 uniform vec3 uTint, uRoom;
+uniform vec3 uLightDir;
+uniform sampler2D uLife;         // small creatures' pictures (scene3d_life.c)
+uniform int uLamps;
+uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 in vec2 vUV;                     // -1 to 1
 in vec3 vWorld;
 flat in vec4 vWhat;
@@ -135,6 +139,44 @@ void main()
     int kind = int(vWhat.w + 0.5);
     float behind = texture(uDepth, gl_FragCoord.xy * uProj.zw).r * 2.0 - 1.0;
     float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd);
+    if (kind >= 11) {             // a shade on the ground
+        float dark;
+        if (kind == 12) {
+            dark = (gap < -2.0 ? 0.0 : 1.0) * (1.0 - smoothstep(0.5, 1.0, r));
+        } else {                  // of what flies at vCol: where the light past it gets to
+            vec3 to = vWorld - uEye, p = uEye + to * ((gap + dot(to, uFwd)) / dot(to, uFwd));
+            float up = vCol.y - p.y, far_ = clamp(up / 90.0, 0.0, 1.0);
+            vec2 q = p.xz + uLightDir.xz * up / uLightDir.y - vCol.xz, f = vec2(cos(vWhat.z), sin(vWhat.z));
+            q = vec2(dot(q, f), abs(q.x * -f.y + q.y * f.x)) / vWhat.y;   // along, across
+            float wide = mix(0.34, 0.06, clamp(q.y, 0.0, 1.0)), soft = 0.10 + 0.30 * far_;
+            dark = (1.0 - smoothstep(wide - soft * 0.5, wide + soft, abs(q.x + 0.28 * q.y))) * (1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.5, q.y));
+            dark = up < 0.0 || behind > 0.9998 ? 0.0 : dark;
+        }
+        if (dark * vWhat.x < 0.004)
+            discard;
+        oLit = vec4(0.0, 0.0, 0.0, dark * vWhat.x);
+        return;
+    }
+    if (kind == 10) {             // a creature: its picture's pixels, in the light here
+        int size = int(vWhat.y + 0.5), cell = int(vWhat.z + 0.5);
+        ivec2 wh = ivec2(size & 31, size >> 5);
+        vec2 at = clamp(vec2(vUV.x, -vUV.y) * 0.5 + 0.5, 0.0, 0.999);
+        vec4 c = texelFetch(uLife, ivec2(cell & 7, cell >> 3) * 16 + ivec2(at * vec2(wh)), 0);
+        if (c.a < 0.5 || gap < -1.2)
+            discard;
+        vec4 m = uLightMVP * vec4(vWorld, 1.0);
+        m.xyz = m.xyz / m.w * 0.5 + 0.5;
+        float day = any(lessThan(m.xy, vec2(0.0))) || any(greaterThan(m.xy, vec2(1.0))) ? 1.0 : texture(uShadowMap, vec3(m.xy, m.z - 0.004));
+        vec3 light = mix(1.0 - uAir.z, 1.0, day) * uTint * (1.0 - uRoom.x);
+        for (int k = 0; k < 12; k++) {
+            if (k >= uLamps)
+                break;
+            float d = max(1.0 - length(uLampPos[k] - vWorld) / uLampEtc[k].x, 0.0);
+            light += uLampCol[k] * 0.7 * d * d;
+        }
+        oLit = vec4(min(c.rgb * vCol * light, vec3(0.94)) * uAir.x, 1.0) * vWhat.x;
+        return;
+    }
     if (kind > 2) {
         if (gap < -6.0)
             discard;

@@ -1772,6 +1772,41 @@ static void emit_fringe(build_ctx *c)
 
 #include "scene3d_water.h"
 #include "scene3d_vista.h"
+
+int s3d_color_at(const ct_scene *s, int x, int y)
+{
+    return x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h ? -1 : ground_color(s, x, y);
+}
+
+int s3d_wall_corner(const ct_scene *s, int k, float at[3])
+{
+    if (!shaped || have_terrain || s->mode != CT_SCENE_FIELD)
+        return 0;
+    for (int l = 0; l < 2; l++)
+        for (int y = 2; y < 2 * s->map_h - 2; y++)
+            for (int x = 1; x < 2 * s->map_w - 1; x++) {
+                const spot *p = &spots[l][y][x];
+                if (p->kind != 'f' || p->loose || p->h < 16 || p->h > 72 || (spots[l][y - 1][x].kind == 'f' && spots[l][y - 1][x].z == p->z))
+                    continue;
+                for (int side = -1; side <= 1; side += 2) {
+                    const spot *q = &spots[l][y][x - side];
+                    int wall = !(q->kind == 'f' && q->z == p->z);   /* (it ends here) */
+                    for (int j = 1; j < 4 && wall; j++)
+                        wall = x + j * side > 0 && x + j * side < 2 * s->map_w && spots[l][y][x + j * side].kind == 'f' &&
+                               spots[l][y][x + j * side].z == p->z;
+                    for (int j = 1; j < 3 && wall; j++)
+                        wall = spots[l][y + j][x].kind == 'f' && spots[l][y + j][x].z == p->z;
+                    int cx = (x + side) >> 1, cy = (p->z + 6) >> 4;
+                    if (!wall || cy < 0 || cy >= s->map_h || s->cells[cy * CT_SCENE_MAX_CELLS + cx].cls != CT_CELL_FLOOR || k--)
+                        continue;
+                    at[0] = 8.0f * (float)(side > 0 ? x : x + 1);
+                    at[1] = (float)(p->h + 8);
+                    at[2] = (float)p->z;
+                    return side;
+                }
+            }
+    return 0;
+}
 #include "scene3d_flames.h"
 
 static void build_shaped(build_ctx *c)

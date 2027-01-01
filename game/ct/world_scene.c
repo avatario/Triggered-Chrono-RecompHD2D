@@ -191,6 +191,9 @@ int ct_world_scene(ct_scene *out)
     }
     out->cells = cells;
     out->wrap = 1;
+    static const uint32_t life[8] = {CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_FLOCKS | CT_LIFE_LEAPERS, CT_LIFE_ASH,
+                                     CT_LIFE_PTEROS | CT_LIFE_LEAPERS, CT_LIFE_SNOW, CT_LIFE_FLOCKS, CT_LIFE_SNOW, CT_LIFE_FLOCKS};
+    out->life = life[map & 7];
 
     /* The clouds: BG3's 64 x 32 tilemap (two 32 x 32 screens side by
        side), from VRAM as the console has it, half-added (W1: $2131 =

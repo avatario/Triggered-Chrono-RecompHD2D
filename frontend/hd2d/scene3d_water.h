@@ -164,6 +164,17 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
         }
 }
 
+/* A tile of still, nearly black water (ct_scene.water 2). */
+static int dark_pool(const ct_scene *s, int x, int y)
+{
+    for (int k = 0; k < 16; k++) {
+        int c = ground_color(s, 8 * x + 2 * (k & 3), 8 * y + 2 * (k >> 2));
+        if (c < 0 || (c & 31) > 1 || (c >> 5 & 31) < 3 || (c >> 5 & 31) > 5 || (c >> 10 & 31) < 1 || (c >> 10 & 31) > 5)
+            return 0;
+    }
+    return 1;
+}
+
 static void find_water(const ct_scene *s)
 {
     static float lip[T][T], foot[T][T], shore[T][T], vx[2][T][T], vy[2][T][T];
@@ -181,6 +192,8 @@ static void find_water(const ct_scene *s)
                 continue;
             if (have_terrain)
                 water_kind[y][x] = ter_art[y][x] == A_WATER ? W_WATER : ter_art[y][x] == A_FALL ? W_FALL : W_DRY;
+            if (s->water == 2 && water_kind[y][x] == W_DRY && dark_pool(s, x, y))
+                water_kind[y][x] = W_WATER;
             n += water_kind[y][x] != W_DRY;
             if (water_kind[y][x] != W_DRY) {
                 X0 = x < X0 ? x : X0, X1 = x > X1 ? x : X1;

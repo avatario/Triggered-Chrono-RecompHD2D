@@ -224,6 +224,12 @@ const uint8_t *s3d_water_map(void);
 const uint32_t *s3d_plain_map(int *rows);
 int s3d_is_water(int x, int y);   /* at map px (x, y): water, or a fall */
 
+/* The color at map px (x, y) of its ground (BGR555), -1: none. */
+int s3d_color_at(const ct_scene *s, int x, int y);
+/* The k-th place where a room's wall ends at its top, k from 0: the corner
+   there; returns which way the wall goes on (1 east, -1 west), 0: no more. */
+int s3d_wall_corner(const ct_scene *s, int k, float at[3]);
+
 /* The bright windows the last s3d_build_map found in the walls (a front's
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */
 #define S3D_MAX_WINDOWS 64

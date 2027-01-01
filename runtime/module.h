@@ -36,6 +36,7 @@
 
 /* Weather painted on a layer, for a view that has the air itself. */
 enum { CT_VAPOR_NONE, CT_VAPOR_CLOUDS, CT_VAPOR_MIST,
+       CT_VAPOR_SNOW, CT_VAPOR_RAIN,
        CT_VAPOR_LIGHTS };   /* no weather: strings of little lamps, a pixel each */
 
 /* ---- the scene: what the game is showing, for renderers (docs/SCENE.md) ----
@@ -220,6 +221,19 @@ typedef struct {
 enum { CT_MOOD_PLAIN, CT_MOOD_DAY, CT_MOOD_NIGHT, CT_MOOD_HOME, CT_MOOD_STONE, CT_MOOD_CAVE,
        CT_MOOD_MACHINE, CT_MOOD_HOT, CT_MOOD_GLOOM, CT_MOOD_COUNT };
 
+/* What lives in a place, or blows about there: pictures only, for a view
+   that can show them; the game knows nothing of them. */
+enum { CT_LIFE_FLOCKS = 1 << 0,        /* birds passing over */
+       CT_LIFE_PTEROS = 1 << 1,        /* larger ones with no feathers */
+       CT_LIFE_BATS = 1 << 2, CT_LIFE_BUTTERFLIES = 1 << 3, CT_LIFE_FIREFLIES = 1 << 4,
+       CT_LIFE_BIRDS = 1 << 5,         /* small ones on the ground, that fly off */
+       CT_LIFE_MICE = 1 << 6, CT_LIFE_CRAWLERS = 1 << 7, CT_LIFE_SPIDERS = 1 << 8,
+       CT_LIFE_DRIPS = 1 << 9,         /* water from the roof */
+       CT_LIFE_FISH = 1 << 10, CT_LIFE_LEAPERS = 1 << 11,   /* in pools; out at sea */
+       CT_LIFE_LEAVES = 1 << 12, CT_LIFE_RED_LEAVES = 1 << 13, CT_LIFE_DUST = 1 << 14,
+       CT_LIFE_ASH = 1 << 15, CT_LIFE_SNOW = 1 << 16,
+       CT_LIFE_STORM = 1 << 17 };      /* lightning, far off */
+
 typedef struct {
     /* Filled by the module. With mode OTHER nothing else need be. */
     uint8_t mode;            /* CT_SCENE_FIELD, CT_SCENE_WORLD or CT_SCENE_OTHER */
@@ -256,13 +270,14 @@ typedef struct {
     uint16_t overlay_w, overlay_h;     /* layer 2's tilemap, in tiles; it repeats */
     int32_t overlay_x, overlay_y;      /* its scroll: overlay px at the screen's top-left */
     uint8_t sky;             /* CT_SCENE_FIELD: under the open sky (clouds' shadows, the sun) */
-    uint8_t water;           /* CT_SCENE_FIELD: its blue floor tiles are water */
+    uint8_t water;           /* CT_SCENE_FIELD: its blue floor tiles are water; 2: the nearly black ones too */
     uint8_t mood;            /* CT_SCENE_FIELD: CT_MOOD_* */
     uint8_t battle;          /* CT_SCENE_FIELD: a fight on the map */
     uint8_t vapor;           /* CT_SCENE_FIELD: what its third layer's picture is of: CT_VAPOR_* */
     uint16_t n_lamps;        /* CT_SCENE_FIELD */
     const ct_scene_lamp *lamp;
     const ct_scene_vista *vista;   /* CT_SCENE_FIELD: what the map is a picture of; NULL: a place like any other */
+    uint32_t life;           /* CT_LIFE_*, and CT_SCENE_WORLD too */
 } ct_scene;
 
 /* Module export (optional): describe this frame's scene. Returns 0 with

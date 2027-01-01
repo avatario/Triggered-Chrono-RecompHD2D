@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 avatario
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Snow, rain, leaves and dust in the air (weather.vert), lit by the place's
+// light, behind what stands before them and soft where they come near it.
+uniform highp sampler2D uDepth;
+uniform highp sampler2DShadow uShadowMap;
+uniform mat4 uLightMVP;
+uniform vec3 uEye, uFwd;
+uniform vec4 uProj;              // near, far, 1 / the picture's size
+uniform vec4 uAir;               // brightness, time (s), sun's part, 0
+uniform vec3 uTint, uRoom;
+uniform vec3 uColor;
+uniform int uLamps;
+uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
+in vec2 vUV;
+in vec3 vWorld;
+flat in vec4 vWhat;
+layout(location = 0) out vec4 oLit;
+
+void main()
+{
+    int kind = int(vWhat.x + 0.5);
+    float behind = texture(uDepth, gl_FragCoord.xy * uProj.zw).r * 2.0 - 1.0, r = length(vUV), a;
+    float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd);
+    if (gap < (kind == 2 || kind == 3 ? -2.5 : -0.3) || (kind == 2 && gap > 3.0))
+        discard;
+    vec3 col = uColor;
+    if (kind == 1) {             // a drop: thin, its head the brightest
+        a = (1.0 - smoothstep(0.2, 1.0, abs(vUV.x))) * smoothstep(-1.0, 0.7, vUV.y) * (1.0 - smoothstep(0.8, 1.0, vUV.y));
+    } else if (kind == 2) {
+        a = (1.0 - smoothstep(0.0, 0.22, abs(r - 0.76)));
+    } else if (kind == 4) {      // a leaf: pointed, with a darker rib
+        float wide = 0.62 * (1.0 - vUV.y * vUV.y);
+        if (abs(vUV.x) > wide)
+            discard;
+        a = 1.0;
+        col = mix(uColor, uColor.grb * vec3(1.15, 0.85, 1.0), 0.45 * vWhat.w);
+        col *= (abs(vUV.x) < 0.10 ? 0.62 : 0.88 + 0.16 * vUV.x) * (0.78 + 0.35 * fract(vWhat.w * 7.0));
+    } else {
+        a = 1.0 - smoothstep(kind == 0 || kind == 7 ? 0.35 : 0.0, 1.0, r);
+    }
+    a *= vWhat.y * (kind == 2 || kind == 3 ? 1.0 : smoothstep(-0.3, 1.5, gap));
+    if (a < 0.006)
+        discard;
+    if ((kind == 5 || kind == 6) && behind > 0.9998)   // (no dust in the void about a room)
+        discard;
+    vec4 s = uLightMVP * vec4(vWorld, 1.0);
+    s.xyz = s.xyz / s.w * 0.5 + 0.5;
+    float sun = any(lessThan(s.xy, vec2(0.0))) || any(greaterThan(s.xy, vec2(1.0))) ? 1.0 : texture(uShadowMap, vec3(s.xy, s.z - 0.002));
+    vec3 lit = mix(1.0 - uAir.z, 1.0, sun) * uTint * (1.0 - uRoom.x);
+    for (int k = 0; k < 12; k++) {
+        if (k >= uLamps)
+            break;
+        vec3 to = uLampPos[k] - vWorld;
+        float d = length(to) / uLampEtc[k].x;
+        lit += uLampCol[k] * 0.7 * max(1.0 - d, 0.0) * max(1.0 - d, 0.0);
+    }
+    oLit = vec4(min(col * lit, vec3(0.94)) * uAir.x * a, a);
+}

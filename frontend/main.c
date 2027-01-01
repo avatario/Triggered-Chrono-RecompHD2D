@@ -1430,6 +1430,11 @@ static void set_sharpen(void *u, int v) { (void)u; hd2d_set_sharpen(ini_sharpen 
 static int ini_blur = 50;
 static int get_blur(void *u) { (void)u; return ini_blur; }
 static void set_blur(void *u, int v) { (void)u; hd2d_set_blur(0.006f * (float)(ini_blur = v)); }
+static int ini_weather = 1, ini_life = 1;
+static int get_weather(void *u) { (void)u; return ini_weather; }
+static void set_weather(void *u, int v) { (void)u; hd2d_set_weather(ini_weather = v); }
+static int get_life(void *u) { (void)u; return ini_life; }
+static void set_life(void *u, int v) { (void)u; hd2d_set_wildlife(ini_life = v); }
 static int get_ao(void *u) { (void)u; return nearest_of(amount_of, 6, ini_ao); }
 static void set_ao(void *u, int v) { (void)u; hd2d_set_ao(ini_ao = amount_of[v]); }
 static int get_ao_size(void *u) { (void)u; return ini_ao_size == 4 ? 2 : ini_ao_size == 2; }
@@ -1859,6 +1864,16 @@ static void register_settings(void)
                                  .enabled = on_hd2d,
                                  .help = "How much the lens blurs what is nearer or farther than the "
                                          "party, as in a photo of a model (0%: off, all sharp)."});
+    settings_register(&(setting){.key = "weather3d", .label = "3D weather", .category = "Look",
+                                 .type = SETTING_BOOL, .get = get_weather, .set = set_weather,
+                                 .enabled = on_3d,
+                                 .help = "Snow and rain fall through the 3D diorama (off: the "
+                                         "console's flat pictures of them)."});
+    settings_register(&(setting){.key = "wildlife", .label = "Wildlife", .category = "Look",
+                                 .type = SETTING_BOOL, .get = get_life, .set = set_life,
+                                 .enabled = on_3d,
+                                 .help = "Birds, bats, spiders, mice, drifting leaves and dust in the "
+                                         "3D diorama. To look at only: they change nothing."});
     settings_register(&(setting){.label = "3D camera", .category = "Look", .type = SETTING_INFO,
                                  .flags = SETTING_HEADING});
     settings_register(&(setting){.key = "cam_tilt", .label = "Camera tilt", .category = "Look",
