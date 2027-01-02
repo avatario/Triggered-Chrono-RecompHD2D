@@ -48,6 +48,7 @@ static const uint8_t battle_nmi[4] = {0x5C, 0x7C, 0xE7, 0xD1};
 enum { CHR_BG12 = 0x1000, CHR_BG3 = 0x5000 };
 
 static uint16_t tiles[CT_SCENE_LAYERS][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
+static int deck_map;
 static char shapes[2][CT_SCENE_STRIDE * 2 * CT_SCENE_MAX_CELLS];
 static int have_shapes;
 enum { BG3_HOFS = 0x1D8F, BG3_VOFS = 0x1D91 };   /* as BG1_HOFS (docs/SCENE.md A0.5) */
@@ -279,6 +280,20 @@ static int under_mesh(const uint8_t *w, int tileset, unsigned x, unsigned y)
     return 1;
 }
 
+/* The flying palace's decks hang before its wall, which goes on down under
+   them: from the first row of a deck on, in each column. */
+static int over_shaft(const uint8_t *w, int tileset, unsigned x, unsigned y)
+{
+    if (tileset != 0x33 || !deck_map)
+        return 0;
+    for (unsigned k = 0; k <= y; k++) {
+        unsigned m = metatile_at(w, 0, x, k);
+        if (m && m != 0x08B)
+            return 1;
+    }
+    return 0;
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -288,6 +303,7 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
     have_shapes = ct_shapes_of(tileset, 0) != NULL;
     find_lamps(w, tileset, mw, mh);
     find_chests(w, tileset, mw, mh);
+    deck_map = here == 0x063 || here == 0x064 || here == 0x065 || (here >= 0x1A0 && here <= 0x1A2);
     for (unsigned y = 0; y < mh; y++)
         for (unsigned x = 0; x < mw; x++) {
             unsigned g = GRID + y * 256 + x, pb = w[g + 0xC0];
@@ -310,6 +326,12 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                         sh[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = q4[q];
                     if (l && under_mesh(w, tileset, x, y))
                         sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_FLOOR;
+                    /* A barrel whose head another hides is no whole one to turn. */
+                    if (!l && ((m == 0x1D5 && (tileset == 0x02 || tileset == 0x05)) || (m == 0x1EC && tileset == 0x04)) &&
+                        (!y || metatile_at(w, 0, x, y - 1) != m - 0x10))
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_CUTOUT;
+                    if (over_shaft(w, tileset, x, y))   /* (the deck itself is level) */
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = l ? CT_SHAPE_BELOW : CT_SHAPE_FLOOR;
                 }
                 for (int q = 0; q < 4; q++) {   /* TL TR BL BR */
                     uint16_t e = (uint16_t)u16at(w, base + 2 * q);
@@ -429,6 +451,10 @@ static uint8_t effect_of(const uint8_t *w, unsigned i)
 {
     static const uint8_t what[256] = {
         [0x56] = CT_FX_BOLT,        /* lightning about a gate */
+        [0xD4] = CT_FX_BOLT,        /* the same in white */
+        [0x8F] = CT_FX_SHINE,       /* a golden stroke from the sky */
+        [0x8E] = CT_FX_SHINE, [0xA5] = CT_FX_SHINE, [0xC2] = CT_FX_SHINE,   /* blue sparks, a burst of gold, a glint */
+        [0xE4] = CT_FX_SHINE, [0xE5] = CT_FX_SHINE, [0xE6] = CT_FX_SHINE,   /* stars that open into rings */
         [0x57] = CT_FX_GATE, [0x58] = CT_FX_GATE_LOW, [0x97] = CT_FX_ORB,
         [0x70] = CT_FX_SHINE, [0x71] = CT_FX_SHINE, [0x79] = CT_FX_SHINE,   /* sparkles */
         [0x7C] = CT_FX_SHINE, [0x7F] = CT_FX_SHINE, [0x88] = CT_FX_SHINE, [0x96] = CT_FX_SHINE,
@@ -1325,6 +1351,13 @@ int ct_game_scene(ct_scene *out)
     out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
     out->desert = out->map_id == 0x09F;
     out->life = life_of(ts);
+    static const ct_scene_relief shell = {0, 0, 256, 140, 128, 122, 30, 40, 46}, core = {0, 0, 256, 232, 128, 150, 78, 56, 34},
+                                 court[] = {{0, 0, 104, 214, 0, 0, 0, 0, 30}, {152, 0, 256, 214, 0, 0, 0, 0, 30}, {0, 276, 98, 340, 0, 0, 0, 0, 22}, {158, 276, 256, 340, 0, 0, 0, 0, 22}},
+                                 prow = {0, 88, 256, 240, 0, 0, 0, 0, 30}, peak = {0, 110, 256, 256, 128, 212, 84, 44, 34};
+    const ct_scene_relief *rel = ts == 0x1D && out->map_id >= 0x1D2 ? &shell : ts == 0x2E ? &core : ts == 0x17 ? &prow : ts == 0x30 ? &peak : NULL;
+    rel = ts == 0x1C ? court : rel;
+    out->relief = rel, out->n_relief = ts == 0x1C ? 4 : rel != NULL;
+    out->shaft = (uint8_t)deck_map;
     out->sewer = out->map_id == 0x0EC || out->map_id == 0x0ED;
     if (out->sewer)   /* (too wet for dust) */
         out->life = CT_LIFE_STEAM | CT_LIFE_CRAWLERS | CT_LIFE_MICE | CT_LIFE_SPIDERS | CT_LIFE_FUMES;

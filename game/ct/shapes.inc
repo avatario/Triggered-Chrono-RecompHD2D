@@ -23,14 +23,14 @@
     "ccfFfFfFfFfFcc__________________",   /* 13 */
     "ccccccccdddd......tttttttttt__tt",   /* 14 wooden tops */
     "ccccccccdddd....fffFfFfFfFfF____",   /* 15 */
-    "ttttttccccffffffddddcccc..ffffff",   /* 16 table; bed's headboard */
-    "ttttttccddffffffddffffccffbbbbbb",   /* 17 bed */
-    "ttttttccffffffffttffffccffbbbbbb",   /* 18 */
-    "fFfFfFcctFfFfFfFfFfFfFccfFfFfFfF",   /* 19 legs, drawers, footboard */
-    "ddddddddddddddddddccccccffffffff",   /* 1A crockery, pictures; shelves */
+    "ttttttccccttttttddddccVG..ffffff",   /* 16 table; bed's headboard */
+    "ttttttccddfFfFfFddffffVVffbbbbbb",   /* 17 bed */
+    "ttttttccffffffffttffffVVffbbbbbb",   /* 18 */
+    "fFfFfFcctFfFfFfFfFfFfFVGfFfFfFfF",   /* 19 legs, drawers, footboard */
+    "ddddddddddJJddddJJccccccffffffff",   /* 1A crockery, pictures; shelves */
     "ddddddccccccddddccccddddffffffff",   /* 1B */
-    "ddddccccccccccccccffffffttttttff",   /* 1C couch; stove, sink, fridge */
-    "ddddddcccccccccccctFtFtFfFfFfFfF",   /* 1D */
+    "ddddccccccVVccVGccffffffttttttff",   /* 1C couch; stove, sink, fridge */
+    "JJVGVGccccVGccVGcctFtFtFfFfFfFfF",   /* 1D */
     "ffff....ffffffffffffffffffffffff",   /* 1E doors */
     "ffff........................cccc",   /* 1F chests */
 }},
@@ -57,13 +57,13 @@
     "____________66666666____44666644",   /* 13 */
     "tttttttttttt66666666dd..6666....",   /* 14 tables, brick */
     "tttttttttttt66666666SSSS6666....",   /* 15 */
-    "ttttttttttttccccrrrrTTTTTTTTTTTT",   /* 16 trees */
-    "fFfFfFfFfFfFccccrrrrTTTTTTTTTTTT",   /* 17 */
-    "ddddddddccddddddffffTTTTTTTTTTTT",   /* 18 */
-    "ddccccccddddddddfFfFTTTTTTTTTTTT",   /* 19 */
-    "333333dd....ddddTTTTWWWWWWWWWWWW",   /* 1A posts */
+    "ttttttttttttVVVVrrrrTTTTTTTTTTTT",   /* 16 trees */
+    "fFfFfFfFfFfFVGVGrrrrTTTTTTTTTTTT",   /* 17 */
+    "ddddddddccJJJJJJffffTTTTTTTTTTTT",   /* 18 */
+    "ddVGccccJJddJJJJfFfFTTTTTTTTTTTT",   /* 19 */
+    "333333dd....JJJJTTTTWWWWWWWWWWWW",   /* 1A posts */
     "333333ddddddddddTTTTWWWWWWWWWWWW",   /* 1B */
-    "333333ddddddssssssss____________",   /* 1C goods */
+    "333333JJJJddssssssss____________",   /* 1C goods */
     "333333______ssssssss____________",   /* 1D */
     "ffffff______F_F_F_F_ssssssF_F_..",   /* 1E bench, cart */
     "tFtFtF______........ffffff......",   /* 1F */
@@ -88,18 +88,18 @@
     "__________________________dddddd",   /* 10 */
     "________cc____________SSSScccccc",   /* 11 */
     "______________________SS__cccccc",   /* 12 */
-    "__________________________ccddcc",   /* 13 */
+    "__________________________ccVGcc",   /* 13 */
     "__________________________cc..cc",   /* 14 */
-    "______dd__________....cc..ffffff",   /* 15 */
-    "____________ccffffffffffccffffff",   /* 16 */
-    "ccccdd______ccfFfFffffffcctt..tt",   /* 17 */
-    "ccccdd______dddd..fFfFfFcc......",   /* 18 */
-    "..ffccffffffddddddccccddddtt..tt",   /* 19 */
+    "______JJ__________....cc..ffffff",   /* 15 */
+    "____________VGffffffffffccffffff",   /* 16 */
+    "ccccdd______VGfFfFffffffcctt..tt",   /* 17 */
+    "ccccJJ______JJJJ..fFfFfFcc......",   /* 18 */
+    "..ffccffffffJJJJddccccddddtt..tt",   /* 19 */
     "..ffccbbbbbbffffffccccddddff..ff",   /* 1A */
     "ccttddbbbbbbffffffcccccccctttttt",   /* 1B */
     "ccfF..fFfFfFcc..ffcccccccctttttt",   /* 1C */
-    "ccff..ccffffffccccffff__cctttttt",   /* 1D */
-    "cctFfFccfFfFfFccccffff__ccfFfFfF",   /* 1E */
+    "ccff..ccffffffccccffff__VVtttttt",   /* 1D */
+    "cctFfFccfFfFfFccccffff__VGfFfFfF",   /* 1E */
     "ffff..ff..ffffffffffffffffffcccc",   /* 1F */
 }},
 {0x26, {   /* the inventor's house */
@@ -120,19 +120,19 @@
     "__________________dddddddddddddd",
     "__________________dddddddddddddd",
     "................cccccc....__..cc",
-    "dd........................__..cc",
+    "JJ........................__..cc",
     "..............................__",
     "................................",
     "cccccc........cc....tttttttt....",
-    "................cc..ttfFfFfFtt..",
+    "................VG..ttfFfFfFtt..",
     "tttttt....cc....ddffffccccffffff",
     "tttttt..cc........ffff..ccbbbbbb",
     "ttttttcccc........fFfF..ccbbbbbb",
-    "fFfFfFcc..ccccccccccddddddfFfFfF",
-    "..........ccccccccccdddddddddd..",
-    "ddddddddddddddccccccccccccddddcc",
-    "ddddddddcc......cccccccccccccccc",
-    "ddddddddcc....cccccccccccc....cc",
+    "fFfFfFcc..VVVVccccccddddJJfFfFfF",
+    "..........VGVGccccccdddddddddd..",
+    "JJJJVGJJddddddVVccccccccccddddcc",
+    "ddJJJJJJcc......ccccccccddddddcc",
+    "ddXXXXddcc....VGccccccccdddd..cc",
     "dddd....ffffffffffffffffffffffff",
     "dd..ffffffffffffffffffffffffffff",
 }},
@@ -164,9 +164,9 @@
     "..............ttffffttttffffff..",
     "tttttt........fFfFfF....fFfFfF..",
     "ttttttccccccccdddddddddddddddddd",
-    "ttttttccccccccdddddddddddddddddd",
-    "fFfFfF..ccccccccddccccccdddddddd",
-    "dddddd..ccccccccddccccccdddddd..",
+    "ttttttccccccccddddJJddJJdddddddd",
+    "fFfFfF..ccVVccVGddccccccddJJdddd",
+    "JJVGVG..ccVGccVGddccccccdddddd..",
     "........ffffffffffffffffffffffff",
     "....ffffffffffffffffffffff..cccc",
 }},
@@ -332,10 +332,10 @@
     "________________cccccccc....____",
     "SSSSSSSSSSSS....cccccccc________",
     "......ffff....ttcctttttt......ff",
-    "......ffff....fFcctttttt......ff",
+    "......ffff....fFVGtttttt......ff",
     "......ffffdddddd..tttttt..ccccfF",
     "......fF..dddddd..fFfFfF..ccccff",
-    "....dddddd..dd....cccc..........",
+    "....VGdddd..dd....cccc..........",
     "................................",
     "........ffffffffffffffffffffffff",
     "....ffffffffffffffffffffff..cccc",
@@ -349,9 +349,9 @@
     "ffccffffffffffffdddd____........",
     "fFccffffffffffffffffdddd........",
     "fffffFfFccccffffffffffffcccccccc",
-    "ffffdddd....fFfFffffffffcccccccc",
-    "ffffddcc....ddddffffffffcccccccc",
-    "fFfFddcc....ddddfFfFddddcccccccc",
+    "ffffJJJJ....fFfFffffffffcccccccc",
+    "ffffJJVG....ddddffffffffcccccccc",
+    "fFfFVGcc....ddddfFfFddddcccccccc",
     "dd..........ddddddddcccc________",
     "............ddddddddcccc________",
     "............ffffffffcccc________",
@@ -746,7 +746,7 @@
     "dddd..____......__ttttttSSSS....",
     "dddd......__....................",
     "cccc..__........................",
-    "ccccxxxx....................cccc",
+    "ccccxxxx....................VGVG",
 }},
 {0x0E, {   /* the jungle */
     "_______________x_x____________..",
@@ -991,10 +991,10 @@
     "______________..................",
     "______________..................",
     "______________..............____",
-    "________cccccccc____cc______cccc",
+    "________cccccccc____VG______cccc",
     "ffffffffffffffff____________ffff",
     "ffffffffffffffff________________",
-    "cccccccc____cccc________________",
+    "cccccccc____VGVG________________",
     "cccc________________ffffffff____",
     "cccccccc________________________",
     "cccccccc________________________",
@@ -1207,14 +1207,14 @@
     "..............________....cccc..",
     "......................________..",
     "................................",
-    "......__....__..________....cccc",
-    "ff..__..____..__________....cccc",
-    "ff....__....__..________cccccccc",
-    "22..22ffffff......ccccccccddcccc",
-    "22..22ffffff......cccccccccccccc",
+    "......__....__..________....JJJJ",
+    "ff..__..____..__________....JJVG",
+    "ff....__....__..________JJJJJJJJ",
+    "22..22ffffff......ccccccccddJJJJ",
+    "22..22ffffff......ccccccccccccJJ",
     "22..22............cccccccccccc..",
-    "ffffff....cc..cccccccccccccccc..",
-    "ffffff............cccccccccccc..",
+    "ffffff....cc..ccccccccccccXXXX..",
+    "ffffff............ccccccccXXXX..",
     "dddddddddd......TTTTTTTTTTTT....",
     "..TTTTTTTTTTTTTTTTTTTTTTTTTTcc..",
     "TTTTTTTTTTTTTTTTTTTTTTTTTTTTccdd",

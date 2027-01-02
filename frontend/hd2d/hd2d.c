@@ -4092,6 +4092,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         }
         p_glUniform4fv(U(P, "uUnder"), n_feet_, under[0]);
     }
+    p_glUniform1f(U(P, "uDepths"), !world && sc->shaft ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uSewer"), !world && sc->sewer ? 1.0f : 0.0f);
     if (!world && sc->sewer) {
         float ring[20][4], wake[5][4], spill[10][4];

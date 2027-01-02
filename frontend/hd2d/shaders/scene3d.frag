@@ -870,6 +870,7 @@ vec4 landAt(vec3 n)
 // the map as seen from above (uTop: how high it is); people: pastThem. A
 // flame is no point: a shadow is sharp by what throws it, then ever softer.
 uniform int uLamps;
+uniform float uDepths;           // it hangs over a shaft: dark down there, and mist
 uniform float uSewer;            // a sewer: its water, its dirt (sewerWater)
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
@@ -2222,6 +2223,11 @@ void main()
 
 #if !defined(WORLD_MAP) && !defined(MODEL)
     lit += shines * (1.0 - smoothstep(0.0, 0.05, deep_));
+    if (uDepths > 0.5 && !obj && vWorld.y < -30.0) {
+        vec2 q = vWorld.xz + vec2(7.0, 2.5) * uSky.y;
+        float mist = smoothstep(0.38, 0.80, 0.55 * noise2(q / 46.0) + 0.30 * noise2(q / 19.0 + 7.0) + 0.15 * noise2(q / 8.0 - vec2(0.3, 0.1) * uSky.y));
+        lit = lit * mix(0.50, 0.30, mist) + 0.050 * mix(vec3(0.95, 0.72, 1.20), vec3(0.60, 0.85, 1.30), smoothstep(0.9, 1.4, uKey.b / max(uKey.r, 0.01))) * (0.15 + 1.6 * mist);
+    }
     if (deep_ > 0.0)   // mist lies on it
         lit += (0.5 * uHaze + 0.03) * smoothstep(0.0, 0.3, deep_) * 0.42 * smoothstep(0.40, 0.80, 0.6 * noise2(vWorld.xz / 31.0 + vec2(0.11, 0.04) * uSky.y) + 0.4 * noise2(vWorld.xz / 13.0 - vec2(0.09, 0.05) * uSky.y));
     if (polish >= 0.0) {   // flames and the far light in the floor

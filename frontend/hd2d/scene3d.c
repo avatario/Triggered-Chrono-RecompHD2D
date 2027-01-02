@@ -1171,6 +1171,10 @@ static float ground_at(const ct_scene *s, float x, float y);
 static uint8_t rails[2][T][T];   /* banisters: 1, or the number of one beside stairs + 1 */
 static uint8_t posts[2][T][T];   /* the same: a post's front */
 static uint8_t barky[2][T][T];   /* a trunk in the picture, even if it is part of the crown's round */
+static uint8_t sunk[T][T];       /* the back layer's tile is far below */
+static uint8_t slab[2][T][T], turned[2][T][T];   /* solid out of their picture (scene3d_turned.h) */
+static int is_turned(char k);
+#define BELOW 72.0f              /* px: how far */
 static uint8_t leaves[2][T][T];  /* foliage (1) or the trunks under it (2) */
 
 /* A tile that is one very dark color all over: the void between rooms. */
@@ -1435,6 +1439,21 @@ static void place_shapes(build_ctx *c)
                     k[l] = CT_SHAPE_FLOOR;
                 spot *p = &spots[l][y][x];
                 int hedge = 0;
+                slab[l][y][x] = k[l] == CT_SHAPE_SLAB && !empty;
+                if (l)
+                    sunk[y][x] = k[l] == CT_SHAPE_BELOW && !empty;
+                if (k[l] == CT_SHAPE_BELOW) {
+                    *p = (spot){empty ? 0 : '_', 1, 0, 0};
+                    own[l] = 0;
+                    continue;
+                }
+                turned[l][y][x] = is_turned(k[l]);
+                if (turned[l][y][x]) {
+                    *p = (spot){CT_SHAPE_TURNED, 1, 0, 0};
+                    continue;
+                }
+                if (k[l] == CT_SHAPE_SLAB)
+                    k[l] = CT_SHAPE_DECAL;
                 if (k[l] == CT_SHAPE_BALL) {
                     *p = (spot){empty ? 0 : CT_SHAPE_BALL, 1, 0, 0};
                     own[l] = 0;
@@ -1501,6 +1520,8 @@ static void place_shapes(build_ctx *c)
                     p->kind = 0, leaves[l][y][x] = 0;
             }
             for (int l = 0; l < 2; l++) {
+                if (turned[l][y][x])
+                    own[l] = own[!l];
                 if (k[l] != CT_SHAPE_CUTOUT && k[l] != CT_SHAPE_DECAL)
                     continue;
                 spot *p = &spots[l][y][x];
@@ -1826,6 +1847,9 @@ static void emit_ball(build_ctx *c, int l, int x, int y)
             }
         }
 }
+
+#include "scene3d_turned.h"
+#include "scene3d_relief.h"
 
 /* ---- trees ----
    Foliage is one rounded surface over the ground it covers: a height per 4
@@ -3097,6 +3121,7 @@ static void build_shaped(build_ctx *c)
     find_windows(c->s);
     grow_trees(c->s);
     find_grass(c->s, 0);
+    find_relief(c->s);
     if (grass_x < 0 && c->s->mood == CT_MOOD_NIGHT && !c->s->water && !have_terrain)
         find_grass(c->s, 1);
     memset(top_h, 0, sizeof top_h);
@@ -3126,6 +3151,33 @@ static void build_shaped(build_ctx *c)
                 if (p->kind == CT_SHAPE_BALL) {
                     if (!(x & 1) && !(y & 1))
                         emit_ball(c, l, x, y);
+                    continue;
+                }
+                if (have_relief && p->kind == '_' && emit_relief(c, l, x, y)) {
+                    ground = 1;
+                    continue;
+                }
+                if (l && sunk[y][x]) {
+                    /* (wider, as it is farther from the eye: else dark shows beside it) */
+                    static const float WIDE[3] = {1.28f, 0, 0};
+                    float mid = s->area[2] > 0 ? 0.5f * (float)(s->area[0] + s->area[2]) : 8.0f * (float)s->map_w;
+                    float o[3] = {mid + WIDE[0] * (8.0f * (float)x - mid), -BELOW, 8.0f * (float)y - BELOW};
+                    emit_tile(c, l, x, y, o, WIDE, Z, S3D_N_UP, S3D_OPAQUE);
+                    for (int k = 1; (y == 0 || !sunk[y - 1][x]) && k <= 12 && k <= y; k++) {   /* (and on, behind what stands there) */
+                        if (tile_empty(s, layer_of(s, 1), layer_of(s, 1)->tiles[(y - k) * CT_SCENE_STRIDE + x]))
+                            break;
+                        o[2] -= 8;
+                        emit_tile(c, l, x, y - k, o, WIDE, Z, S3D_N_UP, S3D_OPAQUE);
+                    }
+                    ground = 1;
+                    continue;
+                }
+                if (p->kind == CT_SHAPE_TURNED) {
+                    emit_round(c, l, x, y);
+                    continue;
+                }
+                if (slab[l][y][x] && p->kind != 'f' && p->kind != 's' && p->kind != 'r') {
+                    emit_slab(c, l, x, y, p->kind == '_' ? ground_at(s, 8 * (float)x + 4, 8 * (float)y + 4) : (float)p->h);
                     continue;
                 }
                 if (rails[l][y][x] > 1) {

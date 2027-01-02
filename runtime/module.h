@@ -125,6 +125,15 @@ typedef struct {
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
 #define CT_SHAPE_BALL     'o'   /* all four of a 16 x 16 cell: a round thing on the floor, its picture bent over it */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
+/* Solid out of their own picture: a round thing (a pot, a barrel) in one column of
+   cells, its outline turned about its middle; it ends at the next FOOT (WIDE: of any
+   width, all that touches); and a flat one (a book, a plate) some px thick. */
+#define CT_SHAPE_TURNED   'V'
+#define CT_SHAPE_TURNED_FOOT 'G'
+#define CT_SHAPE_TURNED_WIDE 'X'
+#define CT_SHAPE_SLAB     'J'
+/* On the back layer: far down under the place, seen past its edges and through its gaps. */
+#define CT_SHAPE_BELOW    'E'
 #define CT_SHAPE_STAIRS   'S'   /* floor: stairs, up to the north */
 #define CT_SHAPE_RAIL     '/'   /* a banister beside stairs; elsewhere '2' */
 /* A tileset with these is a landscape (frontend/hd2d/scene3d_terrain.h): */
@@ -169,6 +178,14 @@ typedef struct {
 enum { CT_LIGHT_STEADY, CT_LIGHT_FLAME, CT_LIGHT_PULSE, CT_LIGHT_ALARM /* turns */, CT_LIGHT_FAULTY /* goes out now and then */,
        /* and with the thing itself, that the picture has not: */
        CT_LIGHT_BARREL /* a fire in one */, CT_LIGHT_SCONCE, CT_LIGHT_MANHOLE /* the moon through it; reach: its beam, twice as wide */ };
+
+/* Where a place painted as one picture stands out of its plane, px: what is
+   bright in it this high at most. */
+typedef struct {
+    int16_t x0, y0, x1, y1;
+    int16_t flat_x, flat_y, flat_w, flat_h;   /* but for an oval of ground in it: its middle, its half width and height */
+    int16_t high;
+} ct_scene_relief;
 
 /* What the years (and worse) have done to a place's floor. */
 typedef struct {
@@ -432,6 +449,9 @@ typedef struct {
     uint8_t painted_foe;    /* who they fight is the place's own picture, its sprites pieces of it: no line round them */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */
     uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
+    uint8_t n_relief;        /* CT_SCENE_FIELD */
+    const ct_scene_relief *relief;
+    uint8_t shaft;           /* it hangs over one: what is CT_SHAPE_BELOW is in the dark, and mist drifts there */
     uint8_t sewer;           /* its water is a dark sheet, half clear, in its second layer: tiles 3B4-3B6, 3FA and 3FB where a pipe spills */
     int16_t cat[2];          /* in it: where the cat sits (map px; 0: nowhere), that looks the part there */
     int16_t prop[2][2];      /* and the box and the can: solid in the view (the same) */
