@@ -235,6 +235,44 @@ static int emit_spun(s3d_mesh *m, int form, float X, float Z, float base, float 
     return 1;
 }
 
+/* A flat-sided thing: its picture as a plate so deep, its edge px going on over
+   the sides; or (deep 0) lying on the floor as it is drawn. */
+static int emit_plate(s3d_mesh *m, float X, float Z, float base, float stretch, float deep, float near_)
+{
+#define ON(u_, v_) ((u_) >= 0 && (v_) >= 0 && (u_) < HUNG_W && (v_) < HUNG_H && hung[v_][u_].on)
+    for (int v = 0; v < HUNG_H; v++)
+        for (int u = 0; u < HUNG_W; u++) {
+            if (!ON(u, v))
+                continue;
+            float a = X + (float)(u - HUNG_W / 2), b = a + 1, h1 = base + (float)(HUNG_FOOT - v) * stretch, h0 = h1 - stretch, z1 = Z + 0.5f * deep, z0 = z1 - deep;
+            const hung_px *p = &hung[v][u];
+            static const float south[4][2] = {{0, 1}, {0, 1}, {0, 1}, {0, 1}}, up[4][2] = {{0}}, west[4][2] = {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}}, east[4][2] = {{1, 0}, {1, 0}, {1, 0}, {1, 0}};
+            if (deep <= 0) {
+                float z = Z - (float)(HUNG_FOOT - v), c[4][3] = {{a, base + 0.2f, z}, {b, base + 0.2f, z}, {a, base + 0.2f, z + 1}, {b, base + 0.2f, z + 1}};
+                if (!hung_face(m, p, c, (float (*)[2])up, 0, 0))
+                    return 1;
+                continue;
+            }
+            float c[4][3] = {{a, h1, z1}, {b, h1, z1}, {a, h0, z1}, {b, h0, z1}};
+            if (!hung_face(m, p, c, (float (*)[2])south, 0, near_))
+                return 1;
+            if (!ON(u, v - 1)) {
+                float t[4][3] = {{a, h1, z0}, {b, h1, z0}, {a, h1, z1}, {b, h1, z1}};
+                hung_face(m, p, t, (float (*)[2])up, 0, near_);
+            }
+            if (!ON(u - 1, v)) {
+                float t[4][3] = {{a, h1, z0}, {a, h1, z1}, {a, h0, z0}, {a, h0, z1}};
+                hung_face(m, p, t, (float (*)[2])west, 0, near_);
+            }
+            if (!ON(u + 1, v)) {
+                float t[4][3] = {{b, h1, z1}, {b, h1, z0}, {b, h0, z1}, {b, h0, z0}};
+                hung_face(m, p, t, (float (*)[2])east, 0, near_);
+            }
+        }
+#undef ON
+    return 1;
+}
+
 /* Object k, if it is one of the two. The head has the chain's links with it;
    the chain's own pictures, which grow and shrink, aren't drawn then. */
 static int emit_hung(const ct_scene *s, s3d_mesh *m, int k, int foot_sy, int parts, float Z, float base, float stretch, float near_)
@@ -248,6 +286,8 @@ static int emit_hung(const ct_scene *s, s3d_mesh *m, int k, int foot_sy, int par
     int n = hung_read(s, k, foot_sy, parts), y0 = HUNG_H, y1 = 0;
     if (!n)
         return 0;
+    if (o->form >= CT_FORM_SLAB)
+        return emit_plate(m, (float)o->x, Z, base, stretch, o->form == CT_FORM_FLAT ? 0 : o->form == CT_FORM_BOX ? 12 : 7, near_);
     if (o->form >= CT_FORM_ROUND)
         return emit_spun(m, o->form, (float)o->x, Z, base, stretch, near_);
     for (int y = 0; y < HUNG_H; y++)

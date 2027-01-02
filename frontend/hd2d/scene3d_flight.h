@@ -79,6 +79,22 @@ static void emit_shaft(build_ctx *c, int k)
         }
 }
 
+/* Where the dark cuts a flight off its picture has no steps there: as further up. */
+static int flight_col(const ct_scene *s, int k, int X)
+{
+    const ct_scene_layer *L = layer_of(s, 0);
+    int x0 = 8 * stairs[k].x0, w = 8 * (stairs[k].x1 - stairs[k].x0 + 1), west = stairs[k].kind == L_WEST;
+    for (int go = 0; flight[k].cut && L && go < 8; go++) {
+        float t = ((float)(X - x0) + 0.5f) / (float)w, h = flight[k].la + (flight[k].lb - flight[k].la) * (west ? 1 - t : t);
+        int y = (int)((0.5f * (flight[k].back + flight[k].front) - h) / 8), to = X + (west ? -16 : 16);
+        if (y < 0 || y + 1 >= 2 * s->map_h || to < x0 || to >= x0 + w ||
+            !(plain_dark(s, L, L->tiles[y * CT_SCENE_STRIDE + (X >> 3)]) || plain_dark(s, L, L->tiles[(y + 1) * CT_SCENE_STRIDE + (X >> 3)])))
+            break;
+        X = to;
+    }
+    return X;
+}
+
 static void emit_flight(build_ctx *c, int k)
 {
     const ct_scene *s = c->s;
@@ -92,7 +108,9 @@ static void emit_flight(build_ctx *c, int k)
     for (int X = x0; X < x1; X++) {
         float t = ((float)(X - x0) + 0.5f) / (float)(x1 - x0), rgb[3];
         h[X] = la + (lb - la) * (west ? 1 - t : t), lum[X] = -1;
-        if (flight_px(s, k, X, h[X], &l, &ty) && map_pixel(s, layer_of(s, l), X, 8 * ty + 4, rgb))
+        int P = flight_col(s, k, X);
+        t = ((float)(P - x0) + 0.5f) / (float)(x1 - x0);
+        if (flight_px(s, k, P, la + (lb - la) * (west ? 1 - t : t), &l, &ty) && map_pixel(s, layer_of(s, l), P, 8 * ty + 4, rgb))
             lum[X] = 0.3f * rgb[0] + 0.55f * rgb[1] + 0.15f * rgb[2];
     }
     static uint8_t riser[8 * T];
@@ -116,26 +134,27 @@ static void emit_flight(build_ctx *c, int k)
         float was = now;
         if (riser[X] && (!i || !riser[before]))
             now += each;
-        if (!flight_px(s, k, X, la + (lb - la) * ((float)i + 0.5f) / (float)(x1 - x0), &l, &ty))
+        int P = flight_col(s, k, X);
+        if (!flight_px(s, k, P, la + (lb - la) * ((float)(west ? x1 - 1 - P : P - x0) + 0.5f) / (float)(x1 - x0), &l, &ty))
             continue;
         float a = (float)X, b = a + 1, low = west ? b : a;
         for (float z = back; z < front; z += 8) {
             float d = fminf(8, front - z), tread[4][3] = {{a, now, z}, {b, now, z}, {a, now, z + d}, {b, now, z + d}};
-            flight_quad(c, l, X, ty, tread, 0, d, 0, 0);
+            flight_quad(c, l, P, ty, tread, 0, d, 0, 0);
             if (now > was) {     /* the step's own front, towards its foot */
                 float up[4][3] = {{low, now, west ? z + d : z}, {low, now, west ? z : z + d}, {low, was, west ? z + d : z}, {low, was, west ? z : z + d}};
-                flight_quad(c, l, X, ty, up, 0, fminf(8, now - was), west ? 0.98f : -0.98f, 0);
+                flight_quad(c, l, P, ty, up, 0, fminf(8, now - was), west ? 0.98f : -0.98f, 0);
             }
         }
         /* Its open side: the ends of the steps, and in their shade what bears them. */
-        int shade = X, sl, sy;
+        int shade = P, sl, sy;
         for (int j = 0; j < 9 && !riser[shade]; j++)
-            shade = X + (j & 1 ? -(j + 1) / 2 : j / 2 + 1), shade = shade < x0 ? x0 : shade >= x1 ? x1 - 1 : shade;
+            shade = P + (j & 1 ? -(j + 1) / 2 : j / 2 + 1), shade = shade < x0 ? x0 : shade >= x1 ? x1 - 1 : shade;
         int dim = flight_px(s, k, shade, h[shade], &sl, &sy);
         for (float y = now; y > la;) {
             int edge = y > now - 2.5f || !dim;
             float d = fminf(edge && dim ? 2.5f : 8, y - la), q[4][3] = {{a, y, front}, {b, y, front}, {a, y - d, front}, {b, y - d, front}};
-            flight_quad(c, edge ? l : sl, edge ? X : shade, edge ? ty : sy, q, 0, d, 0, 0.98f);
+            flight_quad(c, edge ? l : sl, edge ? P : shade, edge ? ty : sy, q, 0, d, 0, 0.98f);
             y -= d;
         }
         /* The wall's part of its tiles: what the picture has over the steps. */

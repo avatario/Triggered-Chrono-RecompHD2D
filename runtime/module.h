@@ -236,7 +236,8 @@ typedef struct {
 } ct_scene_object;
 
 enum { CT_FORM_NONE, CT_FORM_HEAD /* an axe's, hung up */, CT_FORM_CHAIN /* what it hangs on */,
-       CT_FORM_ROUND /* a ball, a bell */, CT_FORM_BARREL /* round, seen from above */, CT_FORM_GEM /* of six sides */, CT_FORM_SPIRE /* of four */ };
+       CT_FORM_ROUND /* a ball, a bell */, CT_FORM_BARREL /* round, seen from above */, CT_FORM_GEM /* of six sides */, CT_FORM_SPIRE /* of four */,
+       CT_FORM_SLAB /* a plate, as thick as a stone */, CT_FORM_BOX, CT_FORM_FLAT /* part of the floor */ };
 
 /* What an effect's object shows, for a view that can do better than its
    pictures. */

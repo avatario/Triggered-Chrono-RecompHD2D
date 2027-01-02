@@ -456,6 +456,9 @@ static uint8_t form_of(unsigned id)
     case 0x6C: return CT_FORM_BARREL;
     case 0x60: return CT_FORM_GEM;
     case 0xAC: return CT_FORM_SPIRE;
+    case 0x5D: return CT_FORM_SLAB;   /* a gravestone */
+    case 0xB7: return CT_FORM_BOX;
+    case 0xA7: return CT_FORM_FLAT;
     }
     return CT_FORM_NONE;
 }

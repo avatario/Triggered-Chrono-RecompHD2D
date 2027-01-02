@@ -21,7 +21,7 @@ static struct { int x0, y0, x1, y1, a, b, kind, rows; float d; } stairs[MAX_STAI
 
 /* Stairs to the side that are one straight flight (scene3d_flight.h): from
    height la to lb, and from back to front on the ground; its first row by column. */
-static struct { int on; float la, lb, back, front; int16_t top[T]; } flight[MAX_STAIRS];
+static struct { int on, cut; float la, lb, back, front; int16_t top[T]; } flight[MAX_STAIRS];
 /* One down through an opening of the floor, off the map: the opening's tiles
    (on: 2). Its picture shows the boards of the shaft's far side, and the first steps. */
 static struct { int x0, y0, x1, y1, open; } shaft[MAX_STAIRS];   /* (open: no rail before it, broad steps) */
@@ -341,27 +341,43 @@ static void lift_things(int W, int H)
 
 /* Flight k to the side, from la to lb: is its picture one straight flight, as
    deep everywhere? Then flight[k] says where. */
-static int flight_fits(int k, float la, float lb, int H)
+static int flight_reads(const ct_scene *s, int k, float la, float lb, int H, int dark)
 {
     int x0 = stairs[k].x0, w = stairs[k].x1 - x0 + 1, west = stairs[k].kind == L_WEST;
-    float back = -1e9f, most = -1e9f, least = 1e9f, front = 1e9f;
+    float back = -1e9f, most = -1e9f, least = 1e9f, front = 1e9f, cut = -1e9f;
     if (fabsf(lb - la - 8.0f * (float)w) > 8 || w < 4)
         return 0;
     for (int x = x0; x < x0 + w; x++) {
-        int v0 = -1, v1 = -1;
+        int v0 = -1, v1 = -1, last = -1;
         for (int y = 0; y < H; y++)
-            if (lv_kind[y][x] == stairs[k].kind && lv_reg[y][x] == k + 1)
-                v0 = v0 < 0 ? y : v0, v1 = y + 1;
+            if (lv_kind[y][x] == stairs[k].kind && lv_reg[y][x] == k + 1) {
+                last = y + 1;
+                if (!dark || v0 < 0 || spots[1][y][x].kind || !layer_of(s, 0) || !plain_dark(s, layer_of(s, 0), layer_of(s, 0)->tiles[y * CT_SCENE_STRIDE + x]))
+                    v0 = v0 < 0 ? y : v0, v1 = y + 1;
+            }
         if (v0 < 0)
             return 0;
         flight[k].top[x] = (int16_t)v0;
         int i = west ? x0 + w - 1 - x : x - x0;
         float h0 = la + (lb - la) * (float)i / (float)w;
         back = fmaxf(back, 8.0f * (float)v0 + h0 + 8), least = fminf(least, 8.0f * (float)v0 + h0);
-        front = fminf(front, 8.0f * (float)v1 + h0), most = fmaxf(most, 8.0f * (float)v1 + h0);
+        float end = 8.0f * (float)v1 + h0;
+        if (v1 < last)   /* (cut off by the dark there) */
+            cut = fmaxf(cut, end);
+        else
+            front = fminf(front, end), most = fmaxf(most, end);
     }
+    if (front > 1e8f)
+        front = most = cut;
+    flight[k].cut = cut > -1e8f;
     flight[k].back = back, flight[k].front = front + 4;
     return back - least <= 26 && most - front <= 26 && front + 4 - back >= 14;
+}
+
+/* (as one the dark cuts off below, else as it is) */
+static int flight_fits(const ct_scene *s, int k, float la, float lb, int H)
+{
+    return flight_reads(s, k, la, lb, H, 1) || flight_reads(s, k, la, lb, H, 0);
 }
 
 /* Flight k goes down out of a room through an opening: where that is. */
@@ -393,6 +409,80 @@ static int find_shaft(const ct_scene *s, int k, int H, int known)
     flight[k].back = 8.0f * (float)y0, flight[k].front = 8.0f * (float)y1;
     flight[k].la = -40, flight[k].lb = 0, flight[k].on = 2;
     return 1;
+}
+
+/* Cell (x, y), upright at z. */
+static void stand_wall(int x, int y, float z)
+{
+    for (int l = 0; l < 2; l++)
+        if (spots[l][y][x].kind == '_' || (spots[l][y][x].kind == 'f' && spots[l][y][x].loose != 2)) {
+            spots[l][y][x].kind = 'f', spots[l][y][x].loose = 0;
+            spots[l][y][x].z = (int16_t)z, spots[l][y][x].h = (int16_t)(z - 8.0f * (float)(y + 1));
+        }
+    lv_kind[y][x] = L_WALL;
+    lv_lo[y][x] = lv_hi[y][x] = z - 8.0f * (float)(y + 1);
+}
+
+/* A stairwell: the wall behind a flight is one wall up to the flight over it
+   (its foot drawn halfway is no floor), and that one ends on a landing. */
+/* The bricks among the steps' own tiles: over them, under them, or hidden. */
+static void part_bricks(const ct_scene *s, int k, int H)
+{
+    for (int x = stairs[k].x0; x <= stairs[k].x1; x++)
+        for (int y = 0; y < H; y++) {
+            if (lv_kind[y][x] != stairs[k].kind || lv_reg[y][x] != k + 1)
+                continue;
+            float at = 8.0f * (float)y + 4 + 0.5f * (lv_side[y][x][0] + lv_side[y][x][1]);
+            float z = at < flight[k].back + 4 ? flight[k].back : at > flight[k].front - 4 ? flight[k].front + 1 : 0;
+            int steps = layer_of(s, 0) && spots[0][y][x].kind == '_' && coverage(s, 0, x, y) >= 16;
+            for (int l = 0; l < 2; l++)
+                if ((spots[l][y][x].kind == 'f' && !spots[l][y][x].loose) || (l && spots[1][y][x].kind == '_' && steps))   /* (or a wall's foot) */
+                    spots[l][y][x].kind = z > 0 ? 'f' : 0, spots[l][y][x].z = (int16_t)z, spots[l][y][x].h = (int16_t)(z - 8.0f * (float)(y + 1));
+        }
+}
+
+static void find_stairwells(const ct_scene *s, int n_st)
+{
+    uint8_t well[MAX_STAIRS] = {0};
+    for (int k = 0; k < n_st; k++) {
+        if (flight[k].on != 1)
+            continue;
+        int j = 0;
+        for (; j < n_st; j++)
+            if (flight[j].on == 1 && stairs[j].kind != stairs[k].kind && stairs[j].x0 >= stairs[k].x0 && stairs[j].x1 <= stairs[k].x1 &&
+                stairs[j].y0 < stairs[k].y0 && fabsf(flight[j].la - flight[k].lb) < 1)
+                break;
+        for (int x = stairs[k].x0; x <= stairs[k].x1 && (j < n_st || flight[k].cut); x++) {
+            int y = flight[k].top[x] - 1, feet = 0, n = 0;
+            for (int v = y; v >= 0 && lv_kind[v][x] < L_EAST && v > y - 12; v--, n++) {
+                int run = 0;
+                while (v - run >= 0 && lv_kind[v - run][x] == L_FLOOR && run < 3)
+                    run++;
+                if (run > 2 || (run && (v - run < 0 || lv_kind[v - run][x] != L_WALL)))
+                    break;
+                if (run)
+                    feet = 1, v -= run - 1, n += run - 1;
+            }
+            int over = y - n >= 0 && lv_kind[y - n][x] >= L_EAST, land = j < n_st && (x < stairs[j].x0 || x > stairs[j].x1);
+            if (!feet && !over && !land)
+                continue;
+            well[k] = 1, well[j < n_st ? j : k] = 1;
+            float back = flight[k].back, lb = land ? flight[j].lb : 1e9f;
+            for (; n > 0 && 8.0f * (float)(y + 1) + lb > back + 0.5f; y--, n--)
+                stand_wall(x, y, back);
+            if (!land || over)
+                continue;
+            for (; n > 0 && spots[0][y][x].kind == '_' && coverage(s, 0, x, y) >= 32; y--, n--) {
+                spots[0][y][x].h = (int16_t)lb, spots[1][y][x].kind = 0;
+                lv_kind[y][x] = L_FLOOR, lv_reg[y][x] = 0, lv_lo[y][x] = lv_hi[y][x] = lb;
+            }
+            for (back = 8.0f * (float)(y + 1) + lb; y >= 0 && lv_kind[y][x] == L_WALL; y--)
+                stand_wall(x, y, back);
+        }
+    }
+    for (int k = 0; k < n_st; k++)
+        if (well[k])
+            part_bricks(s, k, 2 * s->map_h);
 }
 
 static void find_levels(build_ctx *c)
@@ -538,7 +628,7 @@ static void find_levels(build_ctx *c)
            steps lie, and who climbs them goes straight on. One that leads down
            is seen from above, as it is drawn.) */
         if (stairs[k].kind != L_STAIR && (!a || !b))
-            d = a && flight_fits(k, 0, (float)most, H) ? most : 0;
+            d = a && flight_fits(s, k, 0, (float)most, H) ? most : 0;
         stairs[k].d = a && a == b ? 0 : (float)(d & ~7);
     }
     /* From the largest floor on, over the stairs. */
@@ -656,7 +746,7 @@ static void find_levels(build_ctx *c)
                 continue;
             }
             /* One that climbs as its picture does, a px for a px, is straight. */
-            if (!flight_fits(k, la, lb, H))
+            if (!flight_fits(s, k, la, lb, H))
                 continue;
             flight[k].on = 1, flight[k].la = la, flight[k].lb = lb;
             have_levels = 1;
@@ -763,6 +853,7 @@ static void find_levels(build_ctx *c)
                 p->h = (int16_t)(p->h + up);
                 p->z = (int16_t)(p->z ? p->z + up : 0);
             }
+    find_stairwells(s, n_st);
 }
 
 /* The floor's height at map px (x, y). */
