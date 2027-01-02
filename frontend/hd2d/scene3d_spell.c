@@ -79,6 +79,7 @@ static void paint(const ct_scene *s, const ct_scene_object *o)
 }
 
 /* One piece of it, all that hangs together from (x, y) on. */
+static int blood_;
 static void piece(int k, int x, int y, seen_ *q)
 {
     static int todo[W * H];
@@ -111,6 +112,8 @@ static void piece(int k, int x, int y, seen_ *q)
     float w = (float)(x1 - x0 + 1), h = (float)(y1 - y0 + 1), fill = (float)n / (w * h);
     /* (its color: what most of it is, not the white of its glints) */
     *q = (seen_){NOTHING, k, (float)(x0 + x1 + 1) / 2 - X0, (float)(y0 + y1 + 1) / 2 - Y0, w, h, (float)n, {(float)(c[0] / wt), (float)(c[1] / wt), (float)(c[2] / wt)}};
+    if (now_ & CT_SPELL_DARK && red > 0.9 * n && c[1] < 0.12 * c[0] && c[2] < 0.12 * c[0])
+        blood_ += n;        /* (drops, as they are drawn) */
     float lum = most / (float)wt, aspect = w / h;
     int hollow = 0;     /* nothing about its middle */
     for (int j = -2; j <= 2; j++)
@@ -144,6 +147,7 @@ void s3d_spell_look(const ct_scene *s)
             continue;
         paint(s, o);
         memset(done, 0, sizeof done);
+        blood_ = 0;
         int from = n_seen;
         float all = 0, known = 0, fire = 0, gas = 0;
         for (int y = 0; y < H; y++)
@@ -154,7 +158,7 @@ void s3d_spell_look(const ct_scene *s)
                     all += q->n, known += q->what ? q->n : 0, fire += q->what == FIRE ? q->n : 0, gas += q->what == GAS ? q->n : 0;
                 }
         int made = s->spell & ~(CT_SPELL_MEND | CT_SPELL_MIND | CT_SPELL_RAY);
-        if (known < 0.75f * all && gas < 0.4f * all && !made) {      /* (a thing: a clock, a heart; its picture stays) */
+        if ((known < 0.75f * all && gas < 0.4f * all && !made) || (float)blood_ > 0.7f * all) {      /* (a thing: a clock, a heart; its picture stays) */
             n_seen = from;
             continue;
         }
@@ -279,6 +283,8 @@ static int shape_from(const uint8_t *out, int x, int y, int dark, shape_ *q)
     int sky = y0 == 0 || (y0 >= 25 && y0 <= 30 && row1[y0] - row0[y0] + 1 >= 0.85f * w && lean < 0.09f && wide_ > 0.85f);
     int shaft = sky && x0 > 0 && x1 < SW - 1 && wide_ > 0.6f && lean < (w < 16 ? 0.20f : 0.12f);      /* (a narrow one turns about) */
     int what = disc ? DOME : (lean < 0.05f || shaft) && sky && h + (float)y0 > 1.1f * w ? BEAM : lean < 0.05f && y0 > 0 && wide_ > 0.66f && (wide_ < 0.97f || (n < 160 && of_ & CT_SPELL_BOLT)) && h < 1.35f * w && jag < 4.5f ? DOME : 0;
+    if (dark && of_ & CT_SPELL_DARK && c[0] > 70.0 * n && c[1] + c[2] < 0.25 * c[0])
+        return 0;       /* (blood: as the console has it) */
     int black = dark && of_ & CT_SPELL_DARK && left < 24.0 * n;
     if (n < 50 && what != DOME)
         return 0;

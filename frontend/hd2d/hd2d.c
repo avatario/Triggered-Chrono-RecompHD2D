@@ -2583,19 +2583,23 @@ static void math_update(const ct_scene *sc)
     }
     /* A narrow light that comes in at the top and ends on the ground stands
        upright there; one on the floor would lean and break over what is high. */
-    int top = 0, foot = 0, wide = 0, first = 0;
+    int top = 0, foot = 0, wide = 0, first = 0, over_ = 0;
     while (top < H - 1 && under_[top] < 0 && d[top][0][3] == 1 && !memcmp(d[top][0], d[top][W - 1], sizeof d[0][0]) &&
            !memcmp(d[top][0], d[top][W / 2], sizeof d[0][0]))
         top++;
-    for (int y = 0; y < H && !beam; y++) {
+    for (int y = 0; y < H; y++) {
         int n = 0;
         for (int x = 0; x < W; x++)
             n += fmaxf(d[y][x][0], fmaxf(d[y][x][1], d[y][x][2])) > 0.3f;
         wide = n > wide ? n : wide;
         foot = n ? y : foot;
+        over_ = over_ ? over_ : n;
         if (n && !math_foot)
             first = y, math_foot = y < 48 && (y <= top + 2 || under_[y - 1] >= 0) ? 1 : -1;   /* (where it begins) */
     }
+    /* (in a place's own scene: only one that gets narrower all the way down) */
+    if (beam && (over_ + 4 < wide || over_ < 40 || first > 2))
+        math_foot = 0;
     math_foot = math_foot > 0 && wide < 112 && foot > 60 && foot < 200 ? (float)foot : 0;
     for (int y = 0; y < first && math_foot > 0; y++)   /* (and on up, behind a line of text) */
         memcpy(d[y], d[first + 1], sizeof d[y]);
@@ -2983,6 +2987,11 @@ static void light_lamps(const ct_scene *sc, const float *at)
         float pos[3], c[3], reach;   /* and the effects' */
         for (int k = 0; g.s3.fx > 0 && s3d_fx_light(k, pos, c, &reach); k++) {
             float dx = pos[0] - at[0], dz = pos[2] - at[2];
+            float here = fmaxf(room_at(pos[0], pos[2] - pos[1]), room_at(pos[0], pos[2] - pos[1] + 24));
+            if (here < 0.02f)
+                continue;   /* (from a room that isn't shown) */
+            for (int i = 0; i < 3; i++)
+                c[i] *= here;
             lamp_paint = s3d_fx_paint(k);
             s3d_fx_aim(k, lamp_aim);
             add_lamp(d, 0.25f * (dx * dx + dz * dz), pos, c, g.s3.lamps * (sc->sky && lamp_paint < 0.5f ? 0.8f : 1.0f), reach,
@@ -3654,15 +3663,22 @@ static void s3d_update(const ct_scene *sc)
         memcpy(kept, sc->cgram, sizeof kept);
     /* (A blow lifts every color for a moment, black too: what was black between
        the rooms, and the outlines, stay so, or all that isn't there shows.) */
-    static uint16_t calm_pal[128];
+    static uint8_t has_color[128];   /* (pictures it had some: a flame's goes on and off, a blow is short) */
     static uint32_t calm_map;
-    if (!sc->battle || sc->mode != CT_SCENE_FIELD)
-        memcpy(calm_pal, sc->cgram, sizeof calm_pal), calm_map = sc->mode == CT_SCENE_FIELD ? sc->map_id + 1u : 0;
+    uint32_t calm_now = sc->mode == CT_SCENE_FIELD ? sc->map_id + 1u : 0;
+    if (calm_map != calm_now)
+        memset(has_color, 0, sizeof has_color), calm_map = calm_now;
+    for (int k = 0; k < 128; k++) {
+        if (sc->cgram[k] & 0x739C)
+            has_color[k] += has_color[k] < 90 ? sc->battle ? 1 : 30 : 0;
+        else if (has_color[k] < 90)
+            has_color[k] = 0;
+    }
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
-        if (k < 128 && calm_map == sc->map_id + 1u && !(calm_pal[k] & 0x739C) && !(c & 0x4210))   /* (not where all ends in white) */
-            c = calm_pal[k];
+        if (k < 128 && calm_map && has_color[k] < 90 && !(c & 0x4210))   /* (not where all ends in white) */
+            c = 0;
         if (cast_ && k >= 16 && k < 128) {
             unsigned o = 0;
             for (int i = 0; i < 15; i += 5) {
@@ -5065,13 +5081,14 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             way = (sc->dark_side & 1 ? -1.0f : 1.0f) / (0.30f * (float)rw);
         }
         p_glUniform3f(U(P, "uSeam"), seam[0], seam[1], way);
+        p_glUniform1f(U(P, "uRim"), (float)sc->back_rim / 255.0f);
         p_glUniform4f(U(P, "uDisc"), sc->back_disc[0], sc->back_disc[1], sc->back_disc[2], (float)(g.frame % 360000u) / 60.0f);
         int math = math_tex && math_on;
         bind_tex(9, math_tex ? math_tex : g.t_mat);
         p_glUniform1i(U(P, "uMath"), 9);
         p_glUniform1f(U(P, "uMathAmt"), math ? 1.0f : 0.0f);
         float beam[4] = {0};
-        if (math && math_foot > 0 && sc->battle) {   /* (as scene3d.frag stands it up) */
+        if (math && math_foot > 0) {   /* (as scene3d.frag stands it up) */
             float C[3] = {eye[0], at[1], math_foot + (float)sc->camera_y + at[1]}, to[3] = {0, C[1] - eye[1], C[2] - eye[2]};
             float l = sqrtf(to[1] * to[1] + to[2] * to[2]), sx[2], sy[2];
             for (int i = 0; i < 2; i++) {   /* the corners top left and bottom right */

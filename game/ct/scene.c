@@ -603,7 +603,7 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         int x = in.x - in.origin_x - out->camera_x, y = in.y - in.origin_y - out->camera_y;
         /* (Who waits for their turn beside a room, where only the dark is, isn't
            shown: the console doesn't look there, or has that dark before them.) */
-        if (k != out->player && have_shapes && ob->fx == CT_FX_NONE && out->vram && out->cgram && bare_at(out, in.x, in.y - 2) &&
+        if (k != out->player && have_shapes && ob->fx == CT_FX_NONE && !out->back_tiles && out->map_id != 0x0B0 && out->map_id != 0x1BE && out->vram && out->cgram && bare_at(out, in.x, in.y - 2) &&
             (x + in.w <= 0 || x >= 256 || y + in.h <= 0 || y + in.origin_y >= 232 ||
              dark_before(out, in.x, in.y - 2))) {
             for (int j = 0; j < ob->n_pieces; j++)
@@ -1260,7 +1260,7 @@ static void loose_front(const uint8_t *w, ct_scene *out)
         out->back_chr = out->layer[1].chr_base;
         out->layer[1].present = 0;
     }
-    if (w[L2_W] != w[L1_W] || w[L2_H] != w[L1_H] || out->vista || never || runs >= 12)
+    if (w[L2_W] != w[L1_W] || w[L2_H] != w[L1_H] || out->vista || out->back_tiles || never || runs >= 12)
         return;
     if (!d[2] && !d[3])
         off[0] -= d[0], off[1] -= d[1];
@@ -1268,7 +1268,11 @@ static void loose_front(const uint8_t *w, ct_scene *out)
         never = 1;
         return;
     }
-    if (!off[0] && !off[1])
+    /* (the back layer may come a picture later than the front one: that is no way apart) */
+    int near_ = abs(off[0]) + abs(off[1]) <= 8;
+    if (near_ && (d[2] || d[3]))
+        off[0] = off[1] = 0;
+    if (near_)
         return;
     out->front_loose = 1;
     out->front_x = off[0], out->front_y = off[1];
@@ -1576,6 +1580,25 @@ int ct_game_scene(ct_scene *out)
             memcpy(&top[y * CT_SCENE_STRIDE], &top[24 * CT_SCENE_STRIDE], CT_SCENE_STRIDE * sizeof *top);
         out->layer[0].tiles = top;
     }
+    if (out->map_id == 0x0AD && out->back_tiles && out->vram) {   /* (stars only once its dark has gone: that lies over them, all around) */
+        unsigned e = out->layer[0].tiles[(out->area[1] / 8 + 1) * CT_SCENE_STRIDE + 1] & 0x3FFu, full_ = 0;
+        for (unsigned v = 0; v < 8; v++) {
+            unsigned at = out->layer[0].chr_base + e * 16 + v;
+            full_ += (((out->vram[at & 0x7FFF] | out->vram[(at + 8) & 0x7FFF]) | (out->vram[at & 0x7FFF] | out->vram[(at + 8) & 0x7FFF]) >> 8) & 0xFF) == 0xFF;
+        }
+        if (full_ == 8)
+            out->back_tiles = NULL;
+    }
+    if (out->map_id == 0x08D && out->layer[0].present) {   /* (a spare of its jar lies in a corner of the map) */
+        static uint16_t tidy[2][CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+        for (int l = 0; l < 2; l++) {
+            memcpy(tidy[l], out->layer[l].tiles, sizeof tidy[l]);
+            for (int y = 30; y < 32; y++)
+                for (int x = 0; x < 2; x++)
+                    tidy[l][y * CT_SCENE_STRIDE + x] = tidy[l][y * CT_SCENE_STRIDE + 4];
+            out->layer[l].tiles = tidy[l];
+        }
+    }
     if (out->map_id == 0x1D9 && out->layer[0].present) {   /* the time machine: its wings are kept beside it until it has them */
         static uint16_t hull[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
         memcpy(hull, out->layer[0].tiles, sizeof hull);
@@ -1598,7 +1621,11 @@ int ct_game_scene(ct_scene *out)
         out->back_h = 64;
         static char flat[sizeof shapes[0]];   /* (seen from the front: a picture) */
         memset(flat, '_', sizeof flat);
+        int sky_ = 0;   /* (no rim before there is a sky about it) */
+        for (int c = 1; c < 128 && out->cgram; c++)
+            sky_ += (out->cgram[c] & 31) + (out->cgram[c] >> 5 & 31) + (out->cgram[c] >> 10 & 31);
         out->back_disc[0] = 124, out->back_disc[1] = 6, out->back_disc[2] = 40;
+        out->back_rim = (uint8_t)(sky_ < 80 ? 0 : sky_ > 4160 ? 255 : (sky_ - 80) / 16);
         out->back_x = u16at(w, 0x1D8B), out->back_y = u16at(w, 0x1D8D);
         out->layer[0].shapes = flat;
         out->back_chr = out->layer[1].chr_base;

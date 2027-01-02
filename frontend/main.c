@@ -1322,6 +1322,38 @@ static void keep_third(const ct_scene *sc)
     } else if (!sc->battle)
         third.w = 0;
 }
+/* A glow is a full round; a torch's flame, thin within its tiles, is seen. */
+static int third_glow(const ct_scene *sc, int x, int y)
+{
+    static uint8_t known[128][128];   /* 1: nothing there, 2: a flame, 3: a glow */
+    static uint32_t of = ~0u;
+    static uint16_t todo[128 * 128];
+    if (of != sc->map_id)
+        of = sc->map_id, memset(known, 0, sizeof known);
+    if (known[y][x])
+        return known[y][x] == 3;
+    int n = 0, px = 0;
+    todo[n++] = (uint16_t)(y * 128 + x), known[y][x] = 2;
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < 9; j++) {
+            int u = todo[i] % 128 + j % 3 - 1, v = todo[i] / 128 + j / 3 - 1, any = 0;
+            if (u < 0 || v < 0 || u >= third.w || v >= third.h || (known[v][u] && j != 4))
+                continue;
+            for (unsigned k = 0; k < 8; k++)
+                for (unsigned b = sc->vram[(third.base + (third.tile[v][u] & 0x3FF) * 8u + k) & 0x7FFF], m = (b | b >> 8) & 0xFF; m; m &= m - 1)
+                    any++;
+            if (j == 4) {
+                px += any;
+                continue;
+            }
+            known[v][u] = any ? 2 : 1;
+            if (any)
+                todo[n++] = (uint16_t)(v * 128 + u);
+        }
+    for (int i = 0; i < n; i++)
+        known[todo[i] / 128][todo[i] % 128] = px > 42 * n ? 3 : 2;
+    return px > 42 * n;
+}
 static int own_third(const ct_scene *sc, const sched_prov_px *q, int k)
 {
     if (!third.w || third.map != sc->map_id)
@@ -1332,7 +1364,7 @@ static int own_third(const ct_scene *sc, const sched_prov_px *q, int k)
         int y = (k / SCHED_WIDTH + d + third.y + (int)sc->camera_y) >> 3;
         y = ((y % third.h) + third.h) % third.h;
         if ((q[k].chr & ~7u) == ((third.base + (third.tile[y][x] & 0x3FF) * 8u) & 0x7FFF))
-            return 1;
+            return third_glow(sc, x, y);
     }
     return 0;
 }

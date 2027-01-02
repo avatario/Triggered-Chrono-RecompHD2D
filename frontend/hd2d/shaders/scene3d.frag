@@ -2318,7 +2318,7 @@ void main()
                 b = 0.0;
             } else
             b *= pastThem(at_, uShaftDir * 200.0, 6.0, obj);
-            lit += (pow(col, vec3(0.85)) * 0.95 + 0.012) * uShaftCol * b * (1.0 - 0.72 * dot(col, vec3(0.3, 0.6, 0.1))) *
+            lit += (pow(col, vec3(0.85)) * 0.95 + 0.012 * smoothstep(0.0015, 0.006, max(col.r, max(col.g, col.b)))) * uShaftCol * b * (1.0 - 0.72 * dot(col, vec3(0.3, 0.6, 0.1))) *
                    (obj ? 0.7 * clamp(0.6 * dot(n, uShaftDir) + 0.4, 0.0, 1.0) : (max(dot(n, uShaftDir), 0.0) + 0.08) * mix(0.22, 1.0, smoothstep(0.25, 0.85, n.y)));   // (a wall is only grazed)
         }
     }
@@ -2346,7 +2346,7 @@ void main()
     if (uMathAmt > 0.0) {
         vec4 f = texture(uMath, clamp(sp, vec2(0.004), vec2(0.996)));   // a: the light a spot keeps (0.5: none; under it, turned to its opposite)
         f.a = clamp((f.a * 255.0 - 128.0) / 127.0, -1.0, 1.0);
-        if (uFight > 0.0 && !obj) {   // what hides the place hangs before it: its shape doesn't climb over things
+        if ((uFight > 0.0 || uMathFoot > 0.0) && !obj) {   // what hides the place hangs before it: its shape doesn't climb over things
             vec3 q = uEye + (vWorld - uEye) * clamp((uEye.y - uCam.z) / max(uEye.y - vWorld.y, 1.0), 0.5, 2.0);
             vec2 s = vec2(q.x - uCam.x, q.z - q.y - uCam.y) / vec2(256.0, 224.0);
             vec4 f2 = texture(uMath, clamp(s, vec2(0.004), vec2(0.996)));

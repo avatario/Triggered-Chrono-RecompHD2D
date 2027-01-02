@@ -403,6 +403,7 @@ typedef struct {
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
     int16_t prism[5];             /* CT_SCENE_FIELD: a hollow pyramid of light stands there: its base's
                                      left, back, right, front, px on the map, its height (0: none) */
+    uint8_t back_rim;             /* (how bright its rim is) */
     int16_t back_disc[3];         /* a black sun before it: its middle on the screen and its radius, px (0: none) */
     uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
                                      that stands still (a machine coming down): layer[0] isn't

@@ -4993,7 +4993,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         standing = who_is(s, o);
         s3d_sprite_image im;
         int whole_pic = sprite_hook && sprite_hook(sprite_hook_user, s, k, &im);
-        if (o->eyes && o->party && p->fx && !lying && o->facing <= 3)
+        if (o->eyes && o->party && (o->n_pieces || o->n_parts) && p->fx && !lying && o->facing <= 3)
         {
             static const float way[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}}, green[3] = {120 / 255.0f, 1, 205 / 255.0f};
             s3d_fx_gaze(k, (float)o->x, base_y + 24 * p->stretch, foot_z, way[o->facing][0], way[o->facing][1], green, 1.5f);

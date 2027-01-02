@@ -272,6 +272,21 @@ static void find_accent(const ct_scene *sc, int day)
     }
 }
 
+/* A searching light goes as far as there is a floor: not out over the dark. */
+static void search_to(const ct_scene *sc, float *x, float *z, float dx, float dz, float r)
+{
+    float l = sqrtf(dx * dx + dz * dz), at = 0;
+    for (float u = 4; l > 0.5f && u < l + 4; u += 4) {
+        float far_ = fminf(u, l), px = *x + dx / l * (far_ + r), pz = *z + dz / l * (far_ + r);
+        int c = s3d_color_at(sc, (int)px, (int)pz);
+        if (c < 0 || (c & 31) + (c >> 5 & 31) + (c >> 10 & 31) < 9 || room_at(px, pz) < 0.5f)
+            break;
+        at = far_;
+    }
+    if (l > 0.5f)
+        *x += dx / l * at, *z += dz / l * at;
+}
+
 /* The shafts nearest to the middle of the view. */
 static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
 {
@@ -348,7 +363,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
         else if (accent == ACC_DRIFT)
             x += 46 * sinf(t * 0.06f + b), z += 22 * sinf(t * 0.047f + 1.7f * b), lit *= 0.75f + 0.25f * sinf(t * 0.11f + b);
         else if (accent == ACC_SEARCH)
-            x += 58 * sinf(t * 0.37f + b), z += 20 * sinf(t * 0.23f + 2 * b);
+            search_to(sc, &x, &z, 58 * sinf(t * 0.37f + b), 20 * sinf(t * 0.23f + 2 * b), 0.8f * shaft[use[k]].r);
         else if (sc->sewer)
             lit *= 1.9f + 0.15f * sinf(t * 0.31f + b);   /* (a thin cloud goes by) */
         else if (golden(sc))
