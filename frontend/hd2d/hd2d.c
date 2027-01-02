@@ -4015,6 +4015,11 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform4f(U(P, "uYard"), !world && sc->vista ? (float)sc->vista->mid : 0.0f, !world && sc->vista ? (float)sc->vista->foot : 0.0f, !world && sc->vista ? a : 0.0f, (float)(g.frame % 360000u) / 60.0f);
     p_glUniform4f(U(P, "uStone"), world ? 0.0f : stony(sc), world || masonry[3] <= 0 ? 0.0f : 1.0f, sc->mood == CT_MOOD_HOT ? 1.0f : 0.0f, masonry[3]);
     p_glUniform4f(U(P, "uRock"), world ? 0.0f : (float)sc->rocky / 255.0f * a, sc->mood == CT_MOOD_CAVE ? 1.0f : 0.0f, sc->sky ? 1.0f : 0.0f, s3d_warm_water() > 0.25f ? 1.0f : 0.0f);
+    /* A cave's edges are cut out as they are painted; not where a glowing
+       shape as large as the screen is drawn over it all: it would shine on
+       the ground below, too. */
+    p_glUniform1f(U(P, "uRagged"), !world && sc->rocky && sc->mood == CT_MOOD_CAVE && masonry[3] > 0 &&
+                  !(sc->layer[2].present && sc->overlay_w == 32 && sc->overlay_h == 32) ? 1.0f : 0.0f);
     static float lo_, hi_;
     static uint32_t h_map = ~0u, h_gen;
     if (!world && sc->rocky && (h_map != sc->map_id || h_gen != sc->map_generation))

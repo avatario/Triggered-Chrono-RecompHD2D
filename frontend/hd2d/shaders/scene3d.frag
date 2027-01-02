@@ -489,6 +489,7 @@ uniform vec4 uWin[8];
 uniform float uWinZ[8];
 uniform vec3 uBeam, uBeamCol;
 uniform vec4 uStone;             // floors of hewn stone, masonry below the edges (uFlow), a dungeon: 0-1
+uniform float uRagged;           // a cave's edges are cut out
 uniform vec4 uRock;              // how much is bare rock, in a cave, under the sky, its water is as warm as wood
 uniform vec4 uSand;              // its color, whether it runs
 uniform int uSinks;
@@ -2274,6 +2275,9 @@ void main()
         none = mix(none, max(none * clamp((q.a * 255.0 - 128.0) / 127.0, 0.0, 1.0) + (q.rgb * 2.0 - 1.004) * uMathAmt, vec3(0.0)), 1.0 - smoothstep(0.0, 0.05, max(o2.x, o2.y)));
     }
 #if !defined(WORLD_MAP) && !defined(MODEL)
+    // A cave's ragged edge: cut out as it is painted (on whichever layer), the deep ground below shows.
+    if (!obj && uRagged > 0.5 && ((vTile >> 20u) & 7u) == 6u && !outside && texelFetch(uFlow, clamp(ivec2(floor(vec2(vWorld.x, vWorld.z - vWorld.y))), ivec2(0), ivec2(1023)), 0).g > 0.5)
+        discard;
     if (nothing && uStone.y > 0.0) {
         vec4 under = belowAt(vWorld);
         none = mix(none, under.rgb, under.a * open * uStone.w);

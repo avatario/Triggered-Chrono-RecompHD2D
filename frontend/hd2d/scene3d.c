@@ -1658,6 +1658,23 @@ static int is_top(char k) { return k == 't' || k == 'b' || k == 's' || k == 'r' 
 /* The height of the top at floor position (x, z), 8 px units; 0: none. */
 static int16_t top_h[T + 32][T];
 
+/* Nothing is painted there on either layer, the dark between rooms: the
+   layer that shows it, + 1. */
+static int dark_top(const ct_scene *s, int x, int y)
+{
+    int any = 0;
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = layer_of(s, l);
+        uint16_t e = L ? L->tiles[y * CT_SCENE_STRIDE + x] : 0;
+        if (!L || tile_empty(s, L, e))
+            continue;
+        if (!plain_dark(s, L, e))
+            return 0;
+        any = l + 1;
+    }
+    return any;
+}
+
 static void emit_shape_sides(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -1684,6 +1701,14 @@ static void emit_shape_sides(build_ctx *c)
                 }
                 for (int d = -1; d <= 1; d += 2) {
                     int nh = x + d >= 0 && x + d < W ? top_h[z][x + d] : 0;
+                    /* A wall's rim, to the dark between rooms: as dark as that
+                       (it hides the back of the wall's other side). */
+                    int dark = 0, dx = x, dy = y;
+                    for (int k = 0; !nh && !l && !dark && k < 9 && x + d >= 0 && x + d < W; k++) {   /* (as the rows next to it) */
+                        dy = k & 1 ? y + (k + 1) / 2 : y - k / 2, dx = x + d;
+                        if (dy >= 0 && dy < H && is_mass(s, x, y) && is_mass(s, x, dy) && (!k || is_mass(s, dx, y)))
+                            dark = dark_top(s, dx, dy);
+                    }
                     int end = !top_h[z + 1][x] || !z || !top_h[z - 1][x];
                     for (int h = g > nh ? g : nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
@@ -1705,11 +1730,15 @@ static void emit_shape_sides(build_ctx *c)
                                  front_of(s, x - d, y, h, &row) >= 0 ? x - d : x;
                             fl = front_of(s, fx, y, h, &row);
                         }
-                        if (fl < 0)
+                        if (fl < 0 && !dark)
                             continue;
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(h + 8),
                                       (float)(8 * (z + (d > 0)))};
                         float u[3] = {0, 0, (float)-d};
+                        if (dark) {
+                            emit_tile(c, dark - 1, dx, dy, o, u, V, S3D_N_UP, S3D_OPAQUE);
+                            continue;
+                        }
                         emit_tile(c, fl, fx, row, o, u, V, d > 0 ? S3D_N_EAST : S3D_N_WEST,
                                   S3D_RAISED);
                     }
