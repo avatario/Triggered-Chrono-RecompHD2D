@@ -320,6 +320,7 @@ vec4 behind()
 uniform sampler2DShadow uShadowMap;
 uniform sampler2D uLightMap;     // point lights, in the console's screen space
 uniform vec3 uLightDir;          // towards the key light
+uniform vec4 uCast;              // towards what casts the shadows; 1: that is a room's windows, behind what faces the eye
 uniform vec3 uKey;
 uniform vec3 uAmbient;
 uniform vec3 uEye;
@@ -1736,8 +1737,20 @@ void main()
 #endif
     vec3 n = ni == 7 ? vec3(0.0, 1.0, 0.0) : NORMALS[min(ni, 5)];
 #ifndef WORLD_MAP
+    vec3 glint = vec3(0.0);
     if (ni == 6) {   // a model's curved face: its slope, towards the eye
-        if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
+        if (obj && vRound.y > 20.0) {   // a chain's link: iron, lit all round it, dark under it and where the next one holds it
+            bool blade_ = vRound.y > 40.0;
+            vec2 s = vec2(vRound.x, vRound.y - (blade_ ? 50.0 : 30.0));
+            vec3 face = cross(dFdx(vWorld), dFdy(vWorld));
+            if (dot(face, uEye - vWorld) < 0.0)
+                face = -face;
+            n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)) * (face.y < 0.0 && !blade_ ? -1.0 : 1.0) + (blade_ ? 0.30 : 0.0), s.y));
+            vec3 K = normalize(uLightDir), V = normalize(uEye - vWorld);
+            float open_ = blade_ ? 1.0 : 1.0 - smoothstep(0.25, 1.0, (fract(vUV.y) - 0.08) / 0.84), on_ = max(dot(n, K), 0.0);
+            col = vec3(0.50, 0.53, 0.60) * (blade_ ? 0.30 + 1.05 * dot(col, vec3(0.33)) : 1.0) * (0.10 + 0.14 * clamp(0.5 + 0.5 * n.y, 0.0, 1.0) + 0.55 * on_ * on_) * mix(0.25, 1.0, open_);
+            glint = (0.30 + 0.70 * uKey) * uTint * (0.34 * pow(max(dot(n, normalize(K + V)), 0.0), 34.0) + 0.05 * pow(1.0 - max(dot(n, V), 0.0), 3.0)) * open_;
+        } else if (vRound.y > 2.5) {   // a landscape's: smooth, as its corners say
             vec2 s = vec2(vRound.x, vRound.y - (vRound.y > 11.0 ? 14.0 : vRound.y > 6.0 ? 8.0 : 4.0));
             n = normalize(vec3(s.x, sqrt(max(1.0 - dot(s, s), 0.0)), s.y));
             vec4 own = !obj && vCell > 0 ? landAt(n) : vec4(0.0);
@@ -1826,7 +1839,7 @@ void main()
     vec3 at_ = obj ? mid : vWorld;
 #endif
     vec3 L = normalize(uLightDir);
-    float vis = (vTile & (1u << 31)) != 0u ? 1.0 : shadowAt(n, L);
+    float vis = (vTile & (1u << 31)) != 0u ? 1.0 : uCast.w < 0.5 ? shadowAt(n, L) : n.y > 0.6 ? shadowAt(n, uCast.xyz) : 1.0;
 #if !defined(WORLD_MAP) && !defined(MODEL)
     float polish = -1.0;
     if (uStone.x > 0.0 && !obj && ni == 0 && (vTile & (1u << 24)) == 0u && (uStone.y < 0.5 || indoors()))
@@ -1898,7 +1911,7 @@ void main()
         if (floor_)
             polish = max(polish, 0.0) + shine;
     }
-    vec3 shines = vec3(0.0);
+    vec3 shines = glint;
     float sandy = uSand.w > 0.0 && !obj && n.y > 0.6 ? texture(uFlow, clamp(vec2(vWorld.x, vWorld.z - vWorld.y), vec2(1.0), uMapSize - 1.0) / 1024.0).r : 0.0;
     sandy = uSand.w * smoothstep(0.95, 0.78, sandy) * smoothstep(0.50, 0.64, sandy);
     if (sandy > 0.5)

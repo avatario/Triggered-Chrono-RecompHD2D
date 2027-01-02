@@ -10,7 +10,7 @@
 
 
 static int map_color(const ct_scene *s, const ct_scene_layer *L, int x, int y);
-static int is_turned(char k) { return k == CT_SHAPE_TURNED || k == CT_SHAPE_TURNED_FOOT || k == CT_SHAPE_TURNED_WIDE; }
+static int is_turned(char k) { return k == CT_SHAPE_TURNED || k == CT_SHAPE_TURNED_FOOT || k == CT_SHAPE_TURNED_WIDE || k == CT_SHAPE_CHAIR; }
 
 static char kind_at(const ct_scene *s, int l, int x, int y)
 {
@@ -27,6 +27,37 @@ static float turned_floor(const ct_scene *s, int l, int x, int y, float X, float
     return o->kind && strchr("tbwhP", o->kind) ? (float)o->h : ground_at(s, X, Y);
 }
 
+/* A thing painted together with the dark floor round it: cut[v][u] is 1 where
+   that floor is, all the dark that reaches the picture's edge. None for one
+   that is cut out already. */
+enum { CUT = 48 };
+static uint8_t cut_floor[CUT][CUT];
+static void find_cut(const ct_scene *s, const ct_scene_layer *L, int x0, int y0, int W, int H)
+{
+    memset(cut_floor, 0, sizeof cut_floor);
+    int bare = 0;
+    if (W > CUT || H > CUT)
+        return;
+    for (int v = 0; v < H; v++)
+        for (int u = 0; u < W; u++) {
+            float rgb[3];
+            if (!map_pixel(s, L, x0 + u, y0 + v, rgb)) {
+                bare++;
+                cut_floor[v][u] = 1;
+            } else if (0.3f * rgb[0] + 0.55f * rgb[1] + 0.15f * rgb[2] < 0.125f)
+                cut_floor[v][u] = u == 0 || v == 0 || u == W - 1 || v == H - 1 ? 1 : 2;
+        }
+    for (int again = 1; again;) {
+        again = 0;
+        for (int v = 1; v < H - 1; v++)
+            for (int u = 1; u < W - 1; u++)
+                if (cut_floor[v][u] == 2 && (cut_floor[v][u - 1] == 1 || cut_floor[v][u + 1] == 1 || cut_floor[v - 1][u] == 1 || cut_floor[v + 1][u] == 1))
+                    cut_floor[v][u] = 1, again = 1;
+    }
+    if (5 * bare > W * H)   /* (cut out already) */
+        memset(cut_floor, 0, sizeof cut_floor);
+}
+
 /* One round thing, its picture in tiles [x0, x1) x [y0, y1). */
 static void emit_turned(build_ctx *c, int l, int x0, int y0, int x1, int y1)
 {
@@ -36,10 +67,12 @@ static void emit_turned(build_ctx *c, int l, int x0, int y0, int x1, int y1)
     int a[MOST], b[MOST], W = 8 * (x1 - x0), H = 8 * (y1 - y0), top = -1, low = -1;
     if (H > MOST || W > MOST)
         return;
+    find_cut(s, L, 8 * x0, 8 * y0, W, H);
+#define BARE(U_, V_) (map_color(s, L, 8 * x0 + (U_), 8 * y0 + (V_)) < 0 || ((U_) < CUT && (V_) < CUT && cut_floor[V_][U_] == 1))
     for (int v = 0; v < H; v++) {        /* each row's first and last px */
         a[v] = W, b[v] = -1;
         for (int u = 0; u < W; u++)
-            if (map_color(s, L, 8 * x0 + u, 8 * y0 + v) >= 0)
+            if (!BARE(u, v))
                 a[v] = u < a[v] ? u : a[v], b[v] = u;
         if (b[v] >= 0)
             low = v, top = top < 0 ? v : top;
@@ -75,7 +108,7 @@ static void emit_turned(build_ctx *c, int l, int x0, int y0, int x1, int y1)
     N = N < 12 ? 12 : N > 96 ? 96 : N;
 #define TEXEL(U_, V_) do {                                                                                                \
         int pu = (int)floorf(U_), pv = (V_) < top ? top : (V_) > low ? low : (V_);                                          \
-        for (int go = 0; go < W && (pu < 0 || pu >= W || map_color(s, L, 8 * x0 + pu, 8 * y0 + pv) < 0); go++)              \
+        for (int go = 0; go < W && (pu < 0 || pu >= W || BARE(pu, pv)); go++)              \
             pu += pu < mid ? 1 : -1;                                                                                     \
         int at = c->m->nv;                                                                                               \
         emit_patch(c, l, x0 + (pu >> 3), y0 + (pv >> 3), p, (float)(pu & 7), (float)(pv & 7), 1);                            \
@@ -107,8 +140,10 @@ static void emit_turned(build_ctx *c, int l, int x0, int y0, int x1, int y1)
             TEXEL(mid + (float)i + 0.5f, rim + (int)lroundf(q * ((float)j + 0.5f)));
         }
 #undef TEXEL
+#undef BARE
 }
 
+static void emit_chair(build_ctx *c, int x0, int y1);
 /* The tile (x, y) of layer l is a round thing's: the whole of it, once. */
 static void emit_round(build_ctx *c, int l, int x, int y)
 {
@@ -116,6 +151,13 @@ static void emit_round(build_ctx *c, int l, int x, int y)
     if (turned[l][y][x] != 1)
         return;
     int x0 = x & ~1, x1 = x0 + 2, y0 = y & ~1, y1 = y0;
+    if (kind_at(s, l, x, y) == CT_SHAPE_CHAIR) {
+        y1 = y0 + 4;
+        for (int v = y0; v < y1; v++)
+            turned[l][v][x0] = turned[l][v][x0 + 1] = 2;
+        emit_chair(c, x0, y1);
+        return;
+    }
     if (kind_at(s, l, x, y) == CT_SHAPE_TURNED_WIDE) {
         for (int go = 1; go;) {          /* all that touches it */
             go = 0;

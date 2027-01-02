@@ -334,6 +334,7 @@ int s3d_wall_corner(const ct_scene *s, int k, float at[3]);
    tiles that are nearly white): x0, x1, h0, h1, z of each, px. */
 #define S3D_MAX_WINDOWS 64
 int s3d_windows(float (*out)[5]);
+int s3d_leaving(const ct_scene *s, int k);   /* object k is on stairs that lead out of sight */
 
 /* The part of the map with pixels (map px), from the last s3d_build_map:
    the renderer keeps its camera from showing much beyond it. */

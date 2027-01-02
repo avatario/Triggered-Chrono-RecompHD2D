@@ -2816,6 +2816,7 @@ static void emit_fringe(build_ctx *c)
 }
 
 #include "scene3d_levels.h"
+#include "scene3d_flight.h"
 
 #include "scene3d_water.h"
 #include "scene3d_vista.h"
@@ -3150,6 +3151,15 @@ static void build_shaped(build_ctx *c)
                 const spot *p = &spots[l][y][x];
                 if (!p->kind || p->kind == 'R' || p->kind == 'I' || leaves[l][y][x] || (l && sky_astray(s, x, y)))
                     continue;
+                if (have_levels && !have_terrain && in_shaft[y][x] && (shaft[in_shaft[y][x] - 1].open || !(p->loose == 2 && y >= shaft[in_shaft[y][x] - 1].y0 + 2))) {
+                    ground = 1;   /* (built as a whole; but the rail before it) */
+                    continue;
+                }
+                if (have_levels && !have_terrain && lv_kind[y][x] >= L_EAST && flight[lv_reg[y][x] - 1].on == 1 &&
+                    (p->kind == '_' || (p->loose && p->kind != 'f' && plain_dark(s, layer_of(s, l), layer_of(s, l)->tiles[y * CT_SCENE_STRIDE + x])))) {
+                    ground = 1;   /* (built as a whole) */
+                    continue;
+                }
                 if (p->kind == CT_SHAPE_BALL) {
                     if (!(x & 1) && !(y & 1))
                         emit_ball(c, l, x, y);
@@ -3256,6 +3266,8 @@ static void build_shaped(build_ctx *c)
                         top_h[y + p->h / 8][x] = p->h;
                 }
             }
+            if (have_levels && !have_terrain && in_shaft[y][x])   /* (an opening stays open) */
+                continue;
             /* (and by them: what is on the line between belongs to the room) */
             int by_room = 0;
             for (int k = 0; void_l >= 0 && k < 9 && !by_room; k++) {
@@ -3394,6 +3406,9 @@ static void build_shaped(build_ctx *c)
     emit_blades(c);
     emit_shape_sides(c);
     emit_level_sides(c);
+    for (int k = 0; k < MAX_STAIRS && have_levels && !have_terrain; k++)
+        if (flight[k].on)
+            emit_flight(c, k);
     emit_tents(c);
     emit_trees(c);
     emit_beyond(c);
@@ -4446,6 +4461,8 @@ const uint8_t *s3d_craft(const ct_scene *s)
     return px[0];
 }
 
+#include "scene3d_hung.h"
+
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
     float clear[CT_SCENE_MAX_OBJECTS] = {0};
@@ -4574,6 +4591,9 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
            stands in front of the wall, or on top of it, raised so its
            screen row stays where the console had it. */
         float ground = ctx_ok && shaped ? s3d_ground(s, k) : 0.0f, foot_z = (float)o->y + ground, base_y = ground;
+        int climbs = 0;   /* on stairs to the side: there its banister is before it, its wall behind */
+        if (ctx_ok && shaped && have_levels && !have_terrain && !s->battle)
+            foot_z += flight_middle((float)o->x, (float)o->y, &climbs);
         int cx = o->x / 16, cy = o->y / 16, prio = object_prio(s, o);
         int tent = ctx_ok && shaped ? tent_at(o->x, o->y) : -1;
         const spot *on = ctx_ok && shaped && tent < 0 ? spot_under(s, o->x, o->y - 1) : NULL;
@@ -4629,6 +4649,7 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
             }
         }
         ahead = over[k] > ahead ? over[k] : ahead;
+        ahead = climbs ? 0 : ahead;
         near_px = ahead > 0 ? 1.5f * ahead + 3 : 0;
         if (clear[k] > 0 && clear[k] + 3 > near_px)
             near_px = clear[k] + 3;
@@ -4662,6 +4683,14 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
         if (o->fx > CT_FX_SHINE && p->fx &&
             ((!prio && o->fx != CT_FX_GATE) ||   /* behind it all: not to be seen */
              s3d_fx_object(s, k, foot_z, base_y, p->stretch))) {
+            for (int j = 0; j < o->n_pieces; j++)
+                owned[o->piece[j] & 127] = 1;
+            continue;
+        }
+        if (o->fx == CT_FX_SPARKS)   /* (on the near side of what strikes: that is a solid) */
+            foot_z += 5, near_px += 5;
+        if (!lying && emit_hung(s, m, k, foot_sy, parts, foot_z, base_y + lift * p->stretch, p->stretch, near_px)) {
+            note_top(k, v0, m);
             for (int j = 0; j < o->n_pieces; j++)
                 owned[o->piece[j] & 127] = 1;
             continue;

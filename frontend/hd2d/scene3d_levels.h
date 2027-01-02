@@ -19,6 +19,14 @@ static uint8_t lv_riser[T][T][8];     /* stairs up north: which px rows are a st
 
 static struct { int x0, y0, x1, y1, a, b, kind, rows; float d; } stairs[MAX_STAIRS];
 
+/* Stairs to the side that are one straight flight (scene3d_flight.h): from
+   height la to lb, and from back to front on the ground; its first row by column. */
+static struct { int on; float la, lb, back, front; int16_t top[T]; } flight[MAX_STAIRS];
+/* One down through an opening of the floor, off the map: the opening's tiles
+   (on: 2). Its picture shows the boards of the shaft's far side, and the first steps. */
+static struct { int x0, y0, x1, y1, open; } shaft[MAX_STAIRS];   /* (open: no rail before it, broad steps) */
+static uint8_t in_shaft[T][T];   /* 1 + its flight */
+
 /* Banisters: map px rows of the picture; the heights at the top and the
    bottom of the slope and of the stairs under it; the px columns of a tile. */
 #define MAX_RAILS 200
@@ -331,6 +339,62 @@ static void lift_things(int W, int H)
             }
 }
 
+/* Flight k to the side, from la to lb: is its picture one straight flight, as
+   deep everywhere? Then flight[k] says where. */
+static int flight_fits(int k, float la, float lb, int H)
+{
+    int x0 = stairs[k].x0, w = stairs[k].x1 - x0 + 1, west = stairs[k].kind == L_WEST;
+    float back = -1e9f, most = -1e9f, least = 1e9f, front = 1e9f;
+    if (fabsf(lb - la - 8.0f * (float)w) > 8 || w < 4)
+        return 0;
+    for (int x = x0; x < x0 + w; x++) {
+        int v0 = -1, v1 = -1;
+        for (int y = 0; y < H; y++)
+            if (lv_kind[y][x] == stairs[k].kind && lv_reg[y][x] == k + 1)
+                v0 = v0 < 0 ? y : v0, v1 = y + 1;
+        if (v0 < 0)
+            return 0;
+        flight[k].top[x] = (int16_t)v0;
+        int i = west ? x0 + w - 1 - x : x - x0;
+        float h0 = la + (lb - la) * (float)i / (float)w;
+        back = fmaxf(back, 8.0f * (float)v0 + h0 + 8), least = fminf(least, 8.0f * (float)v0 + h0);
+        front = fminf(front, 8.0f * (float)v1 + h0), most = fmaxf(most, 8.0f * (float)v1 + h0);
+    }
+    flight[k].back = back, flight[k].front = front + 4;
+    return back - least <= 26 && most - front <= 26 && front + 4 - back >= 14;
+}
+
+/* Flight k goes down out of a room through an opening: where that is. */
+static int find_shaft(const ct_scene *s, int k, int H, int known)
+{
+    int x0 = stairs[k].x0, x1 = stairs[k].x1, y0 = stairs[k].y0, y1 = y0, low = stairs[k].kind == L_WEST ? x1 : x0;
+    const ct_scene_layer *F = layer_of(s, 0);
+    if (x1 - x0 + 1 != 6 || !F)
+        return 0;
+    int open = y0 + 4 < H && plain_dark(s, F, F->tiles[(y0 + 5) * CT_SCENE_STRIDE + low]) && spots[0][y0 + 4][low].kind == '_' && !spots[0][y0][low].kind;
+    for (int y = y0; y < y0 + 4 && open; y++)
+        open = spots[0][y][stairs[k].kind == L_WEST ? x0 : x1].kind == 'f' && spots[0][y][stairs[k].kind == L_WEST ? x0 : x1].loose == 2;
+    if (open)
+        y1 = y0 + 4;
+    else if (!known)
+        return 0;
+    while (!open && y1 < H && y1 < y0 + 7 && !(spots[0][y1][low].kind && spots[0][y1][low].loose == 1 && plain_dark(s, F, F->tiles[(y1 + 1) * CT_SCENE_STRIDE + low])))
+        y1++;
+    if (y1 - y0 != 4)
+        return 0;
+    for (int x = low - 1; x <= low + 1; x++)   /* (the boards, over where the steps end) */
+        for (int y = y0; y < y1 && x >= x0 && x <= x1; y++)
+            if (spots[1][y][x].kind != 'f' || lv_kind[y][x] != L_WALL)
+                return 0;
+    shaft[k].x0 = x0, shaft[k].x1 = x1, shaft[k].y0 = y0, shaft[k].y1 = y1, shaft[k].open = open;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x <= x1; x++)
+            in_shaft[y][x] = (uint8_t)(k + 1);
+    flight[k].back = 8.0f * (float)y0, flight[k].front = 8.0f * (float)y1;
+    flight[k].la = -40, flight[k].lb = 0, flight[k].on = 2;
+    return 1;
+}
+
 static void find_levels(build_ctx *c)
 {
     const ct_scene *s = c->s;
@@ -345,6 +409,8 @@ static void find_levels(build_ctx *c)
     memset(lv_hi, 0, sizeof lv_hi);
     memset(lv_riser, 0, sizeof lv_riser);
     have_levels = 0;
+    memset(flight, 0, sizeof flight);
+    memset(in_shaft, 0, sizeof in_shaft);
     if (find_terrain(s)) {
         have_levels = 1;
         n_rails = 0;
@@ -468,9 +534,12 @@ static void find_levels(build_ctx *c)
             d = (stairs[k].kind != L_STAIR) ? most : most / 2;
         if ((stairs[k].kind != L_STAIR) ? d > most + 24 : d > most)
             d = most;
-        /* (one to the side that leads off the map: its front and rails would
-           have to come along) */
-        stairs[k].d = (a && a == b) || (stairs[k].kind != L_STAIR && (!a || !b)) ? 0 : (float)(d & ~7);
+        /* (One that leads up off the map goes as far up as it is long: so its
+           steps lie, and who climbs them goes straight on. One that leads down
+           is seen from above, as it is drawn.) */
+        if (stairs[k].kind != L_STAIR && (!a || !b))
+            d = a && flight_fits(k, 0, (float)most, H) ? most : 0;
+        stairs[k].d = a && a == b ? 0 : (float)(d & ~7);
     }
     /* From the largest floor on, over the stairs. */
     memset(known, 0, sizeof known);
@@ -574,6 +643,23 @@ static void find_levels(build_ctx *c)
                             lv_side[y][x][e] = la + (lb - la) * (west ? 1 - t : t);
                             lv_lo[y][x] = lv_hi[y][x] = 0.5f * (lv_side[y][x][0] + lv_side[y][x][1]);
                         }
+            if (!a && !level[b] && find_shaft(s, k, H, b > 0)) {
+                for (int y = 0; y < H; y++)
+                    for (int x = x0; x < x0 + w; x++)
+                        if (lv_kind[y][x] == stairs[k].kind && lv_reg[y][x] == k + 1)
+                            for (int e = 0; e < 2; e++) {
+                                int i = west ? x + e - x0 : x0 + w - x - e;
+                                lv_side[y][x][e] = i < 1 ? 0 : -8.0f * (float)(i - 1);
+                                lv_lo[y][x] = lv_hi[y][x] = 0;
+                            }
+                have_levels = 1;
+                continue;
+            }
+            /* One that climbs as its picture does, a px for a px, is straight. */
+            if (!flight_fits(k, la, lb, H))
+                continue;
+            flight[k].on = 1, flight[k].la = la, flight[k].lb = lb;
+            have_levels = 1;
             continue;
         }
         /* The dark rows of the picture are the steps' fronts. */
@@ -649,6 +735,11 @@ static void find_levels(build_ctx *c)
         for (int y = H - 2; y >= 0; y--)
             if (lv_kind[y][x] == L_WALL)
                 lv_lo[y][x] = lv_hi[y][x] = 8.0f * roundf(lv_hi[y + 1][x] / 8.0f);
+    /* (the wall behind a straight flight stands in one line) */
+    for (int k = 0; k < n_st; k++)
+        for (int x = stairs[k].x0; flight[k].on == 1 && x <= stairs[k].x1; x++)
+            for (int y = flight[k].top[x] - 1; y >= 0 && lv_kind[y][x] == L_WALL; y--)
+                lv_lo[y][x] = lv_hi[y][x] = flight[k].back - 8.0f * (float)flight[k].top[x];
     find_rails(s, W, H);
     for (int l = 0; l < 2; l++)
         for (int y = 0; y < H; y++)
@@ -660,6 +751,15 @@ static void find_levels(build_ctx *c)
                 int16_t up = (int16_t)(lv_kind[f][x] == L_STAIR ? lv_lo[f][x] : lv_hi[f][x]);
                 if (!p->kind || rails[l][y][x] > 1)
                     continue;
+                if (in_shaft[y][x])
+                    up = 0;
+                for (int r = y; r <= f && p->kind == 'f' && p->loose == 2 && !in_shaft[y][x]; r++)   /* (and so does its banister) */
+                    if (lv_kind[r][x] >= L_EAST && flight[lv_reg[r][x] - 1].on == 1) {
+                        float front = flight[lv_reg[r][x] - 1].front;
+                        if (fabsf((float)p->z + 0.5f * (lv_side[r][x][0] + lv_side[r][x][1]) - front) < 30)
+                            up = (int16_t)(front - (float)p->z);
+                        break;
+                    }
                 p->h = (int16_t)(p->h + up);
                 p->z = (int16_t)(p->z ? p->z + up : 0);
             }
@@ -725,7 +825,7 @@ static void emit_level_sides(build_ctx *c)
             at[z][x] = -1, of[z][x] = -1;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
-            if (lv_kind[y][x] == L_WALL || lv_kind[y][x] == L_NONE)
+            if (lv_kind[y][x] == L_WALL || lv_kind[y][x] == L_NONE || (lv_kind[y][x] >= L_EAST && flight[lv_reg[y][x] - 1].on))
                 continue;
             float h = 0.5f * (lv_lo[y][x] + lv_hi[y][x]);
             int z0 = (int)(((float)(8 * y) + lv_hi[y][x]) / 8), z1 = (int)ceilf(((float)(8 * y + 8) + lv_lo[y][x]) / 8);
@@ -738,7 +838,7 @@ static void emit_level_sides(build_ctx *c)
     /* Where a floor and the wall under its south edge do not quite meet. */
     for (int y = 1; y < H; y++)
         for (int x = 0; x < W; x++) {
-            if (lv_kind[y][x] != L_WALL || (lv_kind[y - 1][x] != L_FLOOR && lv_kind[y - 1][x] != L_NONE))
+            if (in_shaft[y][x] || lv_kind[y][x] != L_WALL || (lv_kind[y - 1][x] != L_FLOOR && lv_kind[y - 1][x] != L_NONE))
                 continue;
             const spot *w = NULL;
             int l = spots[0][y - 1][x].kind == '_' && !spots[0][y - 1][x].loose && coverage(s, 0, x, y - 1) >= 60 ? 0 : 1;

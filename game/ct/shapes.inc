@@ -23,8 +23,8 @@
     "ccfFfFfFfFfFcc__________________",   /* 13 */
     "ccccccccdddd......tttttttttt__tt",   /* 14 wooden tops */
     "ccccccccdddd....fffFfFfFfFfF____",   /* 15 */
-    "ttttttccccttttttddddccVG..ffffff",   /* 16 table; bed's headboard */
-    "ttttttccddfFfFfFddffffVVffbbbbbb",   /* 17 bed */
+    "ttttttHHccttttttddddccVG..ffffff",   /* 16 table; bed's headboard */
+    "ttttttHHddfFfFfFddffffVVffbbbbbb",   /* 17 bed */
     "ttttttccffffffffttffffVVffbbbbbb",   /* 18 */
     "fFfFfFcctFfFfFfFfFfFfFVGfFfFfFfF",   /* 19 legs, drawers, footboard */
     "ddddddddddJJddddJJccccccffffffff",   /* 1A crockery, pictures; shelves */
@@ -994,8 +994,8 @@
     "________cccccccc____VG______cccc",
     "ffffffffffffffff____________ffff",
     "ffffffffffffffff________________",
-    "cccccccc____VGVG________________",
-    "cccc________________ffffffff____",
+    "ccccXXXX____VGVG________________",
+    "XXXX________________ffffffff____",
     "cccccccc________________________",
     "cccccccc________________________",
     "________________________________",
@@ -1013,8 +1013,8 @@
     "______________________cccc______",
     "________________________________",
     "________cccccc__________________",
-    "____cc______cccccccc____________",
-    "____cccccccc____cccccccc________",
+    "____cc______X_X_cccc____________",
+    "____VGXXXXcc____ccXXXXcc________",
     "________________________________",
     "________________________________",
     "________________________________",

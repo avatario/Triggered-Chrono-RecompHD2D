@@ -296,6 +296,17 @@ int s3d_fx_object(const ct_scene *s, int k, float z, float y, float stretch)
             was[k].wait = 12;
         }
         return 1;
+    case CT_FX_SPARKS:
+        if (fresh) {   /* low and wide off the floor, and they spring up again */
+            for (int j = 0; j < 44; j++) {
+                float a = (float)j * 2.39996f, v = 0.7f + 1.5f * rnd();
+                throw_bit(x + 5 * cosf(a), y + 2, z + 4 + 2 * sinf(a), v * cosf(a), 0.5f + 1.5f * rnd() * rnd(), 0.7f * v * sinf(a),
+                          0.075f, 0.985f, 0.8f + 0.6f * rnd(), 24 + (int)(26 * rnd()), j % 3 ? 2 : 0);
+            }
+            add_flash(x, y + 6, z + 8, ramps[2][1], 100, 12);
+            was[k].wait = 20;
+        }
+        return 0;
     default:
         return 0;
     }

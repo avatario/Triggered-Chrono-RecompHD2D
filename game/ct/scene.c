@@ -453,7 +453,8 @@ static uint8_t effect_of(const uint8_t *w, unsigned i)
         [0x56] = CT_FX_BOLT,        /* lightning about a gate */
         [0xD4] = CT_FX_BOLT,        /* the same in white */
         [0x8F] = CT_FX_SHINE,       /* a golden stroke from the sky */
-        [0x8E] = CT_FX_SHINE, [0xA5] = CT_FX_SHINE, [0xC2] = CT_FX_SHINE,   /* blue sparks, a burst of gold, a glint */
+        [0x8E] = CT_FX_SHINE, [0xC2] = CT_FX_SHINE,   /* blue sparks, a glint */
+        [0xA5] = CT_FX_SPARKS,      /* where a falling blade strikes */
         [0xE4] = CT_FX_SHINE, [0xE5] = CT_FX_SHINE, [0xE6] = CT_FX_SHINE,   /* stars that open into rings */
         [0x57] = CT_FX_GATE, [0x58] = CT_FX_GATE_LOW, [0x97] = CT_FX_ORB,
         [0x70] = CT_FX_SHINE, [0x71] = CT_FX_SHINE, [0x79] = CT_FX_SHINE,   /* sparkles */
@@ -1570,6 +1571,7 @@ int ct_game_scene(ct_scene *out)
         ob->y = (int32_t)(u16at(w, OBJ_Y + o) >> 4);
         ob->facing = w[OBJ_FACING + o] <= 3 ? w[OBJ_FACING + o] : 0xFF;
         ob->party = type <= 2;
+        ob->form = type != 4 ? CT_FORM_NONE : w[OBJ_TYPE + 1 + o] == 0x5A ? CT_FORM_HEAD : w[OBJ_TYPE + 1 + o] == 0x5B ? CT_FORM_CHAIN : CT_FORM_NONE;
         ob->eyes = type <= 3 || type == 5 || type == 6 ? eyes_of(type > 3, w[OBJ_TYPE + 1 + o]) : 0;
         ob->matter = type <= 6 ? matter_of(type <= 3 ? 0 : type == 4 ? 1 : 2, w[OBJ_TYPE + 1 + o]) : 0;
         if (w[OBJ_ACTIVE + o] & 0x80) {

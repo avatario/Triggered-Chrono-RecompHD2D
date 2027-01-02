@@ -132,6 +132,7 @@ typedef struct {
 #define CT_SHAPE_TURNED_FOOT 'G'
 #define CT_SHAPE_TURNED_WIDE 'X'
 #define CT_SHAPE_SLAB     'J'
+#define CT_SHAPE_CHAIR    'H'   /* a house's chair seen from its side: the one that faces us, turned (its 16 x 32 px) */
 /* On the back layer: far down under the place, seen past its edges and through its gaps. */
 #define CT_SHAPE_BELOW    'E'
 #define CT_SHAPE_STAIRS   'S'   /* floor: stairs, up to the north */
@@ -223,6 +224,7 @@ typedef struct {
         uint8_t prio;        /* as an OAM entry's priority, 0-3 */
     } part[CT_SCENE_MAX_PARTS];
     uint8_t fx;              /* CT_FX_*: an effect, not a thing */
+    uint8_t form;            /* CT_FORM_*: a thing that can be made solid */
     uint8_t fx_step;         /* which picture of its animation shows */
     uint8_t hit;             /* struck: its pieces in the flash's colors (set 4) are this set, 1 + 0-7,
                                 and light bursts on it */
@@ -233,12 +235,14 @@ typedef struct {
     uint32_t matter;         /* what its 16 colors are, two bits each: 0 matt, 1 metal, 2 gives light, 3 glossy */
 } ct_scene_object;
 
+enum { CT_FORM_NONE, CT_FORM_HEAD /* an axe's, hung up */, CT_FORM_CHAIN /* what it hangs on */ };
+
 /* What an effect's object shows, for a view that can do better than its
    pictures. */
 enum { CT_FX_NONE, CT_FX_BOLT, CT_FX_SHINE,   /* its own pictures, giving light (sparkles, lightning) */
        CT_FX_ORB, CT_FX_GATE, CT_FX_GATE_LOW,   /* a small time gate; a big one, its lower half */
        CT_FX_FLAME, CT_FX_FIRE, CT_FX_BLAST, CT_FX_BLAST_BIG, CT_FX_ROCKET, CT_FX_ROCKET_GOLD,
-       CT_FX_SPLASH };
+       CT_FX_SPLASH, CT_FX_SPARKS /* iron on stone: its own picture, and what flies off */ };
 
 /* A map that is one picture of something tall, from its front, with the ground
    before it: the solids it is a picture of (layer 0), both sides of its middle

@@ -224,3 +224,31 @@ static const ct_scene *without_chests(const ct_scene *s)
     bare.cells = cells_;
     return &bare;
 }
+
+/* A house's chair from its side: the one at the table's far end, which faces
+   us and is drawn whole, a quarter round, so that it faces east. */
+static void emit_chair(build_ctx *c, int x0, int y1)
+{
+    static const uint16_t back[4] = {0x2F06, 0x2F07, 0x2F16, 0x2F17}, seat[4] = {0x0F26, 0x0F27, 0x0F36, 0x0F37};
+    const float X = 8.0f * (float)x0 + 1.5f, Y = 8.0f * (float)y1 - 1.5f, g = ground_at(c->s, X + 7, Y), Z = Y + g;
+    const float near_ = Z, far_ = Z - 14, lean = 1.2f, thick = 2.2f, front = X + 13.5f, H = g + 8, T = g + 21;
+#define FACE(pic, u0, v0, u1, v1, nx, ny, ...) do {                                                       \
+        float p[4][3] = __VA_ARGS__, n[2][3] = {{nx, 0, ny}, {nx, 0, ny}};                                \
+        chest_face(c, pic, u0, v0, u1, v1, p, n);                                                         \
+    } while (0)
+    /* The back: both sides of it, its edges, and its legs below. */
+    FACE(back, 0, 3, 16, 16, 0.98f, 0, {{X + thick - lean, T, near_}, {X + thick - lean, T, far_}, {X + thick, H, near_}, {X + thick, H, far_}});
+    FACE(back, 0, 3, 16, 16, -0.98f, 0, {{X - lean, T, far_}, {X - lean, T, near_}, {X, H, far_}, {X, H, near_}});
+    for (int k = 0; k < 2; k++) {
+        float z = k ? far_ + 0.9f : near_ - 0.9f;
+        FACE(back, 1, 6, 3, 16, 0, k ? -0.98f : 0.98f, {{X - lean, T - 2, z}, {X + thick - lean, T - 2, z}, {X, H, z}, {X + thick, H, z}});
+    }
+    FACE(back, 2, 4, 14, 5, 0, 0, {{X - lean, T - 0.6f, near_ - 1.5f}, {X - lean, T - 0.6f, far_ + 1.5f}, {X + thick - lean, T - 0.6f, near_ - 1.5f}, {X + thick - lean, T - 0.6f, far_ + 1.5f}});
+    /* The seat, and what it stands on all round. */
+    FACE(seat, 0, 0, 16, 8, 0, 0, {{X, H, near_}, {X, H, far_}, {front, H, near_}, {front, H, far_}});
+    FACE(seat, 0, 8, 16, 16, 0.98f, 0, {{front, H, near_}, {front, H, far_}, {front, g, near_}, {front, g, far_}});
+    FACE(seat, 0, 8, 16, 16, -0.98f, 0, {{X, H, far_}, {X, H, near_}, {X, g, far_}, {X, g, near_}});
+    FACE(seat, 0, 8, 16, 16, 0, 0.98f, {{X, H, near_}, {front, H, near_}, {X, g, near_}, {front, g, near_}});
+    FACE(seat, 0, 8, 16, 16, 0, -0.98f, {{front, H, far_}, {X, H, far_}, {front, g, far_}, {X, g, far_}});
+#undef FACE
+}

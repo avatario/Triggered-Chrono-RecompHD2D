@@ -4398,6 +4398,64 @@ static void shadow_draw(int PS, const float lmvp[16])
     p_glDisable(GL_POLYGON_OFFSET_FILL);
 }
 
+/* The console's view, steadied: a px or two to and fro (someone running
+   against a wall, a step taken in place) moves nothing, and a walk sets it
+   going and stops it softly. A tremble of its own, with the leader standing
+   still, is the game's (the ground shakes): that stays. */
+static void steady_view(const ct_scene *sc, float out[2])
+{
+    static float at[2], mean[2];
+    static int32_t was[2], stood[2];
+    static uint32_t map = ~0u;
+    static int way[2], since[2], still, quake;
+    const int32_t cam[2] = {sc->camera_x, sc->camera_y};
+    int lead = sc->player < sc->n_objects ? sc->player : -1;
+    if (map != sc->map_id || abs(cam[0] - was[0]) > 32 || abs(cam[1] - was[1]) > 32 || sc->front) {
+        for (int k = 0; k < 2; k++)
+            at[k] = mean[k] = (float)cam[k], way[k] = 0, since[k] = 99;
+        still = quake = 0;
+    }
+    if (lead >= 0 && (sc->object[lead].x != stood[0] || sc->object[lead].y != stood[1]))
+        still = 0;
+    else
+        still += still < 99;
+    if (lead >= 0)
+        stood[0] = sc->object[lead].x, stood[1] = sc->object[lead].y;
+    quake -= quake > 0;
+    for (int k = 0; k < 2; k++) {
+        int d = cam[k] - was[k];
+        since[k] += since[k] < 99;
+        if (map == sc->map_id && d && abs(d) <= 32) {
+            if (still > 6 && way[k] && (d > 0) != (way[k] > 0) && since[k] < 9)
+                quake = 24;
+            way[k] = d, since[k] = 0;
+        }
+        mean[k] += ((float)cam[k] - mean[k]) * 0.1f;
+        float off = (quake ? mean[k] : (float)cam[k]) - at[k], past = fabsf(off) - 2.0f;
+        if (past > 0)
+            at[k] += (off > 0 ? past : -past) * 0.35f;
+        out[k] = at[k] + (quake ? (float)cam[k] - mean[k] : 0);
+        was[k] = cam[k];
+    }
+    map = sc->map_id;
+}
+
+/* How far the picture goes up (px) for a head to be in it: gently, and not
+   back and forth with every step. */
+static float steady_nudge(float need, int fresh)
+{
+    static float goal, at, speed;
+    static int spare;
+    spare = need < goal - 1 ? spare + 1 : 0;
+    if (fresh)
+        goal = at = need, speed = 0, spare = 0;
+    else if (need > goal + 5 || (need < goal - 12 && spare > 40) || spare > 150)
+        goal = need;
+    speed += (goal - at) * 0.014f - speed * 0.2366f;
+    at += speed;
+    return at;
+}
+
 #include "scene3d_things.h"
 
 static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int ui_z,
@@ -4440,7 +4498,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float aspect = (float)pw / (float)ph;   /* the picture's, at any render scale */
     /* wide: as far off as for the console's shape, so the height stays */
     float dist = 128.0f / zoom / (tanf(fovy * 0.5f) * (wide_now ? (float)ui_w / (float)ph : aspect));
-    float at[3] = {(float)sc->camera_x + 128.0f, 0.0f, (float)sc->camera_y + 120.0f};
+    float seen_from[2] = {(float)sc->camera_x, (float)sc->camera_y};
+    if (!world && !sc->vista)
+        steady_view(sc, seen_from);
+    float at[3] = {seen_from[0] + 128.0f, 0.0f, seen_from[1] + 120.0f};
     if (g.s3.look[0] != 0 || g.s3.look[1] != 0) {
         at[0] = g.s3.look[0];
         at[2] = g.s3.look[1];
@@ -4483,6 +4544,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         {
             static int box[4], side[2], seen, up_, down_;
             static float fit = 1;
+            static int room[4], fitted;   /* the room it is for; frames it may still settle */
             static uint32_t gen, map = ~0u;
             static int16_t ar[4];
             static int32_t cam[2];
@@ -4515,11 +4577,12 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 for (int k = 0; k < sc->n_objects; k++) {
                     const ct_scene_object *o = &sc->object[k];
                     int ox = o->x - sc->camera_x, oy = o->y - sc->camera_y;
-                    if (!o->n_pieces || ox < 0 || ox > 256 || oy < 0 || oy > 240)
+                    if (!o->n_pieces || o->party || ox < 0 || ox > 256 || oy < 0 || oy > 240)
                         continue;
                     in[0] = o->x - 20 < in[0] ? o->x - 20 : in[0], in[2] = o->x + 20 > in[2] ? o->x + 20 : in[2];
                     in[1] = o->y - 40 < in[1] ? o->y - 40 : in[1], in[3] = o->y + 8 > in[3] ? o->y + 8 : in[3];
                 }
+                in[0] = box[0] - 6 < in[0] ? box[0] - 6 : in[0], in[2] = box[2] + 6 > in[2] ? box[2] + 6 : in[2];   /* (who stands at its side) */
                 float iw = (float)(in[2] - in[0]), ih = (float)(in[3] - in[1]);
                 float w = (float)(box[2] - box[0]), h = (float)(box[3] - box[1]), up = tilt + fovy * 0.5f, dn = tilt - fovy * 0.5f;
                 up = up > 1.45f ? 1.45f : up;
@@ -4542,7 +4605,16 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                 if (box[2] < x1) x1 = box[2], m_right = 0;
                 if (box[3] < z1) z1 = box[3];
             }
-            fit = cut ? to : fit + (to - fit) * 0.05f;
+            /* Found as the place comes up, then kept: who walks about in it or
+               talks, and where the view goes for that, changes nothing. Only
+               another room (its bounds apart from this one's) has its own. */
+            if (seen && (fresh || box[0] >= room[2] || box[2] <= room[0] || box[1] >= room[3] || box[3] <= room[1]))
+                fitted = 0;
+            if (fitted < 40 || !seen || g.s3.fit <= 0 || sc->front) {
+                fit = cut || fitted < 40 ? (fitted ? fminf(fit, to) : to) : fit + (to - fit) * 0.05f;
+                fitted += seen && sc->brightness > 0;
+                memcpy(room, box, sizeof room);
+            }
             zoom *= fit;
             dist /= fit;
         }
@@ -4565,12 +4637,13 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         if (g.s3.look[0] == 0 && g.s3.look[1] == 0) {
             /* But never so far that something the console shows is out of
                the picture: what happens there is meant to be seen. */
-            float cx = (float)sc->camera_x, cz = (float)sc->camera_y;
+            float cx = seen_from[0], cz = seen_from[1];
             float mid_w = dist * tanf(fovy * 0.5f) * aspect * 0.97f;
             float lo = cz + 222.0f - near_z, hi = cz + 2.0f - far_z;
             if (lo < hi)
                 at[2] = at[2] < lo ? lo : at[2] > hi ? hi : at[2];
             /* (and the leader has some of the picture over their head) */
+            float before = at[2];
             int lead = sc->battle ? 0 : sc->player;
             if (lead < sc->n_objects) {
                 float t = tanf(fovy * 0.5f), st = sinf(tilt), ct = cosf(tilt), tall_ = 34 * clampf(1 / st, 1, 1.4f), foot = (float)sc->object[lead].y;
@@ -4587,8 +4660,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             for (int k = 0; k < sc->n_objects && !sc->battle && sc->oam && !sc->front; k++) {
                 const ct_scene_object *o = &sc->object[k];
                 int head = 999;
-                for (int i = 0; i < sc->n_objects && o->n_pieces; i++) {   /* (one figure can be several) */
+                for (int i = 0; i < sc->n_objects && o->n_pieces && !o->party; i++) {   /* (one figure can be several; two people aren't one) */
                     const ct_scene_object *p = &sc->object[i];
+                    if (p->party)
+                        continue;
                     for (int j = 0; abs(p->x - o->x) <= 32 && o->y - p->y >= 0 && o->y - p->y <= 34 && j < p->n_pieces; j++) {
                         int y = sc->oam[2 * (p->piece[j] & 127)] >> 8;
                         head = y < head ? y : head;
@@ -4606,6 +4681,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
                     at[2] -= 1;
                 }
             }
+            float need_up = before - at[2];
+            at[2] = before;
             lo = cx + 254.0f - mid_w, hi = cx + 2.0f + mid_w;
             if (lo < hi)
                 at[0] = at[0] < lo ? lo : at[0] > hi ? hi : at[0];
@@ -4618,16 +4695,17 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             if (map != sc->map_id || abs(sc->camera_x - cam[0]) > 32 || abs(sc->camera_y - cam[1]) > 32)
                 fresh = 20;   /* another place, or a cut (and its limits come some frames late) */
             for (int k = 0; k < 2; k++) {
-                float now = (k ? at[2] : at[0]) - want[k];
-                float most = 5.0f + (float)abs((k ? sc->camera_y : sc->camera_x) - cam[k]);
-                off[k] = fresh ? now : off[k] + clampf(now - off[k], -most, most);
+                float now = (k ? at[2] : at[0]) - want[k], go = now - off[k];
+                float gone = (float)abs((k ? sc->camera_y : sc->camera_x) - cam[k]), most = 5.0f + gone;
+                off[k] = fresh ? now : off[k] + (gone > 0 ? clampf(go, -most, most) : fabsf(go) < 0.02f ? go : 0.12f * clampf(go, -40, 40));
             }
+            float raise = steady_nudge(need_up, fresh > 0);
             fresh -= fresh > 0;
             if (sc->front == 2)
                 off[0] = 0, off[1] = (float)sc->camera_y + 109.0f - want[1];
             map = sc->map_id, cam[0] = sc->camera_x, cam[1] = sc->camera_y;
             at[0] = want[0] + off[0];
-            at[2] = want[1] + off[1];
+            at[2] = want[1] + off[1] - (sc->front == 2 ? 0 : raise);
         }
     }
     /* A fight: everyone clear of the menu's bar, whichever side it is on, and
@@ -4729,7 +4807,19 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* (Not anew with every chest opened or tile changed on a map; but at once after a cut.) */
     static int32_t floor_cam[2];
     int cut = floor_map != sc->map_id + 1u || abs(sc->camera_x - floor_cam[0]) > 32 || abs(sc->camera_y - floor_cam[1]) > 32;
-    floor_y = cut ? to : floor_y + (to - floor_y) * 0.12f;
+    /* (nor with a ledge someone runs along, on it and off it: what holds counts) */
+    static float floor_to;
+    static int floor_new;
+    if (!world && !cut && s3d_leaving(sc, sc->player))   /* (nor with who leaves by the stairs: the room stays where it is) */
+        to = floor_to;
+    floor_new = to == floor_to ? 0 : floor_new + 1;
+    if (cut || floor_new > 7)
+        floor_to = to;
+    static float floor_speed;   /* (gently off, and gently to a stop) */
+    if (cut)
+        floor_y = to, floor_speed = 0;
+    floor_speed += (floor_to - floor_y) * 0.014f - floor_speed * 0.2366f;
+    floor_y += floor_speed;
     floor_map = sc->map_id + 1u, floor_cam[0] = sc->camera_x, floor_cam[1] = sc->camera_y;
     at[1] += floor_y;
     at[2] += floor_y + (world ? 0.0f : (float)sc->south);
@@ -4751,7 +4841,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     m4_mul(mvp, proj, view);
     if (g.s3.camlog && !world && (g.s3.camlog > 1 || g.frame % 30 == 0)) {
         int who = sc->player < sc->n_objects ? sc->player : -1;
-        fprintf(stderr, "cam map %03X area %d %d %d %d size %d %d console %d %d look %.0f %.0f", sc->map_id, sc->area[0], sc->area[1],
+        fprintf(stderr, "cam zoom %.3f map %03X area %d %d %d %d size %d %d console %d %d look %.0f %.0f", (double)zoom, sc->map_id, sc->area[0], sc->area[1],
                 sc->area[2], sc->area[3], sc->map_w * 16, sc->map_h * 16, sc->camera_x, sc->camera_y, (double)at[0], (double)at[2]);
         for (int k = 0; k < 5 + (who >= 0); k++) {   /* left, right, top, bottom, middle; the leader */
             static const int px[5][2] = {{8, 112}, {248, 112}, {128, 8}, {128, 216}, {128, 112}};
@@ -4787,6 +4877,14 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (world || low_sun || (sc->sky && !front && !sc->vista))   /* (others have a light that is part of their picture) */
         memcpy(L, sun_dir, sizeof L);
     v3_norm(L);
+    /* A room its windows light: what stands on the floor has its shadow away
+       from them, the way their light falls (uBeam). The walls are lit as ever. */
+    float cast[3] = {L[0], L[1], L[2]};
+    int by_window = 0;
+    for (int k = 0; k < n_beams && !world && !low_sun && !sc->sky && !front && !sc->vista; k++)
+        by_window |= sc->area[2] <= 0 || (beams[k][1] > sc->area[0] && beams[k][0] < sc->area[2] && beams[k][4] > sc->area[1] && beams[k][4] - beams[k][3] < sc->area[3]);
+    if (by_window)
+        cast[0] = -0.3f, cast[1] = 0.95f, cast[2] = -0.75f, v3_norm(cast);
     float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
     float lmvp[16];
     float mid[3] = {at[0], at[1], at[2]};
@@ -4795,7 +4893,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         mid[2] -= at[1] * tanf(tilt);
         R *= 1 + at[1] / (dist * cosf(tilt));
     }
-    shadow_matrix(lmvp, L, mid, R, far_);
+    shadow_matrix(lmvp, cast, mid, R, far_);
 
     p_glEnable(GL_DEPTH_TEST);
     p_glDepthFunc(world ? GL_LEQUAL : GL_LESS);   /* the world map's front layer: on the same corners */
@@ -4804,7 +4902,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     /* Shadow map: what stands up (walls, roofs, sprites). */
     int PS = world ? P3_WSHADOW : P3_SHADOW;
     p_glUseProgram(g.prog[PS]);
-    p_glUniform1f(U(PS, "uTallest"), low_sun && !world ? 27.0f : 1e6f);
+    p_glUniform1f(U(PS, "uTallest"), low_sun && !world ? 27.0f : by_window ? 20.0f : 1e6f);
     shadow_draw(PS, lmvp);
     light_lamps(sc, at);
     mood_now = moods[world ? CT_MOOD_DAY : dim_sky ? CT_MOOD_NIGHT
@@ -4922,6 +5020,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     p_glActiveTexture(GL_TEXTURE0 + 12);
     p_glBindTexture(GL_TEXTURE_2D_ARRAY, g.t_pack_atlas);
     p_glUniform3f(U(P, "uLightDir"), L[0], L[1], L[2]);
+    p_glUniform4f(U(P, "uCast"), cast[0], cast[1], cast[2], by_window ? 1.0f : 0.0f);
     p_glUniform3f(U(P, "uKey"), mood_now.key[0], mood_now.key[1], mood_now.key[2]);
     low_light = clampf(fmaxf(dark_amt, mood_now.dim > 0 || dim_sky ? 1.0f : open_air(sc) ? 0.8f * night_now : 0), 0, 1);
     float less = 0.66f + 0.10f * low_light;   /* (the lit floor keeps its colors: only the shade is deeper) */
@@ -5151,7 +5250,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P3_RAYS, "uUp"), v.up[0], v.up[1], v.up[2]);
         p_glUniform3f(U(P3_RAYS, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
         p_glUniform4f(U(P3_RAYS, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
-        p_glUniform3f(U(P3_RAYS, "uLightDir"), L[0], L[1], L[2]);
+        p_glUniform3f(U(P3_RAYS, "uLightDir"), cast[0], cast[1], cast[2]);
         p_glUniform1f(U(P3_RAYS, "uLowSun"), low_sun && !world ? 1.0f : 0.0f);
         p_glUniform4f(U(P3_RAYS, "uAir"), out_, in_, bright * (1 - clampf(2.5f * fminf(flash_add[0], fminf(flash_add[1], flash_add[2])), 0, 1)), (float)(g.frame % 360000u) / 60.0f);
         s3d_light_uniforms(P3_RAYS, sc, world, a);
