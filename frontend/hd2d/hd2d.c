@@ -3696,10 +3696,15 @@ static void s3d_update(const ct_scene *sc)
     static uint8_t has_color[128];   /* (pictures it had some: a flame's goes on and off, a blow is short) */
     static uint16_t calm_pal[128];   /* (as it was last, out of a fight) */
     static uint32_t calm_map;
+    static int lit_for;   /* how long the place was seen: a fight may start straight out of the dark */
     uint32_t calm_now = sc->mode == CT_SCENE_FIELD ? sc->map_id + 1u : 0;
     if (calm_map != calm_now)
-        memset(has_color, 0, sizeof has_color), memset(calm_pal, 0, sizeof calm_pal), calm_map = calm_now;
-    if (!sc->battle)
+        memset(has_color, 0, sizeof has_color), memset(calm_pal, 0, sizeof calm_pal), calm_map = calm_now, lit_for = 0;
+    int lit_ = 0;
+    for (int k = 0; k < 128; k++)
+        lit_ += (sc->cgram[k] & 0x739C) != 0;
+    lit_for += lit_ > 8 && sc->brightness && lit_for < 90 ? sc->battle ? 1 : 30 : 0;
+    if (!sc->battle || lit_for == 30)
         memcpy(calm_pal, sc->cgram, sizeof calm_pal);
     for (int k = 0; k < 128; k++) {
         if (sc->cgram[k] & 0x739C)
@@ -3710,7 +3715,7 @@ static void s3d_update(const ct_scene *sc)
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
-        if (k < 128 && sc->battle && calm_map && has_color[k] < 90 && !(c & 0x4210))   /* (not where all ends in white) */
+        if (k < 128 && sc->battle && calm_map && lit_for >= 90 && has_color[k] < 90 && !(c & 0x4210))   /* (not where all ends in white) */
             c = calm_pal[k] & 0x739C ? 0 : calm_pal[k];
         if (cast_ && k >= 16 && k < 128) {
             unsigned o = 0;

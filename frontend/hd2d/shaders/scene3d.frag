@@ -1477,7 +1477,7 @@ void main()
         discard;
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
-    if (uMirror.x > 0.5 && uOnce.z > 0.0 && vWorld.y > 0.03) {   // (one thing of its kind: not in the picture too)
+    if ((uMirror.x > 0.5 || uAgain.x != 0.0) && uOnce.z > 0.0 && vWorld.y > 0.03) {   // (one thing of its kind: not in the picture too)
         vec2 o = vec2(vWorld.x, vWorld.z - vWorld.y);
         if (all(greaterThan(o, uOnce.xy)) && all(lessThan(o, uOnce.zw)))
             discard;

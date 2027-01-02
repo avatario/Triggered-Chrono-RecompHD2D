@@ -1610,8 +1610,8 @@ int ct_game_scene(ct_scene *out)
     if (out->map_id == 0x1A7 || out->map_id == 0x1CB || out->map_id == 0x1D3)   /* (spare parts are kept beside it) */
         out->area[2] = 256, out->area[3] = (int16_t)(16 * mh);
     out->once_to = out->map_id == 0x6B ? 44 : 0;
-    static const int16_t bike[4] = {864, 112, 960, 160}, none[4];
-    memcpy(out->once, out->map_id == 0xE1 ? bike : none, sizeof out->once);   /* (one machine is parked there) */
+    static const int16_t bike[4] = {864, 112, 960, 160}, craft[4] = {24, 0, 232, 256}, none[4];
+    memcpy(out->once, out->map_id == 0xE1 ? bike : out->map_id == 0x1D8 ? craft : none, sizeof out->once);   /* (one machine is parked there) */
     out->front_once = out->map_id == 0x1A7 && out->camera_y < 128;   /* (the machine that hangs there) */
     if (out->front_once) {   /* (what comes next lies below it on the map) */
         static uint16_t top[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
