@@ -2654,6 +2654,8 @@ static void find_windows(const ct_scene *s)
     static int16_t q[T * T][2];
     memset(lit, 0, sizeof lit);
     n_windows = 0;
+    if (s->front == 2)   /* (a painted picture: what is bright there is no window, it may be the moon) */
+        return;
     if (s->sky || (s->water && s->mood == CT_MOOD_NIGHT))   /* (a shore: what shines there is the sky) */
         return;
     int W = 2 * s->map_w, H = 2 * s->map_h;

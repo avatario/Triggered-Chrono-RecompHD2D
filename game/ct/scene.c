@@ -1355,7 +1355,9 @@ int ct_game_scene(ct_scene *out)
                                  court[] = {{0, 0, 104, 214, 0, 0, 0, 0, 30}, {152, 0, 256, 214, 0, 0, 0, 0, 30}, {0, 276, 98, 340, 0, 0, 0, 0, 22}, {158, 276, 256, 340, 0, 0, 0, 0, 22}},
                                  prow = {0, 88, 256, 240, 0, 0, 0, 0, 30}, peak = {0, 110, 256, 256, 128, 212, 84, 44, 34};
     const ct_scene_relief *rel = ts == 0x1D && out->map_id >= 0x1D2 ? &shell : ts == 0x2E ? &core : ts == 0x17 ? &prow : ts == 0x30 ? &peak : NULL;
-    rel = ts == 0x1C ? court : rel;
+    static const ct_scene_relief burst = {0, 0, 256, 256, 128, 112, 150, 130, 0, 110, 0}, tower = {0, 0, 176, 1024, 0, 0, 0, 0, 0, 0, 90},
+                                 beast = {66, 0, 190, 104, 0, 0, 0, 0, 30, 0, 0};
+    rel = ts == 0x1C ? court : ts == 0x35 ? &burst : out->map_id == 0x1A7 ? &shell : out->map_id == 0x1A6 ? &beast : ts == 0x24 ? &tower : rel;
     out->relief = rel, out->n_relief = ts == 0x1C ? 4 : rel != NULL;
     out->shaft = (uint8_t)deck_map;
     out->sewer = out->map_id == 0x0EC || out->map_id == 0x0ED;
@@ -1419,7 +1421,7 @@ int ct_game_scene(ct_scene *out)
     out->n_chests = (uint8_t)n_chests;
     memcpy(out->chest, chests, sizeof chests);
     static const int16_t court_light[4] = {128, 96, 128, 262};
-    if (out->front)
+    if (ts == 0x1C)   /* (only there: not a tower at night, not what comes at the end) */
         memcpy(out->window, court_light, sizeof court_light);
     else
         memset(out->window, 0, sizeof out->window);

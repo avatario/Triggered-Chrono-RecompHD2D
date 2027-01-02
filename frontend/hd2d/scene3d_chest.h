@@ -44,11 +44,14 @@ static void chest_flat(build_ctx *c, const uint16_t pic[4], float u0, float v0, 
 
 static void emit_chest(build_ctx *c, const ct_scene_chest *b)
 {
-    float g = -1e9f, deep_ = 1e9f;   /* (on the highest of the ground at its front; how low that is anywhere by it) */
+    float mid = fminf(ground_at(c->s, (float)b->x + 8, (float)b->y + 10.2f), ground_at(c->s, (float)b->x + 8, (float)b->y + 15.4f));
+    float g = -1e9f, deep_ = 1e9f;
+    int rock = 0;   /* (on the highest of the ground at its front; how low that is anywhere by it) */
     for (int i = 0; i < 9; i++) {
         float h = ground_at(c->s, (float)b->x + 1 + 7 * (float)(i % 3), (float)b->y + 5 + 5.2f * (float)(i / 3));
-        g = i >= 3 ? fmaxf(g, h) : g;
+        g = i >= 3 && h < mid + 9 ? fmaxf(g, h) : g;   /* (more than that is rock it stands against) */
         deep_ = fminf(deep_, h);
+        rock |= h >= mid + 9;
     }
     float x0 = (float)b->x + 0.5f, x1 = (float)b->x + 15.5f;
     float seam = (float)b->seam, tall = 16 - seam, front = (float)b->y + 15 + g, back = front - CHEST_DEEP, top = g + tall;
@@ -63,7 +66,7 @@ static void emit_chest(build_ctx *c, const ct_scene_chest *b)
     float k[4][3] = {{x1, top, back}, {x0, top, back}, {x1, g, back}, {x0, g, back}};
     chest_flat(c, b->shut, 0, seam, 16, 16, k, 0, -1);
     if (deep_ < g - 0.3f) {   /* down to the ground where that falls away: its lowest row, a plinth */
-        float d = fmaxf(deep_ - 0.5f, g - 26);
+        float d = fmaxf(deep_ - 0.5f, g - (rock ? 5.0f : 26.0f));
         float p4[4][4][3] = {{{x0, g, front}, {x1, g, front}, {x0, d, front}, {x1, d, front}}, {{x0, g, back}, {x0, g, front}, {x0, d, back}, {x0, d, front}},
                              {{x1, g, front}, {x1, g, back}, {x1, d, front}, {x1, d, back}}, {{x1, g, back}, {x0, g, back}, {x1, d, back}, {x0, d, back}}};
         for (int i = 0; i < 4; i++)

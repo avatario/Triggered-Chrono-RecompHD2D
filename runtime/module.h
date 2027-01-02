@@ -185,6 +185,8 @@ typedef struct {
     int16_t x0, y0, x1, y1;
     int16_t flat_x, flat_y, flat_w, flat_h;   /* but for an oval of ground in it: its middle, its half width and height */
     int16_t high;
+    int16_t deep;              /* a funnel this deep about (flat_x, flat_y), as wide as flat_w, flat_h; 0 none */
+    int16_t round;             /* it stays flat, but takes the light like a tower bowed this much; 0 no */
 } ct_scene_relief;
 
 /* What the years (and worse) have done to a place's floor. */
