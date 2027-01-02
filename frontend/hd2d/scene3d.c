@@ -1768,10 +1768,10 @@ static int wall_run(const ct_scene *s, int x, int y, int n, int *l, int *row)
     for (int r = y - 40 > n ? y - 40 : n; r < H && r < y + 40; r++)
         for (int q = 0; q < 2; q++)
             for (int cx = x - 28 > 0 ? x - 28 : 0, ok = 0; cx < W && cx <= x + 28; cx++) {
-                int px = 0, k = 0;
+                int px = 0, k = 0, low = spots[q][r][cx].h;   /* (on a terrace: from there) */
                 for (; k < n; k++) {
                     const spot *p = &spots[q][r - k][cx];
-                    if (p->kind != 'f' || p->loose || p->h != 8 * k || coverage(s, q, cx, r - k) < 62)
+                    if (p->kind != 'f' || p->loose || p->h != low + 8 * k || coverage(s, q, cx, r - k) < 62 || (low & 7) || (!k && low && lv_lo[r][cx] != low))
                         break;
                     px += painted_px(s, q, cx, r - k);
                 }
@@ -1824,14 +1824,14 @@ static void emit_shape_sides(build_ctx *c)
                     int end = !top_h[z + 1][x] || !z || !top_h[z - 1][x];
                     /* (A rim alone would make a grille of it: see wall_run.) */
                     int from = g > nh ? g : nh / 8 * 8, run = -1, run_l = 0, run_row = 0;
-                    if (p->kind == 'w' && !from && H1 >= 32 && !dark) {
+                    if (p->kind == 'w' && from == g && !(g & 7) && H1 - g >= 32 && !dark) {
                         int px = 0, n = 0;
-                        for (int h = 0; h < H1; h += 8) {
+                        for (int h = g; h < H1; h += 8) {
                             int row = 0, fl = front_of(s, x, y, h, &row);
                             n += fl >= 0, px += fl >= 0 ? painted_px(s, fl, x, row) : 0;
                         }
                         if (n && px < 26 * n)
-                            run = wall_run(s, x, y, H1 / 8, &run_l, &run_row);
+                            run = wall_run(s, x, y, (H1 - g) / 8, &run_l, &run_row);
                     }
                     for (int h = g > nh ? g : nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
@@ -1854,7 +1854,7 @@ static void emit_shape_sides(build_ctx *c)
                             fl = front_of(s, fx, y, h, &row);
                         }
                         if (run >= 0)
-                            fl = run_l, fx = run + (d > 0 ? RUN - 1 - z % RUN : z % RUN), row = run_row - h / 8;
+                            fl = run_l, fx = run + (d > 0 ? RUN - 1 - z % RUN : z % RUN), row = run_row - (h - g) / 8;
                         if (fl < 0 && !dark)
                             continue;
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(h + 8),

@@ -897,11 +897,18 @@ float storey(vec2 m)
 }
 // What is seen past a room's edge: the sight line goes on down from p, to the
 // masonry the room stands on or into the mist between. a: how much there is.
-vec4 belowAt(vec3 p)
+// (a room that is shut just now stands on nothing)
+float standsAt(vec2 m)
+{
+    return texture(uFlow, m / 1024.0).r * (uAround.w > 0.7 ? step(0.5, texture(uRooms, m / 1024.0).r) : 1.0);
+}
+vec4 belowAt(vec3 p, bool shut)
 {
     vec3 d = normalize(p - uEye);
+    if (shut)   // (its steps too: what is seen through them at the floor)
+        p += d * max(p.y, 0.0) / max(-d.y, 0.1);
     vec2 by = texture(uFlow, vec2(p.x, p.z - p.y) / 1024.0).gb;
-    bool in_rock = by.x < 0.5;
+    bool in_rock = by.x < 0.5 && !shut;
     if (in_rock && (uRock.y < 0.5 || p.y > uDeep.x - 0.5))   // (the art's own black)
         return vec4(0.0);
     vec3 dark = uMasonry * 0.10 + uHaze * 0.10, c = dark;
@@ -912,7 +919,7 @@ vec4 belowAt(vec3 p)
         vec3 q = p + d * t;
         if (p.y - q.y > far_)
             break;
-        bool solid = texture(uFlow, vec2(q.x, q.z - p.y) / 1024.0).r > 0.5;
+        bool solid = standsAt(vec2(q.x, q.z - p.y)) > 0.5;
         if (solid && (!in_rock || k > 9)) {
             hit = t;
             break;
@@ -957,13 +964,13 @@ vec4 belowAt(vec3 p)
         for (int k = 0; k < 4 && !in_rock; k++) {   // (closer)
             step_ *= 0.5;
             vec3 q = p + d * (hit - step_);
-            if (texture(uFlow, vec2(q.x, q.z - p.y) / 1024.0).r > 0.5)
+            if (standsAt(vec2(q.x, q.z - p.y)) > 0.5)
                 hit -= step_;
         }
         vec3 q = p + d * hit;
         vec2 m = vec2(q.x, q.z - p.y), e = vec2(1.5, 0.0);
-        float ex = texture(uFlow, (m - e) / 1024.0).r - texture(uFlow, (m + e) / 1024.0).r;
-        float ez = texture(uFlow, (m - e.yx) / 1024.0).r - texture(uFlow, (m + e.yx) / 1024.0).r;
+        float ex = standsAt(m - e) - standsAt(m + e);
+        float ez = standsAt(m - e.yx) - standsAt(m + e.yx);
         bool side = abs(ex) > abs(ez) * 1.3;
         float deep = p.y - q.y, along = side ? q.z : q.x;
         vec3 n = side ? vec3(sign(ex), 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
@@ -1472,7 +1479,7 @@ void main()
     if (uHalves.x > 0.0 && (abs(vWorld.x - uHalves.z) > uHalves.x || row < uHalves.y))
         discard;
 #endif
-    float open = 1.0, here_ = 1.0;   // the rooms the game doesn't show just now: not there
+    float open = 1.0, here_ = 1.0, shut = 0.0;   // the rooms the game doesn't show just now: not there
     if (uAround.w > 0.7 && !outside) {
         float at = vWorld.z - vWorld.y - 0.05;
 #if !defined(WORLD_MAP) && !defined(MODEL)
@@ -1484,6 +1491,10 @@ void main()
         open = here_ = texture(uRooms, vec2(vWorld.x, at) / 1024.0).r;
         if (((vTile >> 20u) & 7u) == 0u && (vTile & (1u << 19)) == 0u && vWorld.y < -0.5)   // (the void under it)
             open = 1.0;
+#if !defined(WORLD_MAP) && !defined(MODEL)
+        else if (((vTile >> 20u) & 7u) == 0u && (vTile & (1u << 19)) == 0u && vWorld.y < 20.0 && uStone.y > 0.0)   // (its floor: what is below is seen there)
+            shut = 1.0 - open, open = 1.0;
+#endif
         if (open < 0.02)
             discard;
     }
@@ -2475,12 +2486,12 @@ void main()
     // A cave's ragged edge: cut out as it is painted (on whichever layer), the deep ground below shows.
     if (!obj && uRagged > 0.5 && ((vTile >> 20u) & 7u) == 6u && !outside && texelFetch(uFlow, clamp(ivec2(floor(vec2(vWorld.x, vWorld.z - vWorld.y))), ivec2(0), ivec2(1023)), 0).g > 0.5)
         discard;
-    if (nothing && uStone.y > 0.0) {
-        vec4 under = belowAt(vWorld);
+    if ((nothing || shut > 0.0) && uStone.y > 0.0) {
+        vec4 under = belowAt(vWorld, shut > 0.5);
         none = mix(none, under.rgb, under.a * open * uStone.w);
     }
 #endif
-    lit = nothing ? none : mix(uAround.rgb, lit, open);
+    lit = nothing ? none : mix(mix(uAround.rgb, lit, open), none, shut);
 #ifndef MODEL
     if (!obj && vRound.x > 8.0)   // a vista's sky: the moon has its own light
         lit = 0.85 * tex.rgb * uDepth.z;

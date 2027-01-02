@@ -324,6 +324,12 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                     const char *q4 = ct_shapes_quads(tileset, (int)m);
                     for (int q = 0; q4 && q < 4; q++)
                         sh[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = q4[q];
+                    /* The terraces of the hall with the two dragons run into each
+                       other: their faces stay painted. */
+                    if (here == 0x0FB && ((m & 0x1CF) == 0x048 || (m & 0x1CF) == 0x04A || (m & 0x1CF) == 0x04B || (m & 0x1CF) == 0x049) && m >= 0x058)
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_FLOOR;
+                    if (here == 0x13D && !l && (m == 0x070 || m == 0x073 || m == 0x080 || m == 0x083))   /* (outlines in the dark there) */
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_FLOOR;
                     if (l && under_mesh(w, tileset, x, y))
                         sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_FLOOR;
                     /* A barrel whose head another hides is no whole one to turn. */

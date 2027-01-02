@@ -303,6 +303,7 @@ static void emit_foot(build_ctx *c)
         return;
     foot_row = 8 * y1;
     foot_sea[0] = y1, foot_sea[1] = s->shore || y1 + OUT > T ? 0 : OUT;
+    int by_sea = foot_sea[1] && sea >= W / 4;
     for (int x = 0; x < W; x++) {
         int free = 1;   /* (not over what lies below) */
         for (int y = y1; y < H && y < y1 + 3 && y1 < H - 4 && sea < W / 4; y++)
@@ -325,9 +326,13 @@ static void emit_foot(build_ctx *c)
             int u = k & 1 ? x + (k + 1) / 2 : x - k / 2;
             from = u >= 0 && u < W && ter_art[y1 - 1][u] == A_GROUND ? u : from;
         }
+        for (int k = 1; by_sea && ter_art[y1 - 1][x] != A_WATER && ter_art[y1 - 1][from] != A_ROCK && k < 24; k++) {
+            int u = k & 1 ? x + (k + 1) / 2 : x - k / 2;   /* (a grassy ledge ends there: the rock about it goes on down) */
+            from = u >= 0 && u < W && ter_art[y1 - 1][u] == A_ROCK ? u : from;
+        }
         for (int out = 0; out < OUT; out++) {
             int at = out % (2 * BACK), y = y1 - 1 - (at < BACK ? at : 2 * BACK - 1 - at);
-            while (foot_sea[1] && y < y1 - 1 && ter_art[y][from] != ter_art[y1 - 1][from])   /* (a cliff by the sea: no meadow in it) */
+            while (by_sea && y < y1 - 1 && ter_art[y][from] != ter_art[y1 - 1][from])   /* (a cliff by the sea: no meadow in it) */
                 y++;
             float p[4][3], n[4][3];
             for (int k = 0; k < 4; k++) {

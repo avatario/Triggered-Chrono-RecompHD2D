@@ -254,6 +254,7 @@ static float advance(uint32_t ch, uint32_t next, float cap)
     return (float)(adv + k) * cap / F.cap + cap * 0.045f;
 }
 
+static int bare;   /* text on the picture itself: a dark edge all round */
 static void draw_glyph(const glyph *g, float px, int by, color c, float shade)
 {
     int x0 = (int)lrintf(px) + g->ox, y0 = by + g->oy;
@@ -265,6 +266,10 @@ static void draw_glyph(const glyph *g, float px, int by, color c, float shade)
                 if (!v)
                     continue;
                 if (!pass) {
+                    for (int k = 0; bare && k < 8; k++) {
+                        static const int8_t at[8][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+                        put(ov, x0 + x + at[k][0] * d / 2, y0 + y + at[k][1] * d / 2, (color){0, 0, 0, 0.30f * shade}, (float)v / 255.0f);
+                    }
                     put(ov, x0 + x + d, y0 + y + d, (color){0, 0, 0, 0.75f * shade}, (float)v / 255.0f);
                     put(ov, x0 + x, y0 + y + d, (color){0, 0, 0, 0.35f * shade}, (float)v / 255.0f);
                 } else {
@@ -664,7 +669,9 @@ static void draw_fixed(const sched_vmem *m)
             if (q && q->pal != t->pal)
                 q = NULL;
         }
+        bare = panel_of(t) < 0 && !n_panels;
         draw_run(run, n, ink(m, t));
+        bare = 0;
     }
 }
 

@@ -23,6 +23,7 @@
 
 #include "bus.h"
 #include "module.h"
+#include "sched.h"
 
 int ct_game_ui(ct_ui_tile *t, int n);
 int ct_game_ui_line(const uint8_t *px, int w, int stride, ct_text_glyph *g, int max);
@@ -130,6 +131,18 @@ static void button_names(ct_ui_tile *t, int n)
     }
 }
 
+/* The credits are written with a font of their own on the third layer: the
+   capitals and a full stop, the same again smaller. It is there when its A is. */
+static uint32_t credits_letter(unsigned chr)
+{
+    static const uint16_t A[8] = {0x2810, 0x4438, 0xEA2C, 0x4284, 0x02FC, 0x4284, 0x4284, 0};
+    const sched_vmem *m = chr >= 0x5000 && chr < 0x51E0 && !(chr & 7) ? sched_prov_mem() : NULL;
+    if (!m || memcmp(m->vram + 0x5008, A, sizeof A))
+        return 0;
+    unsigned k = (chr - 0x5000) / 8;
+    return k >= 1 && k <= 26 ? 'A' + k - 1 : k >= 32 && k <= 57 ? 'A' + k - 32 : k == 27 || k == 58 ? '.' : 0;
+}
+
 int ct_game_ui(ct_ui_tile *t, int n)
 {
     static const uint8_t battle_nmi[4] = {0x5C, 0x7C, 0xE7, 0xD1};   /* JML $D1E77C: a fight runs */
@@ -155,6 +168,8 @@ int ct_game_ui(ct_ui_tile *t, int n)
         q->ch = 0;
         if (world && q->layer == 4 && c >= 0x1E00 && c < 0x1EC0)
             q->kind = CT_UI_LINE;
+        else if (screen == CT_UI_SCENE && !world && q->layer == 2 && (q->ch = credits_letter(c)) != 0)
+            q->kind = CT_UI_TEXT;
         else if (screen == CT_UI_PAGE)
             page_tile(q);
         else if (screen == CT_UI_BOXES && q->layer == 0 && c >= 0x1F00 && c < 0x2000)
@@ -168,6 +183,9 @@ int ct_game_ui(ct_ui_tile *t, int n)
     }
     if (screen == CT_UI_PAGE)
         button_names(t, n);
+    for (int k = 0; k < n && screen == CT_UI_SCENE; k++)
+        if (t[k].kind == CT_UI_TEXT)
+            return CT_UI_BOXES;
     return screen;
 }
 
