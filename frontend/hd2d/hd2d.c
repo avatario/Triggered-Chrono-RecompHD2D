@@ -3664,10 +3664,13 @@ static void s3d_update(const ct_scene *sc)
     /* (A blow lifts every color for a moment, black too: what was black between
        the rooms, and the outlines, stay so, or all that isn't there shows.) */
     static uint8_t has_color[128];   /* (pictures it had some: a flame's goes on and off, a blow is short) */
+    static uint16_t calm_pal[128];   /* (as it was last, out of a fight) */
     static uint32_t calm_map;
     uint32_t calm_now = sc->mode == CT_SCENE_FIELD ? sc->map_id + 1u : 0;
     if (calm_map != calm_now)
-        memset(has_color, 0, sizeof has_color), calm_map = calm_now;
+        memset(has_color, 0, sizeof has_color), memset(calm_pal, 0, sizeof calm_pal), calm_map = calm_now;
+    if (!sc->battle)
+        memcpy(calm_pal, sc->cgram, sizeof calm_pal);
     for (int k = 0; k < 128; k++) {
         if (sc->cgram[k] & 0x739C)
             has_color[k] += has_color[k] < 90 ? sc->battle ? 1 : 30 : 0;
@@ -3677,8 +3680,8 @@ static void s3d_update(const ct_scene *sc)
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
-        if (k < 128 && calm_map && has_color[k] < 90 && !(c & 0x4210))   /* (not where all ends in white) */
-            c = 0;
+        if (k < 128 && sc->battle && calm_map && has_color[k] < 90 && !(c & 0x4210))   /* (not where all ends in white) */
+            c = calm_pal[k] & 0x739C ? 0 : calm_pal[k];
         if (cast_ && k >= 16 && k < 128) {
             unsigned o = 0;
             for (int i = 0; i < 15; i += 5) {
@@ -3915,7 +3918,19 @@ static void s3d_draw(int raised_only, int prog)
 
 /* The void about a room, from the map's own color for it: a nearly black one
    loses its tinge (a large red or green dark looks like a fault). */
-static void void_color(uint16_t c, float out[3])
+/* The dark round a place as it is shown: a blow that lifts every color leaves it. */
+static uint16_t calm_void(const ct_scene *sc, uint16_t c)
+{
+    int least = (c & 31) + (c >> 5 & 31) + (c >> 10 & 31);
+    uint16_t out = c;
+    for (int k = 1; k < 128 && sc->battle; k++) {
+        const uint8_t *p = pal_shown + k * 4;
+        if (k & 15 && (sc->cgram[k] & 0x7FFF) == (c & 0x7FFF) && (p[0] >> 3) + (p[1] >> 3) + (p[2] >> 3) < least)
+            least = (p[0] >> 3) + (p[1] >> 3) + (p[2] >> 3), out = (uint16_t)(p[0] >> 3 | p[1] >> 3 << 5 | p[2] >> 3 << 10);
+    }
+    return out;
+}
+static void void_color(uint16_t c, int fight, float out[3])
 {
     float top = 0, mean = 0;
     for (int k = 0; k < 3; k++) {
@@ -3926,7 +3941,7 @@ static void void_color(uint16_t c, float out[3])
     float keep = 0.12f + 0.88f * clampf((top - 0.10f) / 0.15f, 0, 1);
     float white = clampf((fminf(flash_add[0], fminf(flash_add[1], flash_add[2])) - 0.5f) / 0.4f, 0, 1);   /* (all of it white: so is the void) */
     for (int k = 0; k < 3; k++)
-        out[k] = (mean + (out[k] - mean) * keep) * flash_keep[k] + (0.5f + 0.42f * white) * flash_add[k];
+        out[k] = (mean + (out[k] - mean) * keep) * flash_keep[k] + (fight ? 0.92f * white : 0.5f + 0.42f * white) * flash_add[k];   /* (in a fight the dark stays dark) */
 }
 
 #include "hd2d_sunlight.h"
@@ -4032,7 +4047,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3f(U(P, "uVoid"), v[0], v[1], v[2]);
     }
     float vf[3];
-    void_color(vc, vf);
+    void_color(calm_void(sc, vc), sc->battle, vf);
     {   /* leaves that are black but for a lit rim: the wood has a color of its own */
         float wood[4] = {0, 0, 0, world ? 0 : clampf((0.62f - s3d_wood_light()) / 0.16f, 0, 1)}, leaf[3];
         if (wood[3] > 0 && s3d_leaf_color(sc, leaf)) {
@@ -5041,7 +5056,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float void_[3] = {0.07f, 0.075f, 0.09f};   /* around the map */
     uint16_t vc;
     if (!world && s3d_around_color(sc, &vc)) {   /* the map's own, where it has one */
-        void_color(vc, void_);
+        void_color(calm_void(sc, vc), sc->battle, void_);
     }
     p_glBindFramebuffer(GL_FRAMEBUFFER, g.s3.fbo);
     p_glViewport(0, 0, rw, rh);
