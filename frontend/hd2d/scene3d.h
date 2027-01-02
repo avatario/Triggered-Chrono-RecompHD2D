@@ -27,6 +27,7 @@
 #define S3D_2BPP        (1u << 18)
 #define S3D_OBJ         (1u << 19)   /* sprite palettes (CGRAM 128-255) */
 #define S3D_NORMAL_SHIFT 20          /* 3 bits: S3D_N_* */
+#define S3D_OF_MAP      (S3D_OBJ | S3D_2BPP)   /* a figure made of the map's own tiles (4 bpp, CGRAM 0-127) */
 #define S3D_OPAQUE      (1u << 23)   /* color 0 shows the backdrop instead of nothing */
 #define S3D_RAISED      (1u << 24)   /* stood up or lifted (not floor): casts shadows */
 #define S3D_OVERHEAD    (1u << 25)   /* the original drew it over sprites */
@@ -135,6 +136,15 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
    tiles in use. */
 #define S3D_EDGE_ROW 64
 #define S3D_FORM_MAX (256 * 256)   /* larger figures are flat */
+/* A craft that is a map's own picture (the great plane, the time machine over
+   the fire): S3D_CRAFT x S3D_CRAFT px of it, four bytes each as s3d_edges has
+   them, but the first: in the shadow of another part of it. NULL: none. */
+#define S3D_CRAFT 512
+const uint8_t *s3d_craft(const ct_scene *s);
+/* Shadows right under what floats, or is the map's own (as uFoot): x, y, z and
+   how wide. 0 if there is no k-th. */
+int s3d_cast(int k, float at[4]);
+float s3d_awake(void);   /* how bright the eyes and lamps of a machine that came down are */
 const uint8_t *s3d_edges(int *rows);
 void s3d_edges_begin(void);
 /* A figure: every pixel its tiles draw, on the console's screen, then its
@@ -144,9 +154,9 @@ void s3d_edges_begin(void);
 void s3d_figure_begin(void);
 void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, int hf, int vf, int from);
 int s3d_figure_cell(int x, int y, int hf, int vf);
-/* The colors of the pieces added next, and which of them are a machine's eyes
-   and lamps (0: no machine; all the rest of one is metal). */
-void s3d_figure_look(const uint16_t *pal, uint16_t eyes);
+/* The colors of the pieces added next, and what they are
+   (ct_scene_object.matter). */
+void s3d_figure_look(const uint16_t *pal, uint32_t matter);
 
 /* One textured quad: corner tl, then a step of 8 px along u (the tile's
    +x) and along v (its +y, downward in the image); tile is the packed
@@ -273,6 +283,8 @@ void s3d_fx_gaze(int k, float x, float y, float z, float dx, float dz, const flo
 int s3d_fx_aim(int k, float dir[3]);   /* whether s3d_fx_light's k-th shines one way only, and which */
 void s3d_fx_shine(float x, float y, float z, const float col[3], float amt, float reach);
 int s3d_fx_light(int k, float at[3], float col[3], float *reach);
+/* Something heavy comes down at (x, z), half as wide as half: dust, sparks, a flash. */
+void s3d_fx_land(float x, float y, float z, float half);
 float s3d_fx_paint(int k);   /* how much it colors what it falls on */
 int s3d_fx_gates(void);      /* open or waiting, this frame */
 /* The map's own flames and lamps (scene3d_flames.h): find them (a few at a

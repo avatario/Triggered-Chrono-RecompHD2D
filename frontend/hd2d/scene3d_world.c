@@ -1187,7 +1187,7 @@ static void unproject(const s3d_view *v, float px, float py, float d, float out[
 }
 
 /* An OAM entry's pixels, into its figure (s3d_figure_begin). */
-static void figure_entry(const ct_scene *s, int e)
+static void figure_entry(const ct_scene *s, int e, uint32_t matter)
 {
     int x, y, size;
     if (!oam_entry(s, e, &x, &y, &size))
@@ -1195,7 +1195,7 @@ static void figure_entry(const ct_scene *s, int e)
     uint16_t w1 = s->oam[2 * e + 1];
     int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8;
     if (s->cgram)
-        s3d_figure_look(&s->cgram[128 + 16 * (w1 >> 9 & 7)], 0);
+        s3d_figure_look(&s->cgram[128 + 16 * (w1 >> 9 & 7)], matter);
     for (int ty = 0; ty < n; ty++)
         for (int tx = 0; tx < n; tx++) {
             int col = hf ? n - 1 - tx : tx, row = vf ? n - 1 - ty : ty;
@@ -1426,7 +1426,7 @@ int s3d_build_world_sprites(const ct_scene *s, const s3d_view *v, int marks, s3d
         s3d_figure_begin();
         for (int i = 0; i < s->n_objects && i < CT_SCENE_MAX_OBJECTS; i++)   /* (one figure can be several objects) */
             for (int j = 0; (i == k || (s->object[i].x == o->x && s->object[i].y == o->y && o->n_pieces + s->object[i].n_pieces > 32)) && j < s->object[i].n_pieces; j++)
-                figure_entry(s, s->object[i].piece[j] & 127);
+                figure_entry(s, s->object[i].piece[j] & 127, s->object[i].matter);
         for (int j = 0; j < o->n_pieces; j++) {
             int e = o->piece[j] & 127;
             /* Lower OAM entries draw in front: a hair toward the camera. */

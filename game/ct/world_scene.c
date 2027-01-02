@@ -686,6 +686,8 @@ int ct_world_scene(ct_scene *out)
         ct_scene_object *o = &out->object[best];
         o->x = ((out->camera_x + cx) % (16 * MW) + 16 * MW) % (16 * MW);
         o->y = ((out->camera_y + cy) % (16 * MH) + 16 * MH) % (16 * MH);
+        if (!(w[BEASTS] & 0x40))   /* (the time machine, not the dactyls: metal) */
+            out->object[best].matter = 0x55555554u;
         out->flyer[out->n_flyers++] = (uint8_t)best;
         float h = (float)(up - 4) / 14.0f;
         h = h < 0 ? 0 : h > 1 ? 1 : h;

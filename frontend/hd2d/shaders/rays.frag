@@ -11,6 +11,7 @@ uniform vec3 uEye, uRight, uUp, uFwd;
 uniform vec4 uProj;              // P[0][0], P[1][1], near, far
 uniform vec3 uLightDir;
 uniform vec4 uAir;               // outdoors, indoors, brightness, time
+uniform float uLowSun;           // 1: it shines from behind the picture
 uniform int uLamps;
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
@@ -160,6 +161,10 @@ void main()
             vec3 c = s.xyz * 0.5 + 0.5;
             float open = any(lessThan(c.xy, vec2(0.0))) || any(greaterThan(c.xy, vec2(1.0)))
                              ? 1.0 : texture(uShadowMap, vec3(c.xy, c.z - 0.002));
+            if (uLowSun > 0.5) {   // what comes through the railing, in the dust over the planks
+                air += open * 1.5 * smoothstep(0.0, 3.0, p.y) * (1.0 - smoothstep(20.0, 27.0, p.y)) * (0.6 + 0.6 * noise2(vec2(p.x / 14.0 + 0.2 * uAir.w, p.y / 9.0)));
+                continue;
+            }
             air += shaft * open * (1.0 - cloudAt(p, L, uAir.w)) * (0.35 + 0.65 * p.y / top);
         }
         // (less air over high ground)

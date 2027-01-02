@@ -209,6 +209,7 @@ typedef struct {
     uint8_t lights;          /* CT_FX_SHINE: its light falls on what is around it */
     uint8_t party;           /* one of the player's own characters */
     uint16_t eyes;           /* a machine's: which of its 16 colors are its eyes and lamps, a bit each */
+    uint32_t matter;         /* what its 16 colors are, two bits each: 0 matt, 1 metal, 2 gives light, 3 glossy */
 } ct_scene_object;
 
 /* What an effect's object shows, for a view that can do better than its
@@ -378,7 +379,9 @@ typedef struct {
     int16_t back_disc[3];         /* a black sun before it: its middle on the screen and its radius, px (0: none) */
     uint8_t front_loose;          /* CT_SCENE_FIELD: the front layer moves by itself over a place
                                      that stands still (a machine coming down): layer[0] isn't
-                                     present, the console's picture of it goes on top */
+                                     present, its tiles are a figure of its own */
+    int32_t front_x, front_y;     /* where its tile (0, 0) is now, map px */
+    int16_t front_land;           /* front_y once it is down (0: it stands where it is) */
     int32_t back_x, back_y;       /* its px at the screen's top-left (the frontend finds them) */
     uint8_t fill_view;       /* a thing seen from the front, as wide as the console's picture and no
                                 more: in a wide view it is made wider (final.frag uFill) */

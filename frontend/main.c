@@ -1343,7 +1343,7 @@ static const uint8_t *boxes_now(void)
         else if (fight && !mask[k] && (q[k].layer & 7) == 2 && q[k].layer >> 4 == 15)
             mask[k] = 4;
         else if (loose && !mask[k] && (q[k].layer & 7) == 0 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))
-            mask[k] = 15;
+            mask[k] = 2;   /* (it stands in the place, lit as all there: scene3d.c stand_front) */
         else if (vista && mask[k] != 1 && (q[k].layer & 7) == 2 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))
             mask[k] = k % SCHED_WIDTH < SCHED_WIDTH / 2 ? 4 : 5;   /* (what hangs before it all: to the picture's sides) */
     }

@@ -12,6 +12,8 @@ uniform vec4 uGone;              // how far it has run by, px; time, s; brightne
 uniform vec3 uCol;               // the console's picture of it, on the average
 uniform vec2 uSun;               // beams from beside the picture; the shadow's depth
 uniform float uAspect;
+uniform float uRace;             // 1: it races by, drawn out into streaks
+uniform float uOver;             // clouds far over it all: how dark their shadows are
 uniform float uLine;             // where the horizon is, for a land that floats (-1: looked at from straight above)
 in vec2 vUV;
 layout(location = 0) out vec4 oLit;
@@ -44,6 +46,8 @@ float dens(vec3 p, bool fine)
     if (h >= 1.0)
         return 0.0;
     vec3 q = vec3(p.x + uGone.x, p.y - 1.6 * uGone.z, p.z + uGone.y);
+    if (uRace > 0.5)
+        q = vec3(q.x * 1.5, q.y, q.z * 0.16);   // (from its nose to its tail)
     float big = noise2(q.xz / 150.0) * 0.55 + noise2(q.xz / 62.0 + 9.0) * 0.45;   // (banks, and the heaps on them)
     float tall = uLine > 0.0 ? 1.9 * big - 0.52 : 0.16 + 1.05 * big;   // (from a land: with the sea blue between them)
     float n = noise3(q / vec3(34.0, 26.0, 34.0)) * 0.6 + (fine ? noise3(q / 13.0 + 5.0) * 0.27 + noise3(q / 5.0 + 2.0) * 0.13 : 0.2);
@@ -100,6 +104,11 @@ void main()
             float h = (p.y - FOOT) / (TOP - FOOT);
             float deep = dens(p + L * 9.0, false) * 9.0 + dens(p + L * 26.0, false) * 17.0;
             float sun = exp(-0.085 * deep) * shade;
+            if (uOver > 0.0) {   // (as scene3d.frag's cloudAt has them on what flies)
+                vec2 q = p.xz - L.xz * p.y + vec2(9.0, 3.5) * uGone.z + uGone.xy;
+                float o = 0.55 * noise2(q / 170.0) + 0.3 * noise2(q / 75.0 + 17.0) + 0.15 * noise2(q / 32.0 + 5.0);
+                sun *= 1.0 - uOver * smoothstep(0.5, 0.66, o);
+            }
             vec3 c = uCol * (vec3(0.52, 0.58, 0.70) * (0.50 + 0.50 * h) + vec3(0.58, 0.53, 0.44) * sun);
             float a = 1.0 - exp(-d * each * 0.11);
             got += left * a * c;

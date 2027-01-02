@@ -325,6 +325,23 @@ void s3d_fx_spray(float x, float y, float z, float high)
         throw_bit(x + 8 * rnd(), y + 0.25f, z + 5 + 14 * rnd(), 0, 0, 0.06f, 0, 1, 4 + 5 * rnd(), 60 + (int)(30 * rnd()), RING);
 }
 
+void s3d_fx_land(float x, float y, float z, float half)
+{
+    static const unsigned char hot[3] = {255, 196, 120};
+    floor_ = y;
+    for (int k = 0; k < 46; k++) {   /* dust rolls out along the floor, all round */
+        float a = 6.28319f * ((float)k + rnd()) / 46, c = cosf(a), s = sinf(a), v = 0.9f + 1.1f * rnd();
+        throw_bit(x + 0.55f * half * c, y + 2 + 3 * rnd(), z + 0.35f * half * s, v * c, 0.10f + 0.25f * rnd(), 0.7f * v * s,
+                  0.002f, 0.955f, 6 + 7 * rnd(), 50 + (int)(40 * rnd()), k % 3 ? SPRAY : MIST);
+    }
+    for (int k = 0; k < 70; k++) {   /* metal on metal */
+        float a = 6.28319f * rnd(), v = 0.8f + 2.4f * rnd();
+        throw_bit(x + 0.3f * half * cosf(a), y + 1, z + 4 * sinf(a), v * cosf(a), 0.7f + 2.1f * rnd(), 0.7f * v * sinf(a),
+                  0.075f, 0.985f, 0.5f + 0.5f * rnd(), 34 + (int)(30 * rnd()), rnd() < 0.5f ? 0 : 2);
+    }
+    add_flash(x, y + 14, z + 12, hot, 230, 26);
+}
+
 static void drop_quad(s3d_drop *q, const bit *b, const float *a, const float *c, float amt, float size, int kind)
 {
     static const signed char at[6][2] = {{-1, 1}, {1, 1}, {-1, -1}, {-1, -1}, {1, 1}, {1, -1}};

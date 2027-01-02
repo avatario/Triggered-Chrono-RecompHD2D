@@ -458,6 +458,8 @@ void hd2d_set_wipe(const int16_t (*rows)[2]) { wipe = rows; }
 static int ice_who = -1;
 void hd2d_set_ice(int who) { ice_who = who; }
 static const uint32_t *whole_px;
+static float gone_by[2];      /* how far the clouds under what flies have run by */
+static int craft_on;          /* the map's picture is a craft (s3d_craft) */
 static int lens_off;          /* a place painted as seen from the front: no near and far in it */
 static int whole_part;
 void hd2d_set_picture(const uint32_t *px, int part) { whole_px = px, whole_part = part; }
@@ -1513,6 +1515,7 @@ static void light_pass(const settings *s, int ui_z, float scene_amt)
     p_glUniform3f(U(P_LIGHT, "uHaze"), 0.75f, 0.82f, 0.95f);
     p_glUniform2i(U(P_LIGHT, "uShadowOffset"), 3, 4);
     p_glUniform1f(U(P_LIGHT, "uForm"), flat_turned && g.s3.scene ? figure_light * a : 0.0f);
+    p_glUniform1f(U(P_LIGHT, "uShine"), flat_turned && g.s3.scene ? figure_light * a : 0.0f);
     draw_to(g.fbo_light, SCHED_WIDTH, SCHED_HEIGHT);
     prof_mark("light");
 }
@@ -1885,7 +1888,7 @@ static int s3d_init(void)
     /* (and the map's flames under them, scene3d_flames.h: 16 a row) */
     g.s3.t_plain = make_tex(16, rows + FLAME_ROWS, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, GL_NEAREST);
     g.s3.t_flow = make_tex(8 * CT_SCENE_STRIDE, 8 * CT_SCENE_STRIDE, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
-    g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8, GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE,
+    g.s3.t_edges = make_tex(S3D_EDGE_ROW * 8, S3D_EDGE_ROW * 8 + S3D_CRAFT,   /* (a craft's form under them) */ GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE,
                             GL_NEAREST);
     g.s3.t_box = make_tex(SCHED_WIDTH, SCHED_HEIGHT, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE,
                           GL_NEAREST);
@@ -2221,6 +2224,10 @@ static void find_feet_(const ct_scene *sc, const float *look)
         feet[n_feet_][0] = at[0], feet[n_feet_][1] = at[1], feet[n_feet_][2] = at[2];
         feet_who[n_feet_] = who_;
         feet[n_feet_++][3] = fminf(size[0], 26);
+    }
+    for (int k = 0; n_feet_ < 16 && s3d_cast(k, feet[n_feet_]); k++) {
+        under[n_feet_][0] = under[n_feet_][1] = under[n_feet_][2] = 1, under[n_feet_][3] = 0;
+        feet_who[n_feet_++] = 0;
     }
 }
 static GLuint t_top, fbo_top;   /* the map from above: how high each px is */
@@ -3037,6 +3044,7 @@ static void s3d_draw(int casters, int prog);
 /* The map from straight above, for what stands in the lamps' way. */
 /* Whether what runs by behind the place looks like clouds (white ones, or a
    blue night's: nothing warm, nothing plain), and their color. */
+static int races(const ct_scene *s) { return s->mode == CT_SCENE_FIELD && !s->battle && s->map_id == 0x1D9; }
 static int clouds_below(const ct_scene *s, float *col)
 {
     if (!s->back_tiles || !s->vram || !s->cgram || s->front)
@@ -3314,6 +3322,7 @@ static void weather_draw(const weather_what *w, int slot, const float *at, const
 /* Lightning: now and then, never twice alike; a strike is two or three
    quick flashes that die away. Returns how bright it is; L: from where. */
 static float snow_amt, rain_amt;
+static float strike_[4];   /* lightning, the last frame's: from where, how bright (metal shows it) */
 static float lightning(float storm, float L[3])
 {
     static float wait = 5, t = 9, from, high, second, third;
@@ -3685,6 +3694,12 @@ static void s3d_update(const ct_scene *sc)
         if ((sc->mode == CT_SCENE_WORLD ? s3d_build_world(sc, &g.s3.map)
                                         : s3d_build_map(sc, &p, &g.s3.map)) < 0)
             fprintf(stderr, "hd2d: out of memory for the 3D map\n");
+        const uint8_t *craft = s3d_craft(sc);
+        craft_on = craft != NULL;
+        if (craft) {
+            bind_tex(5, g.s3.t_edges);
+            p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, S3D_EDGE_ROW * 8, S3D_CRAFT, S3D_CRAFT, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, craft);
+        }
         hd2d_models mo;
         memset(&mo, 0, sizeof mo);
         if (g.model_fn && g.model_fn(g.model_user, sc, &mo) > 0)
@@ -3903,7 +3918,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         far_[j] = d;
         at[j] = k;
     }
-    p_glUniform4f(U(P, "uSky"), !world && sc->sky ? (s3d_air_now() == AIR_CLOUDS ? 0.80f : 0.30f) * a * g.s3.clouds : 0.0f,
+    p_glUniform2f(U(P, "uOver"), sc->afar && !world ? gone_by[0] : 0.0f, sc->afar && !world ? gone_by[1] : 0.0f);
+    p_glUniform4f(U(P, "uSky"), !world && sc->afar ? 0.62f * g.s3.clouds : !world && sc->sky ? (s3d_air_now() == AIR_CLOUDS ? 0.80f : 0.30f) * a * g.s3.clouds : 0.0f,
                   (float)(g.frame % 360000u) / 60.0f, !world && no_water ? 0.0f : a * g.s3.water, a * g.s3.lava);
     /* (molten ground goes on past a place's edges: emit_beyond) */
     int shut = !world && !sc->vista && !sc->lava && sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0;
@@ -4040,6 +4056,13 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
         p_glUniform3fv(U(P, "uLampDir"), lit, lamp_dir[0]);
     }
     p_glUniform1f(U(P, "uFigures"), figure_light);
+    p_glUniform1f(U(P, "uLowSun"), low_sun && !world ? 1.0f : 0.0f);
+    p_glUniform1f(U(P, "uAwake"), s3d_awake());
+    float under_[3] = {0};   /* (the fire it flies over) */
+    if (!craft_on || world || !sc->back_tiles || clouds_below(sc, under_) || under_[0] < 1.6f * under_[2])
+        memset(under_, 0, sizeof under_);
+    p_glUniform4f(U(P, "uCraft"), craft_on && !world ? (sc->afar || sc->cabin ? 1.0f : 0.56f) : 0.0f, under_[0] > 0 ? 1.0f : 0.0f, fmaxf(under_[1], 0.45f), 0.35f * under_[2]);
+    p_glUniform4f(U(P, "uStrike"), strike_[0], strike_[1], strike_[2], strike_[3]);
     p_glUniform1i(U(P, "uFeet"), world || try_ground <= 0 ? 0 : n_feet_);
     if (n_feet_ && !world) {
         p_glUniform4fv(U(P, "uFoot"), n_feet_, feet[0]);
@@ -4725,7 +4748,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
        camera, and casts shadows back and to the right. */
     float L[3] = {-0.5f, 0.75f, 0.45f};
     sun_go(sc);
-    if (world || (sc->sky && !front && !sc->vista))   /* (others have a light that is part of their picture) */
+    if (world || low_sun || (sc->sky && !front && !sc->vista))   /* (others have a light that is part of their picture) */
         memcpy(L, sun_dir, sizeof L);
     v3_norm(L);
     float R = 300.0f / zoom * (wide_now ? sqrtf((float)pw / (float)ui_w) : 1.0f), far_ = 1200.0f;
@@ -4744,6 +4767,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
 
     /* Shadow map: what stands up (walls, roofs, sprites). */
     int PS = world ? P3_WSHADOW : P3_SHADOW;
+    p_glUseProgram(g.prog[PS]);
+    p_glUniform1f(U(PS, "uTallest"), low_sun && !world ? 27.0f : 1e6f);
     shadow_draw(PS, lmvp);
     light_lamps(sc, at);
     mood_now = moods[world ? CT_MOOD_DAY : dim_sky ? CT_MOOD_NIGHT
@@ -4755,8 +4780,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             mood_now.tint[k] *= 1 - night_now * (k == 0 ? 0.13f : k == 1 ? 0.18f : 0.16f);
     s3d_life_hour(open_air(sc) ? night_now : 0);
     int day = (world || (sc->sky && !dim_sky && !front && !sc->vista)) && !(open_air(sc) && night_now > 0.5f);
-    for (int k = 0; day && k < 3; k++)   /* a low sun is a little warmer */
-        mood_now.key[k] *= 1 + (sun_low - 0.5f) * (k == 0 ? 0.05f : k == 1 ? -0.01f : -0.14f);
+    for (int k = 0; (day || (low_sun && !world)) && k < 3; k++)   /* a low sun is a little warmer */
+        mood_now.key[k] *= (1 + (sun_low - 0.5f) * (k == 0 ? 0.05f : k == 1 ? -0.01f : -0.14f)) * (!world && low_sun ? k == 0 ? 3.4f : k == 1 ? 2.5f : 1.7f : 1);
     if (!world)
         find_accent(sc, day);
     if (!world)   /* under a rain cloud */
@@ -5005,10 +5030,22 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         below[0] = 0.90f, below[1] = 0.95f, below[2] = 1.0f;
     if (land)   /* (the same from a land that floats, and the sky over them) */
         below[0] = 0.96f, below[1] = 0.97f, below[2] = 1.0f;
-    if (g.s3.clouds > 0 && (land || isles || (!world && !sc->battle && sc->flying && clouds_below(sc, below)))) {
+    /* The time machine over the land: the clouds it races over are the third
+       layer's (text boxes are too, so their color is kept), on plain ground. */
+    int race = races(sc) && !world && !land && !isles && !clouds_below(sc, below);
+    if (race) {
+        float c[3];
+        vapor_color(sc, c);
+        for (int k = 0; k < 3; k++)
+            below[k] = 0.35f * below[k] + 0.65f * c[k];
+        float l_ = 0.3f * below[0] + 0.6f * below[1] + 0.1f * below[2], up_ = fmaxf(1, 0.40f / fmaxf(l_, 0.05f));   /* (never lost in the dark) */
+        for (int k = 0; k < 3; k++)
+            below[k] = up_ * (0.5f * below[k] + 0.5f * l_ * (k == 2 ? 1.12f : 1));
+    }
+    if (g.s3.clouds > 0 && (race || land || isles || (!world && !sc->battle && sc->flying && clouds_below(sc, below)))) {
         static uint32_t map = ~0u;
         static int was[2];
-        static float gone[2];
+        float *gone = gone_by;
         int still = land || isles, w = still ? 1536 : 8 * sc->back_w, h = still ? 1024 : 8 * sc->back_h;
         int here[2] = {still ? 0 : sc->back_x, still ? 0 : sc->back_y};
         int d[2] = {here[0] - was[0], here[1] - was[1]};
@@ -5017,6 +5054,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             map = sc->map_id, d[0] = d[1] = 0;
         d[0] = ((d[0] + w / 2) % w + w) % w - w / 2;
         d[1] = ((d[1] + h / 2) % h + h) % h - h / 2;
+        if (race)
+            d[0] = 0, d[1] = -9;
+        p_glUseProgram(g.prog[P3_BELOW]);
+        p_glUniform1f(U(P3_BELOW, "uRace"), race ? 1.0f : 0.0f);
         gone[0] = fmodf(gone[0] + (float)d[0], 65536.0f);
         gone[1] = fmodf(gone[1] + (float)d[1], 65536.0f);
         s3d_view v = s3d_make_view(eye, at, up, fovy, dist, rw, rh);
@@ -5042,6 +5083,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform4f(U(P, "uGone"), gone[0], gone[1], (float)(g.frame % 360000u) / 60.0f, bright);
         p_glUniform3f(U(P, "uCol"), below[0], below[1], below[2]);
         p_glUniform2f(U(P, "uSun"), light > 0.5f && !land ? 0.30f * g.s3.rays : 0.0f, light > 0.5f ? 0.62f : 0.40f);
+        p_glUniform1f(U(P, "uOver"), !world && sc->afar ? 0.80f * g.s3.clouds : 0.0f);
         p_glUniform1f(U(P, "uAspect"), aspect);
         p_glEnable(GL_BLEND);
         p_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
@@ -5052,8 +5094,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
 
     /* The light in the air, added on (the depth in its alpha stays). */
     float out_ = sc->mode == CT_SCENE_FIELD && sc->sky ? 0.34f * g.s3.rays * a * (1.0f - dark_amt) * (1.0f - clampf(rain_amt + snow_amt, 0, 1)) * (dim_sky ? 0.3f : open_air(sc) ? 1 - 0.75f * night_now : 1.0f) : 0.0f;
+    if (!world && low_sun)   /* (it comes through the railing) */
+        out_ = 0.62f * g.s3.rays * a;
     float in_ = !world && n_beams ? 0.75f * g.s3.rays * a : 0.0f;
-    float mist[3] = {0}, thick = !world && fog_mode && sc->vapor && sc->vapor != CT_VAPOR_LIGHTS && !(falling(sc) && !weather_on()) ? vapor_color(sc, mist) * a : 0.0f;
+    float mist[3] = {0}, thick = !world && !(races(sc) && g.s3.clouds > 0) && fog_mode && sc->vapor && sc->vapor != CT_VAPOR_LIGHTS && !(falling(sc) && !weather_on()) ? vapor_color(sc, mist) * a : 0.0f;
     if (falling(sc))   /* (most of it is the flakes; rain leaves the air grey) */
         thick *= sc->vapor == CT_VAPOR_SNOW ? 0.55f : 0.0f;
     else if (fmaxf(mist[0], fmaxf(mist[1], mist[2])) < 0.3f)   /* (the shade of something far up: it lies on the ground, no smoke) */
@@ -5072,6 +5116,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P3_RAYS, "uFwd"), v.fwd[0], v.fwd[1], v.fwd[2]);
         p_glUniform4f(U(P3_RAYS, "uProj"), proj[0], proj[5], dist * 0.15f, dist * 5.0f);
         p_glUniform3f(U(P3_RAYS, "uLightDir"), L[0], L[1], L[2]);
+        p_glUniform1f(U(P3_RAYS, "uLowSun"), low_sun && !world ? 1.0f : 0.0f);
         p_glUniform4f(U(P3_RAYS, "uAir"), out_, in_, bright * (1 - clampf(2.5f * fminf(flash_add[0], fminf(flash_add[1], flash_add[2])), 0, 1)), (float)(g.frame % 360000u) / 60.0f);
         s3d_light_uniforms(P3_RAYS, sc, world, a);
         p_glUniform4f(U(P3_RAYS, "uVapor"), 0.034f * thick, sc->vapor == CT_VAPOR_MIST ? 46.0f : 62.0f,
@@ -5256,6 +5301,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float S[3], struck = !weather_on() ? 0.0f : world ? sc->climate == CT_CLIMATE_RUINED ? lightning(0.8f, S) * a : 0.0f
                                                           : lightning(sc->life & CT_LIFE_STORM ? 1.0f : rain_amt, S) * a;
+    strike_[3] = struck;
+    for (int k = 0; k < 3 && struck > 0; k++)
+        strike_[k] = S[k];
     sound_step(sc, struck);
     float B[3], F[3] = {0.62f, 0.74f, 1.02f}, H[3], bolt = !world && g.s3.fx > 0 ? s3d_bolt_flash(B, H) * a : 0.0f;   /* one close by */
     int near_ = bolt > struck;

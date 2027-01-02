@@ -162,11 +162,11 @@ int s3d_emit_corners(s3d_mesh *m, float c[4][3], uint32_t tile, int hflip, int v
 static uint8_t edge_px[S3D_EDGE_ROW * 8][S3D_EDGE_ROW * 8][4];
 static int n_edge;
 static uint8_t fig[FIG][FIG];
-static uint8_t fig_l[FIG][FIG], fig_k[FIG][FIG];   /* how light it is; 1: matt, 2: metal, 3: gives light */
+static uint8_t fig_l[FIG][FIG], fig_k[FIG][FIG];   /* how light it is; 1: matt, 2: metal, 3: gives light, 4: glossy */
 static int8_t fig_n[FIG][FIG][2];                  /* which way it faces: right, up */
 static int fig_formed;
 static uint8_t look_l[16];
-static uint16_t look_eyes;
+static uint32_t look_matter;
 static int fig_who;            /* whose figure it is: 1-63 (0: nobody's) */
 static int fig_x0 = FIG, fig_y0 = FIG, fig_x1, fig_y1;
 
@@ -183,7 +183,7 @@ void s3d_figure_begin(void)
     for (int y = fig_y0; y < fig_y1; y++)
         memset(&fig[y][fig_x0], 0, (size_t)(fig_x1 - fig_x0));
     fig_formed = 0;
-    look_eyes = 0;
+    look_matter = 0;
     fig_who = 0;
     memset(look_l, 128, sizeof look_l);
     fig_x0 = fig_y0 = FIG;
@@ -204,7 +204,7 @@ void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, 
             int i = (int)((p >> b & 1) | (p >> (8 + b) & 1) << 1 | (q >> b & 1) << 2 | (q >> (8 + b) & 1) << 3);
             if (i && i < from)
                 fig[y + v][x + u] = 1, fig_l[y + v][x + u] = look_l[i],
-                fig_k[y + v][x + u] = (uint8_t)(!look_eyes ? 1 : look_eyes >> i & 1 ? 3 : 2);
+                fig_k[y + v][x + u] = (uint8_t)(1 + (look_matter >> (2 * i) & 3));
         }
     }
     fig_x0 = x < fig_x0 ? x : fig_x0;
@@ -213,9 +213,9 @@ void s3d_figure_add(const uint16_t *chr, int mask, uint32_t addr, int x, int y, 
     fig_y1 = y + 8 > fig_y1 ? y + 8 : fig_y1;
 }
 
-void s3d_figure_look(const uint16_t *pal, uint16_t eyes)
+void s3d_figure_look(const uint16_t *pal, uint32_t matter)
 {
-    look_eyes = eyes;
+    look_matter = matter;
     for (int i = 0; i < 16; i++) {
         float l = 0;
         static const float by[3] = {0.21f, 0.72f, 0.07f};
@@ -226,9 +226,10 @@ void s3d_figure_look(const uint16_t *pal, uint16_t eyes)
 }
 
 /* in, smeared over sd pixels, of what the mask has only. */
+enum { FORM_ROOM = S3D_CRAFT * S3D_CRAFT };
 static void smear(const float *in, const uint8_t *mask, int w, int h, float sd, float *out)
 {
-    static float a[S3D_FORM_MAX], b[S3D_FORM_MAX];
+    static float a[FORM_ROOM], b[FORM_ROOM];
     float g[16];
     int r = (int)(2.4f * sd + 0.9f);
     for (int i = 0; i <= r; i++)
@@ -251,6 +252,54 @@ static void smear(const float *in, const uint8_t *mask, int w, int h, float sd, 
         }
 }
 
+/* The form of what mask has, l: how light it is. n: which way each pixel
+   faces, two bytes; d: how high it is. */
+static void form_of(const uint8_t *mask, const float *l, int w, int h, float *d, int8_t *n)
+{
+    static float p[FORM_ROOM], q[FORM_ROOM];
+    /* how far in, then as high as a round body is there */
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            float a = x ? d[i - 1] + 1 : 1, b = y ? d[i - w] + 1 : 1;
+            float c = x && y ? d[i - w - 1] + 1.41f : 1, e = y && x + 1 < w ? d[i - w + 1] + 1.41f : 1;
+            d[i] = mask[i] ? fminf(fminf(a, b), fminf(c, e)) : 0;
+        }
+    for (int y = h - 1; y >= 0; y--)
+        for (int x = w - 1; x >= 0; x--) {
+            int i = y * w + x;
+            float a = x + 1 < w ? d[i + 1] + 1 : 1, b = y + 1 < h ? d[i + w] + 1 : 1;
+            float c = x + 1 < w && y + 1 < h ? d[i + w + 1] + 1.41f : 1, e = x && y + 1 < h ? d[i + w - 1] + 1.41f : 1;
+            d[i] = mask[i] ? fminf(d[i], fminf(fminf(a, b), fminf(c, e))) : 0;
+        }
+    /* (as round as it is wide: what is larger than a person isn't flat between its rims) */
+    float R = 6.5f;
+    for (int i = 0; i < w * h; i++)
+        R = fmaxf(R, fminf(0.9f * d[i], 24.0f));
+    for (int i = 0; i < w * h; i++) {
+        float in = R - fminf(d[i], R);
+        d[i] = mask[i] ? sqrtf(R * R - in * in) : 0;
+    }
+    smear(d, mask, w, h, 1.0f, d);
+    smear(l, mask, w, h, 1.25f, p);
+    smear(l, mask, w, h, 3.5f, q);
+    for (int i = 0; i < w * h; i++)
+        d[i] += mask[i] ? 4.0f * (p[i] - q[i]) : 0;
+#define AT(x, y) ((x) < 0 || (y) < 0 || (x) >= w || (y) >= h ? 0 : d[(y) * w + (x)])
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float gx = 0, gy = 0;
+            if (mask[y * w + x]) {
+                gx = (AT(x + 1, y - 1) + 2 * AT(x + 1, y) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x - 1, y) - AT(x - 1, y + 1)) / 16;
+                gy = (AT(x - 1, y + 1) + 2 * AT(x, y + 1) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x, y - 1) - AT(x + 1, y - 1)) / 16;
+            }
+            float g = sqrtf(gx * gx + gy * gy), m = g > 0.8f ? 0.8f / g : 1, u = 127.0f / sqrtf(m * m * g * g + 0.85f * 0.85f);
+            n[2 * (y * w + x)] = (int8_t)(-gx * m * u);
+            n[2 * (y * w + x) + 1] = (int8_t)(gy * m * u);
+        }
+#undef AT
+}
+
 /* Which way every pixel of the figure faces: round as its body is, its light
    parts a little forward, and nothing of its pixels' own steps (they would
    look like bricks). Kept for the pictures seen lately. */
@@ -259,7 +308,7 @@ static void figure_form(void)
     static struct { uint32_t key, used; int w, h; int8_t *n; } kept[96];
     static uint32_t now;
     static uint8_t mask[S3D_FORM_MAX];
-    static float d[S3D_FORM_MAX], l[S3D_FORM_MAX], p[S3D_FORM_MAX], q[S3D_FORM_MAX];
+    static float d[S3D_FORM_MAX], l[S3D_FORM_MAX];
     int w = fig_x1 - fig_x0, h = fig_y1 - fig_y0, old = 0;
     fig_formed = 1;
     if (w <= 0 || h <= 0)
@@ -287,44 +336,10 @@ static void figure_form(void)
         }
         old = kept[k].used < kept[old].used ? k : old;
     }
-    /* how far in, then as high as a round body is there */
+    static int8_t way[2 * S3D_FORM_MAX];
+    form_of(mask, l, w, h, d, way);
     for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            int i = y * w + x;
-            float a = x ? d[i - 1] + 1 : 1, b = y ? d[i - w] + 1 : 1;
-            float c = x && y ? d[i - w - 1] + 1.41f : 1, e = y && x + 1 < w ? d[i - w + 1] + 1.41f : 1;
-            d[i] = mask[i] ? fminf(fminf(a, b), fminf(c, e)) : 0;
-        }
-    const float R = 6.5f;
-    for (int y = h - 1; y >= 0; y--)
-        for (int x = w - 1; x >= 0; x--) {
-            int i = y * w + x;
-            float a = x + 1 < w ? d[i + 1] + 1 : 1, b = y + 1 < h ? d[i + w] + 1 : 1;
-            float c = x + 1 < w && y + 1 < h ? d[i + w + 1] + 1.41f : 1, e = x && y + 1 < h ? d[i + w - 1] + 1.41f : 1;
-            d[i] = mask[i] ? fminf(d[i], fminf(fminf(a, b), fminf(c, e))) : 0;
-        }
-    for (int i = 0; i < w * h; i++) {
-        float in = R - fminf(d[i], R);
-        d[i] = mask[i] ? sqrtf(R * R - in * in) : 0;
-    }
-    smear(d, mask, w, h, 1.0f, d);
-    smear(l, mask, w, h, 1.25f, p);
-    smear(l, mask, w, h, 3.5f, q);
-    for (int i = 0; i < w * h; i++)
-        d[i] += mask[i] ? 4.0f * (p[i] - q[i]) : 0;
-#define AT(x, y) ((x) < 0 || (y) < 0 || (x) >= w || (y) >= h ? 0 : d[(y) * w + (x)])
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            float gx = 0, gy = 0;
-            if (mask[y * w + x]) {
-                gx = (AT(x + 1, y - 1) + 2 * AT(x + 1, y) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x - 1, y) - AT(x - 1, y + 1)) / 16;
-                gy = (AT(x - 1, y + 1) + 2 * AT(x, y + 1) + AT(x + 1, y + 1) - AT(x - 1, y - 1) - 2 * AT(x, y - 1) - AT(x + 1, y - 1)) / 16;
-            }
-            float g = sqrtf(gx * gx + gy * gy), m = g > 0.8f ? 0.8f / g : 1, u = 127.0f / sqrtf(m * m * g * g + 0.85f * 0.85f);
-            fig_n[fig_y0 + y][fig_x0 + x][0] = (int8_t)(-gx * m * u);
-            fig_n[fig_y0 + y][fig_x0 + x][1] = (int8_t)(gy * m * u);
-        }
-#undef AT
+        memcpy(fig_n[fig_y0 + y][fig_x0], way + 2 * y * w, 2 * (size_t)w);
     int8_t *n = realloc(kept[old].n, 2 * (size_t)(w * h));
     if (!n)
         return;
@@ -3556,7 +3571,7 @@ static void figure_add(const ct_scene *s, const ct_scene_object *o)
         uint16_t w1 = s->oam[2 * e + 1];
         int hf = (w1 >> 14) & 1, vf = (w1 >> 15) & 1, n = size / 8, pal = w1 >> 9 & 7;
         if (s->cgram)
-            s3d_figure_look(&s->cgram[128 + 16 * pal], o->eyes);
+            s3d_figure_look(&s->cgram[128 + 16 * pal], o->matter);
         for (int ty = 0; ty < n; ty++)
             for (int tx = 0; tx < n; tx++) {
                 int col = hf ? n - 1 - tx : tx, row = vf ? n - 1 - ty : ty;
@@ -3750,7 +3765,7 @@ static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, floa
     if (figure_on) {
         s3d_figure_begin();
         if (s->part_pal)
-            s3d_figure_look(&s->part_pal[16 * k], o->eyes);
+            s3d_figure_look(&s->part_pal[16 * k], o->matter);
         for (int j = 0; j < o->n_parts * 4; j++)
             s3d_figure_add(&s->part_chr[k * CT_SCENE_PART_WORDS + j * 16], 15, 0,
                            100 + o->part[j >> 2].dx + (j & 1) * 8, 150 + o->part[j >> 2].dy + (j >> 1 & 1) * 8,
@@ -4163,10 +4178,195 @@ static int object_prio(const ct_scene *s, const ct_scene_object *o)
     return prio;
 }
 
+/* What glows on such a machine: its middle in the front layer, half as wide,
+   half as high; 5 red, 6 blue; only what is darker than that; how far it shines. */
+static const struct { uint16_t map; int16_t at[4]; uint8_t kind, dark, reach; } front_lamps[] = {
+    {0x0DB, {128, 160, 8, 6}, 5, 255, 90},                                       /* its eye, */
+    {0x0DB, {102, 157, 5, 3}, 6, 120, 60}, {0x0DB, {153, 157, 5, 3}, 6, 120, 60},   /* the slots beside it, */
+    {0x0DB, {128, 139, 10, 6}, 6, 105, 70},                                      /* the grille over it, */
+    {0x0DB, {76, 146, 3, 3}, 6, 105, 0}, {0x0DB, {179, 146, 3, 3}, 6, 105, 0},   /* its arms, */
+    {0x0DB, {80, 161, 3, 2}, 6, 120, 0}, {0x0DB, {175, 161, 3, 2}, 6, 120, 0},
+    {0x0DB, {128, 216, 4, 3}, 5, 255, 70},                                       /* and its foot */
+};
+static float awake;
+static float cast_at[8][4];
+static int n_cast;
+static void cast(float x, float y, float z, float wide)
+{
+    if (n_cast < 8) {
+        float *c = cast_at[n_cast++];
+        c[0] = x, c[1] = y, c[2] = z, c[3] = wide;
+    }
+}
+int s3d_cast(int k, float at[4])
+{
+    if (k >= n_cast)
+        return 0;
+    memcpy(at, cast_at[k], sizeof cast_at[k]);
+    return 1;
+}
+static int since = 100000;
+float s3d_awake(void) { return awake; }
+
+/* A front layer that moves by itself (ct_scene.front_loose), a machine that
+   comes down: all of it that hangs together with what the console shows, as
+   one that stands there, of metal. */
+static void stand_front(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
+{
+    enum { N = CT_SCENE_STRIDE, LONG = 32 };
+    static uint8_t in[N][N];
+    static int16_t q[N * N][2];
+    static uint32_t map;
+    static float high_was;
+    const ct_scene_layer *L = &s->layer[0];
+    int W = 2 * s->map_w, H = 2 * s->map_h, n = 0, top = 0, x0 = N, x1 = -1, y0 = N, y1 = -1;
+    if (!L->tiles || L->bpp != 4 || !s->cgram)
+        return;
+    memset(in, 0, sizeof in);
+    for (int y = 0; y < H && y < N; y++)
+        for (int x = 0; x < W && x < N; x++) {
+            int sx = 8 * x + s->front_x - s->camera_x, sy = 8 * y + s->front_y - s->camera_y;
+            if (sx > -8 && sy > -8 && sx < 256 && sy < 224 && !tile_empty(s, L, L->tiles[y * N + x]))
+                in[y][x] = 1, q[top][0] = (int16_t)x, q[top++][1] = (int16_t)y;
+        }
+    for (; n < top; n++)
+        for (int k = 0; k < 9; k++) {
+            int x = q[n][0] + k % 3 - 1, y = q[n][1] + k / 3 - 1;
+            if (x < 0 || y < 0 || x >= W || y >= H || x >= N || y >= N || in[y][x] || tile_empty(s, L, L->tiles[y * N + x]))
+                continue;
+            in[y][x] = 1, q[top][0] = (int16_t)x, q[top++][1] = (int16_t)y;
+        }
+    for (int k = 0; k < top; k++) {
+        x0 = q[k][0] < x0 ? q[k][0] : x0, x1 = q[k][0] > x1 ? q[k][0] : x1;
+        y0 = q[k][1] < y0 ? q[k][1] : y0, y1 = q[k][1] > y1 ? q[k][1] : y1;
+    }
+    if (map != s->map_generation)
+        map = s->map_generation, high_was = 0;
+    if (!top || x1 - x0 >= LONG || y1 - y0 >= LONG)
+        return;
+    /* its lowest pixel's row, and where that comes down */
+    int low = 0;
+    for (int k = 0; k < top; k++)
+        for (int r = 7; r >= 0 && q[k][1] == y1; r--) {
+            uint16_t e = L->tiles[q[k][1] * N + q[k][0]];
+            uint32_t a = tile_addr(L, e) + (uint32_t)(e & 0x8000 ? 7 - r : r);
+            if (s->vram[a & S3D_ADDR_MASK] | s->vram[(a + 8) & S3D_ADDR_MASK]) {
+                low = r + 1 > low ? r + 1 : low;
+                break;
+            }
+        }
+    float foot = (float)(8 * y1 + low + s->front_y), high = s->front_land > s->front_y ? (float)(s->front_land - s->front_y) : 0, land = foot + high;
+    float mid = 4.0f * (float)(x0 + x1 + 1) + (float)s->front_x, up = ctx_ok && shaped ? ground_at(s, mid, land - 1) : 0.0f, z = land + up;
+    int v0 = m->nv;
+    s3d_figure_begin();
+    fig_who = standing = 63;
+    for (int k = 0; k < top; k++) {
+        uint16_t e = L->tiles[q[k][1] * N + q[k][0]];
+        s3d_figure_look(&s->cgram[16 * (e >> 10 & 7)], s->map_id == 0x0DB ? 0x55555554u : 0);
+        s3d_figure_add(s->vram, S3D_ADDR_MASK, tile_addr(L, e), 8 * (q[k][0] - x0), 8 * (q[k][1] - y0), e >> 14 & 1, e >> 15, 16);
+    }
+    for (size_t j = 0; j < sizeof front_lamps / sizeof *front_lamps; j++) {
+        const int16_t *f = front_lamps[j].at;
+        for (int v = -f[3]; v <= f[3] && front_lamps[j].map == s->map_id; v++)
+            for (int u = -f[2]; u <= f[2]; u++) {
+                int x = f[0] + u - 8 * x0 + FIG_AT, y = f[1] + v - 8 * y0 + FIG_AT;
+                if (x > 0 && y > 0 && x < FIG && y < FIG && fig[y][x] && u * u * f[3] * f[3] + v * v * f[2] * f[2] <= f[2] * f[2] * f[3] * f[3] &&
+                    fig_l[y][x] < front_lamps[j].dark)
+                    fig_k[y][x] = front_lamps[j].kind;
+            }
+    }
+    figure_on = 1;
+    near_px = 0;
+    for (int k = 0; k < top; k++) {
+        uint16_t e = L->tiles[q[k][1] * N + q[k][0]];
+        float tl[3] = {(float)(8 * q[k][0] + s->front_x), up + (land - (float)(8 * q[k][1] + s->front_y)) * p->stretch, z};
+        const float U[3] = {1, 0, 0}, V[3] = {0, -p->stretch, 0};
+        s3d_emit(m, tl, U, V, tile_addr(L, e) | (uint32_t)(e >> 10 & 7) << S3D_PAL_SHIFT | S3D_OF_MAP |
+                                  (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED, e & 0x4000, e & 0x8000);
+        set_cell(m, s3d_figure_cell(8 * (q[k][0] - x0), 8 * (q[k][1] - y0), e >> 14 & 1, e >> 15));
+    }
+    stand(v0, m, mid, up, z, p->stretch);
+    figure_on = 0;
+    if (high < 60)   /* (it grows dark under it as it comes) */
+        cast(mid, up, z - 2, 4.0f * (float)(x1 - x0 + 1) * (1 - (high > 0 ? high : 0) / 60));
+    /* It comes down dark; its eye opens with the blow, then breathes. */
+    if (high < 1 && high_was >= 1) {
+        since = 0;
+        if (p->fx)
+            s3d_fx_land(mid, up, z, 4.0f * (float)(x1 - x0 + 1));
+    }
+    high_was = high;
+    since += since < 100000;
+    float t_ = (float)since / 60.0f, on = high > 0 ? 0.25f : fminf(1, t_ * 2.5f) * (t_ < 0.5f && since / 3 % 2 ? 0.35f : 1.0f);
+    awake = on * (1.0f + 0.16f * sinf(2.4f * t_)) + (high > 0 ? 0 : 0.9f * expf(-1.6f * fabsf(t_ - 0.55f) * (t_ < 0.55f ? 4 : 1)));
+    for (size_t j = 0; p->fx && j < sizeof front_lamps / sizeof *front_lamps; j++) {
+        const int16_t *f = front_lamps[j].at;
+        if (front_lamps[j].map != s->map_id || !front_lamps[j].reach)
+            continue;
+        static const float ink[2][3] = {{1.0f, 0.16f, 0.07f}, {0.25f, 0.80f, 1.0f}};
+        float x = (float)(f[0] + s->front_x), y = up + (land - (float)(f[1] + s->front_y)) * p->stretch;
+        if (j == 0)   /* (the eye looks down at them) */
+            s3d_fx_gaze(63, x, y, z + 4, 0, 1, ink[0], 1.5f * awake);
+        s3d_fx_shine(x, y, z + 10, ink[front_lamps[j].kind == 6], 0.55f * awake, front_lamps[j].reach);
+    }
+}
+
+const uint8_t *s3d_craft(const ct_scene *s)
+{
+    static uint8_t px[FORM_ROOM][4], mask[FORM_ROOM];
+    static float l[FORM_ROOM], d[FORM_ROOM];
+    static int8_t n[2 * FORM_ROOM];
+    enum { C = S3D_CRAFT };
+    const ct_scene_layer *L = &s->layer[0];
+    if (s->mode != CT_SCENE_FIELD || (s->map_id != 0x16E && s->map_id != 0x0F3 && !s->cabin) || !L->tiles || !L->present || L->bpp != 4 || !s->cgram || !s->vram)
+        return NULL;
+    memset(px, 0, sizeof px);
+    memset(mask, 0, sizeof mask);
+    int x0 = C, x1 = -1;
+    for (int y = 0; y < C && y < 16 * s->map_h; y++)
+        for (int x = 0; x < C && x < 16 * s->map_w; x++) {
+            uint16_t e = L->tiles[y / 8 * CT_SCENE_STRIDE + x / 8];
+            int r = e & 0x8000 ? 7 - (y & 7) : y & 7, b = e & 0x4000 ? x & 7 : 7 - (x & 7), k = y * C + x;
+            uint32_t a = tile_addr(L, e) + (uint32_t)r;
+            unsigned q0 = s->vram[a & S3D_ADDR_MASK], q1 = s->vram[(a + 8) & S3D_ADDR_MASK];
+            unsigned i = (q0 >> b & 1) | (q0 >> (8 + b) & 1) << 1 | (q1 >> b & 1) << 2 | (q1 >> (8 + b) & 1) << 3;
+            if (!i)
+                continue;
+            uint16_t c = s->cgram[16 * (e >> 10 & 7) + i];
+            float R = (float)(c & 31) / 31, G = (float)(c >> 5 & 31) / 31, B = (float)(c >> 10 & 31) / 31;
+            mask[k] = 1;
+            l[k] = cbrtf(0.21f * powf(R, 2.2f) + 0.72f * powf(G, 2.2f) + 0.07f * powf(B, 2.2f));
+            px[k][3] = s->map_id == 0x16E && R > 0.78f && B < 0.43f ? 3 : 2;   /* (its engines' fire; metal) */
+            x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+        }
+    if (x1 < x0)
+        return NULL;
+    form_of(mask, l, C, C, d, n);
+    /* Its body stands higher than its wings, and keeps the light from one of them. */
+    float mid = 0.5f * (float)(x0 + x1);
+    for (int y = 0; y < C; y++)
+        for (int x = 0; x < C; x++) {
+            float u = fabsf((float)x - mid) / 36;
+            d[y * C + x] += mask[y * C + x] && u < 1 ? 20 * sqrtf(1 - u * u) : 0;
+        }
+    for (int y = 0; y < C; y++)
+        for (int x = 0; x < C; x++) {
+            int k = y * C + x;
+            if (!mask[k])
+                continue;
+            for (int j = 2; j < 44 && !px[k][0]; j++) {
+                int u = x - j, v = y - j * 2 / 5;
+                px[k][0] = u >= 0 && v >= 0 && d[v * C + u] > d[k] + 2 + 0.55f * (float)j;
+            }
+            px[k][1] = (uint8_t)(128 + n[2 * k]), px[k][2] = (uint8_t)(128 + n[2 * k + 1]);
+        }
+    return px[0];
+}
+
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
     float clear[CT_SCENE_MAX_OBJECTS] = {0};
-    n_stood = 0;
+    n_stood = n_cast = 0;
     s3d_edges_begin();
     m->nv = m->ni = m->ni_floor = 0;
     oom = 0;
@@ -4175,6 +4375,15 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     uint8_t owned[128] = {0}, off[128];
     for (int e = 0; e < 128; e++)   /* (flat on the screen, as a picture there) */
         off[e] = owned[e] = (s->sprite_off[e / 32] | s->sprite_gone[e / 32]) >> (e % 32) & 1;
+    for (int e = 0; s->battle && e < 128; e++) {   /* the flat shadow of what is in the air: a real one */
+        int x, y, size;
+        if (off[e] || (s->oam[2 * e + 1] & 0xFFF) != 0x202 || !oam_visible(s, e, &x, &y, &size))
+            continue;
+        float mid = (float)(s->camera_x + x + size / 2), low = (float)(s->camera_y + y + size - 1);
+        float up = ctx_ok && shaped ? ground_at(s, mid, low) : 0.0f;
+        cast(mid, up, low - 3 + up, (float)size + 6);
+        off[e] = owned[e] = 1;
+    }
     s3d_fx_begin(s);
     if (p->fx)
         s3d_spell_look(s);
@@ -4464,6 +4673,8 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     lying = 0;
     near_px = 0;
     figure_on = 0;
+    if (s->front_loose)
+        stand_front(s, p, m);
     /* The rest (effects, markers, bats): each stands at its own bottom edge;
        those of one picture, side by side in the same colors, as one. */
     struct { int x, y, size, of; } loose[128];

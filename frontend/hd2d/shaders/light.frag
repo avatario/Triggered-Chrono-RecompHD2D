@@ -33,6 +33,7 @@ uniform vec3 uKey;            // key light color
 uniform vec3 uAmbient;        // ambient color
 uniform vec3 uHaze;           // distance haze color
 uniform float uForm;          // figures take the light by their shape, as scene3d.frag's do (0: by their drawing)
+uniform float uShine;         // figures' hulls are metal: how much
 uniform ivec2 uShadowOffset;  // where an actor's shadow falls, in pixels
 
 layout(location = 0) out vec4 oLit;
@@ -128,6 +129,13 @@ void main()
         float form = 0.30 + 0.70 * max(dot(normalize(vec3(q, 0.85)), L), 0.0) / max(L.z, 0.05);
         form = form < 0.33 ? 0.34 : form < 0.56 ? 0.50 : form < 0.82 ? 0.72 : form < 1.16 ? 1.0 : 1.06;
         lit = col * mix(1.0, form, uForm);
+        // The race: the machines' hulls are metal; who rides them is not.
+        float hull_ = uShine * (col.b > 0.9 * col.r || max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b)) < 0.10 ? 1.0 : 0.0);
+        if (hull_ > 0.0) {
+            vec3 n_ = normalize(vec3(q, 0.62));
+            float h_ = pow(max(dot(n_, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 22.0), sky_ = smoothstep(0.15, 0.75, -n_.y);
+            lit += hull_ * (0.25 + 0.75 * luma(col)) * ((h_ > 0.72 ? 0.55 : h_ > 0.40 ? 0.22 : 0.0) * vec3(1.0, 0.97, 0.92) + (sky_ > 0.5 ? 0.20 : 0.0) * vec3(0.80, 0.88, 1.0));
+        }
     } else if (c == C_GROUND || c == C_FORE || c == C_FAR || c == C_ACTOR) {
         float h0 = luma(col);
         float hx = heightAt(p + ivec2(1, 0), c, h0) - heightAt(p - ivec2(1, 0), c, h0);

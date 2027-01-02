@@ -457,6 +457,20 @@ static uint16_t eyes_of(int foe, unsigned id)
     return 0;
 }
 
+/* What a character is made of: kind 0 one of the seven, 1 someone of the
+   field, 2 an enemy. Enemies of one picture in other colors are the same. */
+static uint32_t matter_of(int kind, unsigned id)
+{
+    static const struct { uint8_t gfx; uint32_t what; } is[] = {
+#include "matter.inc"
+    };
+    uint32_t a = (kind == 2 ? 0x24F600u + 10 * id : kind == 1 ? 0x24F023u + 5 * id : 0x24F000u + 5 * id);
+    for (size_t k = 0; k < sizeof is / sizeof *is; k++)
+        if (is[k].gfx == bus_rom()[a])
+            return is[k].what;
+    return 0;
+}
+
 /* An object with a picture on the console's screen now. (An empty slot's
    palette address is 0, and so is Crono's.) */
 static int shown(const uint8_t *w, unsigned q)
@@ -807,6 +821,7 @@ static int battle_scene(const uint8_t *w, ct_scene *out)
         out->object[k].y = out->camera_y + fy[k];
         out->object[k].facing = 0xFF;
         out->object[k].eyes = on[k] ? eyes_of(k >= 3, k < 3 ? w[FIGHT_PARTY + k] : w[FIGHT_FOES + k - 3]) : 0;
+        out->object[k].matter = on[k] ? matter_of(k < 3 ? 0 : 2, k < 3 ? w[FIGHT_PARTY + k] : w[FIGHT_FOES + k - 3]) : 0;
     }
     /* Entries that touch, in the same colors, are one picture. */
     int group[128], bx[128], by[128], bs[128];
@@ -1157,6 +1172,8 @@ static void loose_front(const uint8_t *w, ct_scene *out)
     if (!off[0] && !off[1])
         return;
     out->front_loose = 1;
+    out->front_x = off[0], out->front_y = off[1];
+    out->front_land = out->map_id == 0x0DB ? 168 : 0;   /* (the guardian of the dome drops in) */
     out->layer[0].present = 0;
     out->camera_x += off[0];
     out->camera_y += off[1];
@@ -1442,6 +1459,14 @@ int ct_game_scene(ct_scene *out)
             memcpy(&top[y * CT_SCENE_STRIDE], &top[24 * CT_SCENE_STRIDE], CT_SCENE_STRIDE * sizeof *top);
         out->layer[0].tiles = top;
     }
+    if (out->map_id == 0x1D9 && out->layer[0].present) {   /* the time machine: its wings are kept beside it until it has them */
+        static uint16_t hull[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
+        memcpy(hull, out->layer[0].tiles, sizeof hull);
+        for (int y = 0; y < CT_SCENE_STRIDE; y++)
+            for (int x = 32; x < CT_SCENE_STRIDE; x++)
+                hull[y * CT_SCENE_STRIDE + x] = hull[0];
+        out->layer[0].tiles = hull;
+    }
     if (out->map_id == 0x1ED && out->layer[1].present) {   /* the great wave, as it comes up behind the shore */
         out->back_tiles = out->layer[1].tiles;
         out->back_w = 32;
@@ -1502,6 +1527,7 @@ int ct_game_scene(ct_scene *out)
         ob->facing = w[OBJ_FACING + o] <= 3 ? w[OBJ_FACING + o] : 0xFF;
         ob->party = type <= 2;
         ob->eyes = type <= 3 || type == 5 || type == 6 ? eyes_of(type > 3, w[OBJ_TYPE + 1 + o]) : 0;
+        ob->matter = type <= 6 ? matter_of(type <= 3 ? 0 : type == 4 ? 1 : 2, w[OBJ_TYPE + 1 + o]) : 0;
         if (w[OBJ_ACTIVE + o] & 0x80) {
             unsigned grp = (u16at(w, OBJ_SLOT_TILE + o) & 0x1F8) >> 3;
             if (owner[grp] < 0)

@@ -53,7 +53,7 @@ int colorIndex(uint tile, ivec2 p)
     uint w0 = vramAt((addr + uint(p.y)) & 0x7FFFu);
     int sh = 7 - p.x;
     int c = int((w0 >> uint(sh)) & 1u) | int((w0 >> uint(sh + 8)) & 1u) << 1;
-    if ((tile & (1u << 18)) == 0u) {   // 4 bpp: planes 2 and 3 eight words on
+    if ((tile & (1u << 18)) == 0u || (tile & (1u << 19)) != 0u) {   // 4 bpp: planes 2 and 3 eight words on
         uint w1 = vramAt((addr + 8u + uint(p.y)) & 0x7FFFu);
         c |= int((w1 >> uint(sh)) & 1u) << 2 | int((w1 >> uint(sh + 8)) & 1u) << 3;
     }
@@ -76,6 +76,9 @@ uniform int uPack;
 uniform usampler2D uPackLut;
 #endif
 
+#ifdef SHADOW_PASS
+uniform float uTallest;          // nothing of the map higher than that casts a shadow
+#endif
 vec4 tileTexel(uint tile, vec2 uv)
 {
 #ifndef SHADOW_PASS
@@ -144,7 +147,8 @@ vec4 tileTexel(uint tile, vec2 uv)
     }
     bool obj = (tile & (1u << 19)) != 0u;
     int pal = int((tile >> 15u) & 7u);
-    int idx = c == 0 ? 0 : (obj ? 128 : 0) + pal * ((tile & (1u << 18)) != 0u ? 4 : 16) + c;
+    bool two = (tile & (1u << 18)) != 0u;   // (with obj: S3D_OF_MAP, a figure in the map's colors)
+    int idx = c == 0 ? 0 : (obj && !two ? 128 : 0) + pal * (two && !obj ? 4 : 16) + c;
     return vec4(texelFetch(uCgram, ivec2(idx, 0), 0).rgb, 1.0);
 #endif
 }
@@ -209,6 +213,8 @@ void main()
         discard;
 #elif !defined(MODEL)
     if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u)   // an effect
+        discard;
+    if ((vTile & (1u << 19)) == 0u && vWorld.y > uTallest)   // (what is painted behind a place keeps no low sun from it)
         discard;
 #endif
     if (tileTexel(vTile, vUV).a < 0.5)
@@ -362,9 +368,10 @@ float noise2(vec2 p)
     return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
                mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+uniform vec2 uOver;              // how far what flies has come, under them
 float cloudAt(vec3 p, vec3 L, float time)
 {
-    vec2 q = p.xz - L.xz / max(L.y, 0.2) * p.y + vec2(9.0, 3.5) * time;
+    vec2 q = p.xz - L.xz / max(L.y, 0.2) * p.y + vec2(9.0, 3.5) * time + uOver;
     float n = 0.55 * noise2(q / 170.0) + 0.3 * noise2(q / 75.0 + 17.0) + 0.15 * noise2(q / 32.0 + 5.0);
     return smoothstep(0.5, 0.66, n);
 }
@@ -1137,7 +1144,15 @@ float hewn(vec3 p, inout vec3 n, inout vec3 col)
 uniform float uFigures;     // 0: lit as any other sprite
 bool fig_ = false;
 vec3 figN = vec3(0.0, 0.0, 1.0), figV = vec3(0.0, 0.0, 1.0);
-float figRough = 1.0, figMetal = 0.0, figF0 = 0.04;
+float figRough = 1.0, figMetal = 0.0, figF0 = 0.04, figGloss = 0.0;   // (gloss: shell, scales, slime, glass)
+uniform vec4 uCraft;        // whether there is one; the fire it flies over: its color (0: none)
+uniform float uLowSun;      // 1: it shines from behind the picture
+uniform float uAwake;       // how bright a machine's lamps are
+float craftShade = 0.0;
+float figDark = 0.0;        // in the shadow of another part of it
+uint figKind = 0u;
+uniform vec4 uStrike;       // lightning: from where, how bright
+vec3 figGlow = vec3(0.0);   // what metal shows of the lamps, in their colors
 vec3 figLamps = vec3(0.0);  // from the lamps: what it takes up, its shine, and what a flat one would
 // x: what it takes up, y: its shine (GGX), z: what it would, flat and facing the eye
 vec3 figureLight(vec3 l)
@@ -1155,7 +1170,7 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
     vec3 sum = vec3(0.0);
     paint_ = vec3(0.0);
-    figLamps = vec3(0.0);
+    figLamps = figGlow = vec3(0.0);
     for (int k = 0; k < 12; k++) {
         if (k >= uLamps)
             break;
@@ -1187,12 +1202,19 @@ vec3 lampsAt(vec3 p, vec3 n, bool obj)
         if (uLampEtc[k].z > 0.0)   // its stripes go round, and their light with them
             turn *= 0.86 + 0.14 * sin(4.0 * atan(to.z, to.x) + uLampEtc[k].y);
         sum += uLampCol[k] * face * fall * open * turn;
-        if (fig_)
-            figLamps += figureLight(to / d) * dot(uLampCol[k], vec3(0.3, 0.59, 0.11)) * fall * open * turn;
+        if (fig_) {
+            vec3 f_ = figureLight(to / d);
+            if (figMetal > 0.5) {   // (a fire behind it shows on its rounded sides too)
+                float nh_ = max(dot(figN, normalize(normalize(to / d + 0.9 * figV) + 0.35 * figV)), 0.0);
+                nh_ *= nh_, nh_ *= nh_;
+                figGlow += uLampCol[k] * (0.85 * nh_ * nh_ + 0.5 * f_.y) * fall * max(open, 0.5) * turn;   // (past what stands between, some of it)
+            }
+            figLamps += f_ * dot(uLampCol[k], vec3(0.3, 0.59, 0.11)) * fall * open * turn;
+        }
         paint_ += uLampEtc[k].z * uLampCol[k] * face * fall * open * turn;
     }
     float most = max(sum.r, max(sum.g, sum.b));   // close by, no brighter than the art can take
-    figLamps /= 1.0 + 0.55 * most;
+    figLamps /= 1.0 + 0.55 * most, figGlow /= 1.0 + 0.55 * most;
     return sum / (1.0 + 0.55 * most);
 }
 
@@ -1544,6 +1566,20 @@ void main()
             }
         }
     }
+#if !defined(WORLD_MAP)
+    if (!obj && uCraft.x > 0.5 && uFigures > 0.0) {
+        uvec4 own = texelFetch(uEdges, clamp(ivec2(floor(vec2(mid.x, mid.z - mid.y))), ivec2(0), ivec2(511)) + ivec2(0, 512), 0);   // (s3d_craft: under the sprites')
+        if (own.a > 0u) {
+            surf = vec4(vec2(own.yz), 77.0, own.a == 3u ? 230.0 : 200.0) / 255.0;
+            figDark = float(own.x);
+        } else if (uCraft.x < 0.9) {   // the floor it is parked on: in its shade
+            float n_ = 0.0;
+            for (int k = 1; k <= 8; k++)
+                n_ += texelFetch(uEdges, clamp(ivec2(floor(vec2(mid.x, mid.z - mid.y))) - ivec2(k, k / 2 + 2), ivec2(0), ivec2(511)) + ivec2(0, 512), 0).a > 0u ? 0.125 : 0.0;
+            craftShade = 0.62 * n_;
+        }
+    }
+#endif
     if (obj && vCell > 0) {
         int k = vCell - 1;
         uvec4 own = texelFetch(uEdges, ivec2(k % 64, k / 64) * 8 + clamp(ivec2(floor(vUV)), ivec2(0), ivec2(7)), 0);
@@ -1551,7 +1587,9 @@ void main()
         if (piece)
             edge = 0u;
         else if (own.a > 0u && uFigures > 0.0) {
-            surf = vec4(vec2(own.yz), own.a == 2u ? 77.0 : 230.0, own.a == 2u ? 200.0 : own.a == 3u ? 230.0 : 1.0) / 255.0;
+            figGloss = own.a == 4u ? 1.0 : 0.0;
+            figKind = own.a;
+            surf = vec4(vec2(own.yz), own.a == 2u ? 77.0 : own.a == 4u ? 92.0 : 230.0, own.a == 2u ? 200.0 : own.a == 3u || own.a > 4u ? 230.0 : 1.0) / 255.0;
             if (dFdx(vUV.x) < 0.0)   // (it is told as it stands on the screen)
                 surf.x = (256.0 - float(own.y)) / 255.0;
         }
@@ -1641,8 +1679,9 @@ void main()
         figN = normalize(vec3(q.x * across_, 0.0, 0.0) + q.y * vec3(0.0, figV.z, -figV.y) + sqrt(max(1.0 - dot(q, q), 0.01)) * figV);
         figRough = surf.b;
         figMetal = surf.a * 255.0 < 201.0 ? clamp((surf.a * 255.0 - 1.0) / 199.0, 0.0, 1.0) : 0.0;
-        figF0 = mix(0.04, dot(col, vec3(0.3, 0.59, 0.11)), figMetal);
-        n = normalize(vec3(0.0, 0.30, 0.95));   // the place's light takes it as one thing
+        figF0 = mix(0.04 + 0.22 * figGloss, dot(col, vec3(0.3, 0.59, 0.11)), figMetal);
+        if (obj)
+            n = normalize(vec3(0.0, 0.30, 0.95));   // the place's light takes it as one thing
     }
 #endif
     if (uRoom.y < 0.999)   // dark art, light enough to see
@@ -1750,6 +1789,10 @@ void main()
     if (obj)
         // Sprites have shading of their own: the sun turns it, never burns it.
         rel = min(mix(vec3(shade), (uAmbient * 1.06 + uKey * max(dot(n, L), 0.0) * 1.35 * shade) / flat_, 0.8), vec3(1.0));
+    if (uLowSun > 0.5 && (obj || n.y < 0.6))   // the sun is behind them: what the sky about gives, warm where it reaches round
+        rel = mix(vec3(0.74, 0.74, 0.84), vec3(1.06, 0.98, 0.88), obj ? 0.45 + 0.55 * shade : 0.25 * shade);
+    else if (uLowSun > 0.5)   // and on the ground gold, where it gets through
+        rel = mix(vec3(0.60, 0.60, 0.76), mix(vec3(1.50, 1.28, 0.98), vec3(1.10, 1.15, 1.25), smoothstep(0.0, 0.12, col.b - col.r)), smoothstep(0.15, 0.85, vis));
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (obj && above_ < 98.0) {
         // The place's dimness, the ground's color thrown back up at it, most
@@ -1767,7 +1810,7 @@ void main()
                 break;
             vec3 d = vWorld - uFoot[k].xyz;
             if (abs(d.y) < 6.0) {
-                vec2 q = d.xz / vec2(0.62 * uFoot[k].w + 2.0, 4.2);
+                vec2 q = d.xz / vec2(0.62 * uFoot[k].w + 2.0, 4.2 + 0.12 * max(uFoot[k].w - 30.0, 0.0));
                 dark_ = max(dark_, exp(-1.1 * dot(q, q)));
             }
         }
@@ -1825,6 +1868,16 @@ void main()
         vec2 sea = obj ? vec2(0.0, 1.0) : texture(uFlow, mod(vWorld.xz, vec2(1536.0, 1024.0)) / 2048.0).rg;   // the shore, how lively
         sea.y *= obj ? 1.0 : (1.0 - smoothstep(0.50, 0.62, dot(col, vec3(0.3, 0.6, 0.1)))) * (1.0 - smoothstep(0.04, 0.12, col.r - col.b));   // (not ice, a bridge)
         vec3 wet = waterLit(col, lit, shade, L, 5.0);
+        float murk = obj ? 0.0 : (1.0 - smoothstep(0.10, 0.20, dot(col, vec3(0.3, 0.6, 0.1)))) * (1.0 - smoothstep(0.06, 0.11, col.b - col.r));   // (a blue one is left as it is)
+        if (murk > 0.0) {   // a deep sea under a dark sky: nothing is drawn there, so its swell is what one sees
+            vec2 p_ = floor(vWorld.xz * 2.0) * 0.5;
+            float t_ = uSky.y, bend = 9.0 * noise2(p_ / 46.0 + 0.04 * t_);
+            float a_ = sin(p_.y * 0.19 + 0.05 * p_.x + bend - 0.55 * t_), b_ = sin(p_.y * 0.41 - 0.11 * p_.x + 1.7 * bend + 0.8 * t_);
+            float swell_ = 0.5 + 0.5 * (0.7 * a_ + 0.3 * b_), broad = noise2(p_ / 120.0 - 0.03 * t_);
+            float crest = smoothstep(0.80, 0.97, swell_) * smoothstep(0.38, 0.68, noise2(p_ / 19.0 + vec2(0.22, 0.05) * t_));
+            vec3 sea_ = mix(vec3(0.030, 0.062, 0.110), vec3(0.115, 0.225, 0.310), swell_ * (0.45 + 0.75 * broad));
+            wet = mix(wet, sea_ * (0.7 + 2.2 * dot(wet, vec3(0.3, 0.6, 0.1)) / 0.12 * 0.3) + vec3(0.34, 0.46, 0.54) * crest * (0.5 + 0.5 * shade), 0.92 * murk);
+        }
         if (!obj)   // surf along the coast
             wet = foamLit(wet, shade, 0.0, sea.x);
         lit = mix(lit, wet, sea.y);
@@ -1913,14 +1966,23 @@ void main()
         // shape: how much light each pixel takes against a flat one, in five
         // steps as if drawn, and one more where it shines.
         const vec3 LUM = vec3(0.3, 0.59, 0.11);
-        float day = 1.0 - 0.85 * uRoom.x, amb_ = dot(uAmbient * uTint, LUM) * day, sun_ = dot(uKey * uTint, LUM) * shade * day;
+        float day = 1.0 - 0.85 * uRoom.x, amb_ = dot(uAmbient * uTint, LUM) * day, sun_ = dot(uKey * uTint, LUM) * shade * day * (1.0 - 0.75 * figDark);
         // (from further round than the sun is: one that shines in the face shows no shape)
         vec3 side_ = normalize(L - 0.62 * max(dot(L, figV), 0.0) * figV + vec3(0.0, 0.10, 0.0));
         // (half of what comes from all about comes from the sun's side of the sky)
         vec3 f = vec3(amb_ * 0.34 * (0.45 + 0.55 * figN.y), 0.0, amb_ * 0.20) +
                  (0.62 * amb_ + 1.6 * sun_) * figureLight(side_) + 1.02 * uRoom.z * figLamps;
-        f.y *= smoothstep(0.45, 0.75, figMetal);   // only metal shines: cloth, skin and hair are matt
+        f.y *= max(smoothstep(0.45, 0.75, figMetal), figGloss);   // metal and what is wet or hard: cloth, skin and hair are matt
         f.x /= 1.0 - 0.40 * figMetal;   // (metal: its shine makes up for the rest)
+        // Metal shows what is about it: a band of the sky above, the dark ground below, lightning.
+        float sky_ = 0.0, struck_ = 0.0;
+        if (figMetal > 0.5) {
+            vec2 way_ = vec2(dot(figN, vec3(1.0, 0.0, 0.0)), dot(figN, vec3(0.0, figV.z, -figV.y)));
+            sky_ = smoothstep(0.30, 0.42, way_.y) * (1.0 - smoothstep(0.62, 0.76, way_.y));
+            f.x += (0.26 * sky_ - 0.14 * smoothstep(-0.25, -0.55, way_.y)) * f.z;
+            struck_ = uStrike.w * figureLight(normalize(uStrike.xyz + 0.8 * figV)).y;
+            f.y += struck_;
+        }
         // (a third of the light's hue stays out of it: fair hair in blue light is no green)
         lit = mix(lit, col * (dot(lit, LUM) / max(dot(col, LUM), 0.03)), 0.35 * min(uFigures, 1.0));
         float art = max(dot(col, LUM), 0.10), form = (f.x + 0.5 * f.y / art) / max(f.z, 0.02);
@@ -1928,14 +1990,33 @@ void main()
         if (kind > 250.0)          // the line
             lit *= 0.30;
         else if (kind > 210.0)     // it gives light itself
-            lit = max(lit, tex.rgb * 1.5 + 0.06);
+            lit = figKind > 4u ? (figKind == 5u ? vec3(1.0, 0.13, 0.05) : vec3(0.22, 0.78, 1.0)) * (0.35 + 1.5 * dot(tex.rgb, LUM)) * uAwake * 1.25 +
+                                     vec3(0.9) * smoothstep(0.45, 0.8, dot(tex.rgb, LUM)) * uAwake * 0.6
+                               : max(lit, tex.rgb * 1.5 + 0.06);
         else {
             form = form < 0.33 ? 0.34 : form < 0.56 ? 0.50 : form < 0.82 ? 0.72 : form < 1.16 ? 1.0 : figMetal > 0.5 ? 1.20 : 1.06;
             lit *= mix(1.0, form, uFigures);
             float lamp_ = dot(lit, LUM) / max(dot(col, LUM), 0.03);
             if (f.y > 0.30 * max(f.z, 0.02))
-                lit = mix(lit, vec3(1.0, 0.94, 0.87) * min(lamp_, 1.05), 0.34 * uFigures);
+                lit = mix(lit, vec3(1.0, 0.94, 0.87) * min(lamp_, 1.05), (0.34 - 0.12 * figGloss) * uFigures);
+            // (what burns beside it, in its own color, in two steps)
+            vec3 glow_ = 1.02 * uRoom.z * figGlow + vec3(0.72, 0.86, 1.0) * struck_;
+            float most_ = max(glow_.r, max(glow_.g, glow_.b));
+            if (most_ > 0.10)
+                lit = mix(lit, glow_ / most_ * max(lamp_, 0.85) * (0.40 + 1.0 * art), (most_ > 0.32 ? 0.62 : 0.30) * uFigures);
         }
+    }
+#endif
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    lit *= 1.0 - craftShade;
+    if (fig_ && !obj && uCraft.x < 0.9)   // (white, in a dark hall)
+        lit = min(lit, vec3(1.0)) * uCraft.x * (1.0 - 0.35 * figDark);
+    if (fig_ && !obj && uCraft.y > 0.0) {   // over a sea of fire: dark against it, its rims burn, some light left in its middle
+        float off_ = length(surf.xy * 255.0 - 128.0) / 127.0;
+        float rim_ = off_ > 0.62 ? 1.0 : off_ > 0.44 ? 0.45 : 0.0, mid_ = off_ < 0.16 ? 1.0 : off_ < 0.30 ? 0.5 : 0.0;
+        float beat_ = 0.92 + 0.08 * sin(uSky.y * 7.0 + 0.03 * mid.x) * sin(uSky.y * 11.3 + 0.05 * mid.z);
+        lit *= mix(vec3(0.34, 0.27, 0.26), vec3(0.66, 0.58, 0.52), mid_);
+        lit = mix(lit, uCraft.yzw * beat_ * (0.55 + 0.75 * dot(col, vec3(0.3, 0.59, 0.11))), 0.80 * rim_);
     }
 #endif
     float molten = 0.0;              // (as bright as it likes, whatever the art under it)

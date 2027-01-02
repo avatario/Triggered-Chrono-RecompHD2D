@@ -14,6 +14,7 @@ enum { ACC_NONE, ACC_CANOPY, ACC_DRIFT, ACC_MOON, ACC_GAP, ACC_GRATE, ACC_SEARCH
 static float sun_dir[3] = {-0.5f, 0.75f, 0.45f}, sun_low;   /* low: 1 near the sky's edge */
 static struct { float x, z, y, r, beat, lit, flat, torn; } shaft[MAX_SPOTS];   /* the last three: over sand */
 static int n_shafts, accent;
+static int low_sun;   /* it shines in through a railing */
 
 static void sun_go(const ct_scene *sc)
 {
@@ -29,6 +30,9 @@ static void sun_go(const ct_scene *sc)
     sun_dir[0] = sinf(way * 0.0174533f) * cosf(high);
     sun_dir[1] = sinf(high);
     sun_dir[2] = cosf(way * 0.0174533f) * cosf(high);
+    low_sun = map == 0x087;
+    if (low_sun)   /* the great bridge: it goes down behind it, and shines through its railing */
+        sun_dir[0] = 0.30f, sun_dir[1] = 0.46f, sun_dir[2] = -0.84f, sun_low = 1;
 }
 
 static float spot_rnd(uint32_t *s)
