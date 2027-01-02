@@ -294,6 +294,9 @@ static home *settle(int kind, int x, int y, float apart)
         }
     if (n_homes == MAX_HOMES || n >= most[kind])
         return NULL;
+    static const uint8_t room[H_KINDS] = {[H_BUTTERFLY] = 14, [H_FIREFLY] = 10, [H_BIRD] = 6, [H_DRIP] = 4};   /* (px kept free of walls about it) */
+    if (room[kind] && s3d_in_way(now, (float)x, (float)y, room[kind]))
+        return NULL;
     home *h = &homes[n_homes++];
     memset(h, 0, sizeof *h);
     h->kind = (uint8_t)kind;
@@ -528,13 +531,13 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         if (s->sewer)
             find_clutter(s);   /* (what lies there first: the animals keep off it) */
         find_homes(s);
-        for (int k = 0; s->sewer && k < n_homes; k++) {   /* a mouse's way along the wall ends before it */
+        for (int k = 0; k < n_homes; k++) {   /* a mouse's way along the wall ends before it */
             home *h = &homes[k];
             int way = h->to > h->x ? 4 : -4;
             if (h->kind != H_MOUSE && h->kind != H_CRAWLER)
                 continue;
             for (int x = h->x; abs(x - h->x) < abs(h->to - h->x); x += way)
-                if (solid_at(s, (float)x, (float)h->y, 5) || solid_at(s, (float)x, (float)h->y + 5, 4))
+                if (s->sewer ? solid_at(s, (float)x, (float)h->y, 5) || solid_at(s, (float)x, (float)h->y + 5, 4) : s3d_in_way(s, (float)x, (float)h->y + 4, 2))
                     h->to = (int16_t)(x - way);
             if (abs(h->to - h->x) < 26)
                 homes[k--] = homes[--n_homes];
@@ -688,7 +691,8 @@ static void quad(int kind, const float p[3], const float a[3], const float c[3],
 }
 static void picture(int cell, const float p[3], const float a[3], const float c[3], float amt, const float *col)
 {
-    quad(Q_BEAST, p, a, c, amt, (float)(art_w[cell] + 32 * art_h[cell]), (float)cell, col);
+    /* (a quarter more: it hangs at the wall's own edge, drops.frag lets it) */
+    quad(Q_BEAST, p, a, c, amt, (float)(art_w[cell] + 32 * art_h[cell]), (float)cell + (cell >= C_SPIDER && cell <= C_THREAD ? 0.25f : 0), col);
 }
 /* Upright, towards the south; its feet at p. */
 static void stand(const s3d_view *v, int cell, const float p[3], int flip, float amt, const float *col)

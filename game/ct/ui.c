@@ -142,6 +142,10 @@ int ct_game_ui(ct_ui_tile *t, int n)
     /* Without a window the same tile numbers are parts of maps. */
     static const uint8_t menu_nmi[4] = {0x5C, 0x0E, 0x84, 0xC2};   /* JML $C2840E: the menu program runs */
     int page = !memcmp(bus_wram() + 0x0500, menu_nmi, sizeof menu_nmi);
+    /* The world map writes the name of the place the party stands at with up to
+       six sprites of 16 x 16. */
+    static const uint8_t world_nmi[4] = {0x5C, 0x5E, 0x01, 0xC2};   /* JML $C2015E */
+    int world = !memcmp(bus_wram() + 0x0500, world_nmi, sizeof world_nmi);
     int screen = page && menu >= 12 ? CT_UI_PAGE : box >= 12 ? CT_UI_BOXES : CT_UI_SCENE;
     for (int k = 0; k < n; k++) {
         ct_ui_tile *q = &t[k];
@@ -149,7 +153,9 @@ int ct_game_ui(ct_ui_tile *t, int n)
         q->kind = CT_UI_NONE;
         q->part = 0;
         q->ch = 0;
-        if (screen == CT_UI_PAGE)
+        if (world && q->layer == 4 && c >= 0x1E00 && c < 0x1EC0)
+            q->kind = CT_UI_LINE;
+        else if (screen == CT_UI_PAGE)
             page_tile(q);
         else if (screen == CT_UI_BOXES && q->layer == 0 && c >= 0x1F00 && c < 0x2000)
             window(q, (c - 0x1F00) >> 4);

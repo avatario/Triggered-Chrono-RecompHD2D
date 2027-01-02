@@ -1111,6 +1111,56 @@ static int bare_edge(const ct_scene *s, int x, int y, int east)
     return lit < 4;
 }
 
+/* Of the 64 px of tile (x, y) of layer l, how many show more than black. */
+static int painted_px(const ct_scene *s, int l, int x, int y)
+{
+    const ct_scene_layer *L = layer_of(s, l);
+    uint16_t e = L ? L->tiles[y * CT_SCENE_STRIDE + x] : 0;
+    int n = 0;
+    for (int k = 0; L && L->bpp == 4 && k < 64; k++) {
+        uint32_t a = tile_addr(L, e) + (uint32_t)(k >> 3);
+        unsigned w0 = s->vram[a & S3D_ADDR_MASK] >> (k & 7), w1 = s->vram[(a + 8) & S3D_ADDR_MASK] >> (k & 7);
+        unsigned i = (w0 & 1) | (w0 >> 8 & 1) << 1 | (w1 & 1) << 2 | (w1 >> 8 & 1) << 3;
+        uint16_t v = i ? s->cgram[(L->pal_base + (e >> 10 & 7) * 16 + i) & 0xFF] : 0;
+        n += (v & 31) + (v >> 5 & 31) + (v >> 10 & 31) > 6;
+    }
+    return n;
+}
+
+/* The same of cell (x, y), of 256. */
+static int painted_cell(const ct_scene *s, int x, int y)
+{
+    int n = 0;
+    for (int q = 0; q < 4; q++) {
+        int a = painted_px(s, 0, 2 * x + (q & 1), 2 * y + (q >> 1)), b = painted_px(s, 1, 2 * x + (q & 1), 2 * y + (q >> 1));
+        n += a > b ? a : b;
+    }
+    return n;
+}
+
+/* The nearest two columns of wall n cells high that are drawn whole, for the
+   side of one that is drawn as a rim only (see wall_run): the first's x, and
+   *row of their foot; or -1. */
+static int cell_run(build_ctx *c, int x, int y, int n, int *row)
+{
+    const ct_scene *s = c->s;
+    int best = 1 << 30, at = -1;
+    for (int z = y - 20 > 0 ? y - 20 : 0; z < s->map_h + HMAX_CAP && z < y + 20; z++)
+        for (int cx = x - 14 > 0 ? x - 14 : 0, ok = 0, was = -1; cx < s->map_w && cx < x + 14; cx++) {
+            int b = box_b[z][cx], px = 0, k = 0;
+            for (; box_h[z][cx] == 16 * n && k < n && b - k >= 0; k++) {
+                int p = c->empty[b - k][cx] || c->hooked[b - k][cx] ? 0 : painted_cell(s, cx, b - k);
+                if (p < 90)
+                    break;
+                px += p;
+            }
+            ok = k == n && px >= 125 * n ? (b == was ? ok + 1 : 1) : 0, was = b;
+            if (ok >= 2 && abs(cx - x) + abs(z - y) < best)
+                best = abs(cx - x) + abs(z - y), at = cx - 1, *row = b;
+        }
+    return at;
+}
+
 /* Side walls where neighboring columns' boxes differ in height. */
 static void emit_sides(build_ctx *c)
 {
@@ -1126,9 +1176,16 @@ static void emit_sides(build_ctx *c)
             float X = (float)(x + 1) * 16;
             if (bare_edge(s, src, z - hi, east))
                 continue;
+            int px = 0, run = -1, run_b = 0;
+            for (int k = 0; k < hi && b - k >= 0; k++)
+                px += painted_cell(s, src, b - k);
+            if (!lo && hi >= 2 && px < 100 * hi)   /* (a rim alone would make a grille of it) */
+                run = cell_run(c, src, z, hi, &run_b);
             for (int k = lo; k < hi; k++) {
-                int sy = b - k;   /* the wall cell at that height */
-                if (sy < 0 || c->empty[sy][src] || c->hooked[sy][src])
+                int sy = b - k, sx = src;   /* the wall cell at that height */
+                if (run >= 0)
+                    sy = run_b - k, sx = run + (east ? 1 - (z & 1) : z & 1);
+                if (sy < 0 || c->empty[sy][sx] || c->hooked[sy][sx])
                     continue;
                 place p = east ? (place){{X, (float)(k + 1) * 16, (float)(z + 1) * 16},
                                          {0, 0, -1}, {0, -1, 0}, S3D_N_EAST, S3D_RAISED}
@@ -1137,7 +1194,7 @@ static void emit_sides(build_ctx *c)
                 for (int li = 0; li < 2; li++) {
                     const ct_scene_layer *L = layer_of(s, draw_layers[li]);
                     for (int q = 0; L && q < 4; q++) {
-                        uint16_t e = entry_at(L, src, sy, q);
+                        uint16_t e = entry_at(L, sx, sy, q);
                         if (!tile_empty(s, L, e))
                             emit_quarter(c, L, e, &p, q, li, li == 0 ? S3D_OPAQUE : 0);
                     }
@@ -1413,7 +1470,8 @@ static void place_shapes(build_ctx *c)
         int own[2] = {0, 0}, cap = 0, deck[2] = {0, 0};   /* deck: 1 on a flat top, 2 on what stands at its back */
         char below[2] = {0, 0};
         int bare = 0;   /* rows with nothing drawn on them, from the last thing down */
-        for (int y = 2 * c->s->map_h - 1; y >= 0; y--) {
+        const int H_ = 2 * c->s->map_h;
+        for (int y = H_ - 1; y >= 0; y--) {
             /* (what is south of the camera's limits is another place: nothing here stands on it) */
             if (c->s->area[2] > 0 && 8 * y + 8 == c->s->area[3])
                 own[0] = own[1] = below[0] = below[1] = cap = bare = 0;
@@ -1519,18 +1577,22 @@ static void place_shapes(build_ctx *c)
                 if (empty)
                     p->kind = 0, leaves[l][y][x] = 0;
             }
-            for (int l = 0; l < 2; l++) {
+            for (int l = 1; l >= 0; l--) {
                 if (turned[l][y][x])
                     own[l] = own[!l];
                 if (k[l] != CT_SHAPE_CUTOUT && k[l] != CT_SHAPE_DECAL)
                     continue;
                 spot *p = &spots[l][y][x];
                 const spot *o = &spots[!l][y][x];
-                int on = o->kind && !o->loose;
+                int on = o->kind && (!o->loose || (!l && slab[0][y][x] && o->kind == 't'));
                 own[l] = own[!l];
                 /* The outline just above a wall is the wall's top. */
                 int top = was[0] > was[1] ? was[0] : was[1];
-                if (k[l] == CT_SHAPE_DECAL && !k[!l] && top && cap < 2) {
+                /* (a table's top may be longer: its picture goes on up) */
+                if (cap >= 2 && top == 16 && k[l] == CT_SHAPE_DECAL && (y & 1) && l && y + 1 < H_ && !plain_dark(c->s, layer_of(c->s, l), layer_of(c->s, l)->tiles[y * CT_SCENE_STRIDE + x]) &&
+                    !((layer_of(c->s, l)->tiles[y * CT_SCENE_STRIDE + x] ^ layer_of(c->s, l)->tiles[(y + 1) * CT_SCENE_STRIDE + x]) >> 10 & 7))
+                    cap -= 2;
+                if (k[l] == CT_SHAPE_DECAL && (!k[!l] || (l && slab[0][y][x])) && top && cap < 2) {
                     *p = (spot){'t', 1, (int16_t)top, 0};
                     own[l] = top;
                     cap++;
@@ -1696,8 +1758,37 @@ static int dark_top(const ct_scene *s, int x, int y)
     return any;
 }
 
+/* A wall at the room's edge is drawn as its rim only. The nearest stretch of
+   wall that is drawn whole, RUN columns of it and n tiles high, stands in for
+   its side: the column it begins at, *l and *row (of its foot), or -1. */
+enum { RUN = 4 };
+static int wall_run(const ct_scene *s, int x, int y, int n, int *l, int *row)
+{
+    int W = 2 * s->map_w, H = 2 * s->map_h, best = 1 << 30, at = -1;
+    for (int r = y - 40 > n ? y - 40 : n; r < H && r < y + 40; r++)
+        for (int q = 0; q < 2; q++)
+            for (int cx = x - 28 > 0 ? x - 28 : 0, ok = 0; cx < W && cx <= x + 28; cx++) {
+                int px = 0, k = 0;
+                for (; k < n; k++) {
+                    const spot *p = &spots[q][r - k][cx];
+                    if (p->kind != 'f' || p->loose || p->h != 8 * k || coverage(s, q, cx, r - k) < 62)
+                        break;
+                    px += painted_px(s, q, cx, r - k);
+                }
+                ok = k == n && px >= 30 * n ? ok + 1 : 0;
+                if (ok < RUN)
+                    continue;
+                int from = cx - RUN + 1, far_ = abs(from + RUN / 2 - x) + abs(r - y);
+                if (far_ < best)
+                    best = far_, at = from, *l = q, *row = r;
+            }
+    return at;
+}
+
+static int ways_shown, ways_closed;   /* (CT_HD2D_WALLS: how many sides were put in) */
 static void emit_shape_sides(build_ctx *c)
 {
+    ways_shown = getenv("CT_HD2D_WALLS") != NULL, ways_closed = 0;
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h;
     static const float V[3] = {0, -1, 0};
@@ -1731,6 +1822,17 @@ static void emit_shape_sides(build_ctx *c)
                             dark = dark_top(s, dx, dy);
                     }
                     int end = !top_h[z + 1][x] || !z || !top_h[z - 1][x];
+                    /* (A rim alone would make a grille of it: see wall_run.) */
+                    int from = g > nh ? g : nh / 8 * 8, run = -1, run_l = 0, run_row = 0;
+                    if (p->kind == 'w' && !from && H1 >= 32 && !dark) {
+                        int px = 0, n = 0;
+                        for (int h = 0; h < H1; h += 8) {
+                            int row = 0, fl = front_of(s, x, y, h, &row);
+                            n += fl >= 0, px += fl >= 0 ? painted_px(s, fl, x, row) : 0;
+                        }
+                        if (n && px < 26 * n)
+                            run = wall_run(s, x, y, H1 / 8, &run_l, &run_row);
+                    }
                     for (int h = g > nh ? g : nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
                            next to them between. */
@@ -1751,6 +1853,8 @@ static void emit_shape_sides(build_ctx *c)
                                  front_of(s, x - d, y, h, &row) >= 0 ? x - d : x;
                             fl = front_of(s, fx, y, h, &row);
                         }
+                        if (run >= 0)
+                            fl = run_l, fx = run + (d > 0 ? RUN - 1 - z % RUN : z % RUN), row = run_row - h / 8;
                         if (fl < 0 && !dark)
                             continue;
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(h + 8),
@@ -1773,27 +1877,43 @@ static void emit_shape_sides(build_ctx *c)
         for (int x = 0; x < W; x++)
             for (int l = 0; l < 2; l++) {
                 const spot *p = &spots[l][y][x];
-                if (p->kind != 'f' || p->loose || l == 0 || leaves[l][y][x])
+                if (p->kind != 'f' || p->loose || leaves[l][y][x])
+                    continue;
+                /* (What the front layer has is a wall where it fills its
+                   tiles; a railing, an arch or a chain stays open.) */
+                int tall = 1, solid;
+                for (int k = y - 1; k >= 0 && k > y - 6 && spots[l][k][x].kind == 'f'; k--)
+                    tall++;
+                for (int k = y + 1; k < H && k < y + 6 && spots[l][k][x].kind == 'f'; k++)
+                    tall++;
+                solid = tall >= 4 && coverage(s, l, x, y) >= 62;
+                if (l == 0 && (!solid || (spots[1][y][x].kind == 'f' && spots[1][y][x].z == p->z)))
                     continue;
                 int up = y;
                 while (up > 0 && spots[l][up][x].kind == 'f' && !spots[l][up][x].loose)
                     up--;
-                if (is_top(spots[l][up][x].kind) || is_top(spots[!l][up][x].kind))
+                /* (Under its top the sides are there already: the boxes.) */
+                int deep = 0;
+                while (up - deep >= 0 && (is_top(spots[l][up - deep][x].kind) || is_top(spots[!l][up - deep][x].kind)))
+                    deep++;
+                if (deep && (!solid || deep > 11))
                     continue;
                 for (int d = -1; d <= 1; d += 2) {
                     if (x + d < 0 || x + d >= W)
                         continue;
-                    int back = -1;
-                    for (int r = y + 6 < H ? y + 6 : H - 1; r >= 0 && r >= y - 6; r--)
+                    int back = -1, far_ = solid ? 12 : 6;
+                    for (int r = y + far_ < H ? y + far_ : H - 1; r >= 0 && r >= y - far_; r--)
                         for (int n = 0; n < 2; n++) {
                             const spot *q = &spots[n][r][x + d];
                             if (q->kind == 'f' && !q->loose && q->h == p->h && q->z <= p->z &&
                                 q->z > back)
                                 back = q->z;
                         }
-                    if (back < 0 || p->z - back > 48)
+                    if (back < 0 || p->z - back > (l && !deep && (!solid || tall < 8) ? 48 : tall < 8 ? 8 * tall - 8 : 64))   /* (deeper than it is high, one would see floor between) */
                         continue;
-                    for (int z = back; z < p->z; z += 8) {
+                    if (ways_shown && (l == 0 || deep || p->z - back > 48) && p->z - 8 * deep > back)
+                        ways_closed++;
+                    for (int z = back; z < p->z - 8 * deep; z += 8) {
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(p->h + 8),
                                       (float)(z + (d > 0 ? 8 : 0))};
                         float u[3] = {0, 0, (float)-d};
@@ -3044,13 +3164,28 @@ int s3d_find_torches(const ct_scene *s)
 static int sky_astray(const ct_scene *s, int x, int y)
 {
     const spot *end = &spots[1][y][0], *p = &spots[1][y][x];
-    return s->lava && end->kind == 'f' && p->kind && (p->kind != 'f' || p->z != end->z);
+    const ct_scene_layer *L = layer_of(s, 1);   /* (its own palette: a wall stays) */
+    return s->lava && end->kind == 'f' && p->kind && (p->kind != 'f' || p->z != end->z) && (L->tiles[y * CT_SCENE_STRIDE + x] >> 10 & 7) == 4;
+}
+/* The sky of the next place below on the map is no floor of this one: the
+   row whose tile lies there instead. */
+static int under_sky(const ct_scene *s, int x, int y)
+{
+    const ct_scene_layer *L = layer_of(s, 1);
+    int r = y;
+    while (s->lava && r >= 0 && ((L->tiles[r * CT_SCENE_STRIDE + x] >> 10 & 7) == 4 || spots[1][r][x].kind != '_'))
+        r--;
+    if (!s->lava || r == y || r < 4)
+        return y;
+    for (int k = (y - r - 1) % 4; k > 0; k--)   /* (the last rows, to and fro) */
+        r -= spots[1][r - 1][x].kind == '_' && (L->tiles[(r - 1) * CT_SCENE_STRIDE + x] >> 10 & 7) != 4;
+    return r;
 }
 /* The molten sea and the sky over it go on past the map's sides, and under
    its lower edge: as they are there, mirrored to and fro. */
 static void emit_beyond(build_ctx *c)
 {
-    enum { OUT = 26, BACK = 4 };   /* tiles */
+    enum { OUT = 60, BACK = 4 };   /* tiles */
     static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1}, DOWN[3] = {0, -1, 0};
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, y0 = s->area[1] / 8, y1 = s->area[3] / 8;
@@ -3076,12 +3211,19 @@ static void emit_beyond(build_ctx *c)
                 fy = y1 - 1 - (out < BACK ? out : 2 * BACK - 1 - out);
             }
             const spot *p = &spots[1][fy][fx];
+            int r = fy;   /* (the sea goes on under the sky of the next place down the map) */
+            while (p->kind == 'f' && !sky && r >= y0 && spots[1][r][fx].kind != '_')
+                r--;
+            if (r < fy && r >= y0 + 4) {
+                float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+                emit_tile(c, 1, fx, r - (fy - r - 1) % 4, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+            }
             if (p->kind == 'f' && y < y1) {
                 float o[3] = {8.0f * (float)x, (float)(p->h + 8), (float)p->z};
                 emit_tile(c, 1, fx, fy, o, X, DOWN, S3D_N_SOUTH, S3D_RAISED);
             } else if (p->kind == '_') {
                 float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
-                emit_tile(c, 1, fx, fy, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+                emit_tile(c, 1, fx, under_sky(s, fx, fy), o, X, Z, S3D_N_UP, S3D_OPAQUE);
             }
         }
 }
@@ -3245,7 +3387,7 @@ static void build_shaped(build_ctx *c)
                     else if (flat && have_levels && lv_kind[y][x] == L_STAIR)
                         emit_steps(c, l, x, y, ground || over || s->back_tiles ? 0 : S3D_OPAQUE);
                     else
-                        emit_tile(c, l, x, y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
+                        emit_tile(c, l, x, flat && l ? under_sky(s, x, y) : y, o, X, Z, wet ? S3D_N_WATER : S3D_N_UP,
                               flat ? (ground || over || s->back_tiles ? 0 : S3D_OPAQUE) : S3D_RAISED);
                     ground |= flat && !over;
                     /* Behind a railing's head, over the molten sea: what it stands on goes on
@@ -3433,8 +3575,65 @@ static const spot *spot_under(const ct_scene *s, int x, int y)
 #include "scene3d_chest.h"
 #include "scene3d_seams.h"
 
+/* What stands in the way: every upright face of the map as it is built, per
+   4 x 4 px of the floor, a bit for each 8 px of height. Whatever lives in a
+   place keeps off it (s3d_in_way). */
+enum { WAY = 512 };
+static uint32_t way_bits[WAY][WAY];
+static int way_ready;
+
+static void find_ways(const s3d_mesh *m)
+{
+    memset(way_bits, 0, sizeof way_bits);
+    for (int k = 0; k + 3 < m->nv; k += 4) {
+        const s3d_vertex *v = &m->v[k];
+        float lo[3] = {v->x, v->y, v->z}, hi[3] = {v->x, v->y, v->z};
+        for (int j = 1; j < 4; j++) {
+            const float p[3] = {v[j].x, v[j].y, v[j].z};
+            for (int i = 0; i < 3; i++)
+                lo[i] = fminf(lo[i], p[i]), hi[i] = fmaxf(hi[i], p[i]);
+        }
+        /* (not the floor, nor a step or a rug's edge, nor what slopes gently) */
+        if (hi[1] - lo[1] < 6 || (hi[1] - lo[1] < 0.8f * (hi[2] - lo[2]) && hi[0] - lo[0] > 1) || hi[1] < 4)
+            continue;
+        int b0 = (int)floorf((lo[1] + 2) / 8), b1 = (int)floorf((hi[1] - 2) / 8);
+        b0 = b0 < 0 ? 0 : b0, b1 = b1 > 31 ? 31 : b1;
+        uint32_t bits = 0;
+        for (int b = b0; b <= b1; b++)
+            bits |= 1u << b;
+        int x0 = (int)floorf((lo[0] + 0.5f) / 4), x1 = (int)floorf((hi[0] - 0.5f) / 4), z0 = (int)floorf((lo[2] - 0.5f) / 4), z1 = (int)floorf((hi[2] - 0.5f) / 4);
+        for (int z = z0 < 0 ? 0 : z0; z <= (z1 > z0 ? z1 : z0) && z < WAY; z++)
+            for (int x = x0 < 0 ? 0 : x0; x <= (x1 > x0 ? x1 : x0) && x < WAY; x++)
+                way_bits[z][x] |= bits;
+    }
+    way_ready = 1;
+}
+
+/* Whether something of the map stands within r px of floor position (x, y)
+   (the game's px), at the height of a small animal there. */
+int s3d_in_way(const ct_scene *s, float x, float y, float r)
+{
+    if (!way_ready || !ctx_ok || s->mode != CT_SCENE_FIELD || s->vista)
+        return 0;
+    float h = s3d_floor_at(s, x, y), z = y + h;
+    int b = (int)floorf((h + 4) / 8);
+    if (b < 0 || b > 31)
+        return 0;
+    int n = (int)ceilf(r / 4), cx = (int)floorf(x / 4), cz = (int)floorf(z / 4);
+    for (int v = cz - n; v <= cz + n; v++)
+        for (int u = cx - n; u <= cx + n; u++) {
+            if (u < 0 || v < 0 || u >= WAY || v >= WAY || !(way_bits[v][u] >> b & 1))
+                continue;
+            float dx = fmaxf(fmaxf(4.0f * (float)u - x, x - 4.0f * (float)u - 4), 0), dz = fmaxf(fmaxf(4.0f * (float)v - z, z - 4.0f * (float)v - 4), 0);
+            if (dx * dx + dz * dz < r * r)
+                return 1;
+        }
+    return 0;
+}
+
 int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
 {
+    way_ready = 0;
     s = s->mode == CT_SCENE_FIELD ? without_chests(s) : s;
     n_windows = 0;
     build_ctx *c = &ctx;
@@ -3505,6 +3704,10 @@ int s3d_build_map(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
     ctx_ok = 1;
     covers_on = 0;
     find_new = m;
+    if (!s->vista && !oom)
+        find_ways(m);
+    if (ways_shown)
+        fprintf(stderr, "walls: map %03X: %d sides put in\n", s->map_id, ways_closed);
     return oom ? -1 : m->ni / 6;
 }
 
@@ -3853,6 +4056,53 @@ static int parts_bottom(const ct_scene *s, int k)
     return bottom;
 }
 
+/* Object k is all of one color and lies on a bed: the console's cover trick
+   (emit_cover), outside its picture. It hides who is in the bed, and is not
+   seen itself. */
+static int bed_mask(const ct_scene *s, int k)
+{
+    const ct_scene_object *o = &s->object[k];
+    const spot *on = o->n_parts ? spot_under(s, o->x, o->y - 1) : NULL;
+    if (!on || on->kind != 'b')
+        return 0;
+    int whole = 0;
+    unsigned in = 0;   /* (the planes its color has, + 16) */
+    for (int j = 0; j < o->n_parts * 32; j++) {
+        const uint16_t *t = &s->part_chr[k * CT_SCENE_PART_WORDS + (j >> 3) * 16 + (j & 7)];
+        unsigned p[4] = {t[0] & 0xFF, t[0] >> 8, t[8] & 0xFF, t[8] >> 8}, any = p[0] | p[1] | p[2] | p[3], now = 16;
+        if (!any)
+            continue;
+        for (int b = 0; b < 4; b++) {
+            if (p[b] && p[b] != any)
+                return 0;
+            now |= (p[b] != 0) << b;
+        }
+        if (in && in != now)
+            return 0;
+        in = now;
+        whole += any == 0xFF;
+    }
+    return whole >= 16;
+}
+/* The map's row the blanket over object k begins at, one in a bed there. */
+static int blanket_at(const ct_scene *s, int k)
+{
+    const ct_scene_object *o = &s->object[k];
+    int top = 1 << 20;
+    for (int i = 0; i < s->n_objects; i++) {
+        const ct_scene_object *b = &s->object[i];
+        if (i == k || !b->n_parts || abs(b->x - o->x) > 12 || abs(b->y - o->y) > 20 || !bed_mask(s, i))
+            continue;
+        for (int j = 0; j < b->n_parts * 32; j++) {   /* (its first whole row) */
+            const uint16_t *t = &s->part_chr[i * CT_SCENE_PART_WORDS + (j >> 3) * 16 + (j & 7)];
+            int y = b->y + b->part[j >> 5].dy + (j >> 4 & 1) * 8 + (j & 7);
+            if ((((unsigned)t[0] | t[8]) & 0xFF | ((unsigned)t[0] | t[8]) >> 8) == 0xFF && y < top)
+                top = y;
+        }
+    }
+    return top;
+}
+
 /* Object k from its parts (ct_scene_object.part), as emit_piece does its
    OAM entries. */
 static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, float base_y,
@@ -3860,6 +4110,21 @@ static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, floa
 {
     const ct_scene_object *o = &s->object[k];
     const float U[3] = {1, 0, 0}, V[3] = {0, -stretch, 0};
+    if (bed_mask(s, k))
+        return;
+    int hidden = blanket_at(s, k), down = 0;
+    if (lying > 0) {   /* (its head before the bed's headboard, not in it) */
+        int head = 1 << 20, row = (o->y - 1) >> 3, x = o->x >> 3;
+        for (int j = 0; j < o->n_parts * 32; j++) {
+            const uint16_t *t = &s->part_chr[k * CT_SCENE_PART_WORDS + (j >> 3) * 16 + (j & 7)];
+            int y = o->y + o->part[j >> 5].dy + (j >> 4 & 1) * 8 + (j & 7);
+            head = (t[0] | t[8]) && y < head ? y : head;
+        }
+        while (row > 0 && x >= 0 && x < 2 * s->map_w && row < 2 * s->map_h && (spots[0][row][x].kind == 'b' || spots[1][row][x].kind == 'b'))
+            row--;
+        down = 8 * (row + 1) - head;
+        down = down < 0 ? 0 : down > 16 ? 16 : down;
+    }
     if (figure_on) {
         s3d_figure_begin();
         if (s->part_pal)
@@ -3872,12 +4137,17 @@ static void emit_parts(const ct_scene *s, s3d_mesh *m, int k, float foot_z, floa
     for (int j = 0; j < o->n_parts; j++)
         for (int t = 0; t < 4; t++) {
             int dx = o->part[j].dx + (t & 1) * 8, dy = o->part[j].dy + (t >> 1) * 8;
+            if (o->y + dy >= hidden - 2)
+                continue;
             if (under_map_at(s, o->part[j].prio, o->x + dx - s->camera_x,
                              o->y + dy - s->camera_y))
                 continue;
             float tl[3] = {(float)(o->x + dx), base_y + (lift - (float)dy) * stretch,
                            foot_z + (float)(63 - j) * 0.004f};
-            s3d_emit(m, tl, U, V,
+            static const float FLAT[3] = {0, 0, 1};
+            if (lying > 0)   /* (in a bed: as emit_sprite_quad) */
+                tl[1] = (float)lying + 0.3f + (float)(63 - j) * 0.004f, tl[2] = (float)(o->y + dy + lying + down);
+            s3d_emit(m, tl, U, lying > 0 ? FLAT : V,
                      (uint32_t)((k * CT_SCENE_MAX_PARTS + j) * 4 + t) | S3D_PART | S3D_OBJ |
                          (uint32_t)S3D_N_SPRITE << S3D_NORMAL_SHIFT | S3D_RAISED,
                      0, 0);

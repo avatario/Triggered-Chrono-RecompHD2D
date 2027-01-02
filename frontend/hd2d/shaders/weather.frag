@@ -22,6 +22,22 @@ float beamed(int k, vec3 to)
         return 1.0;
     return 2.2 * smoothstep(0.78, 0.96, dot(-to / max(length(to), 0.01), uLampDir[k]));
 }
+uniform vec3 uEdge;              // one world px in the picture; 1: not over the black about a place
+// The black about a place (the picture's material, b = 1 / 8, or nothing at
+// all) is no part of it: nothing that drifts or lives here goes there. 1 in
+// the place, 0 over the black, soft along the edge; a thin black line in the
+// art doesn't count. px: one world px in the picture.
+float kept(vec2 uv, vec2 px)
+{
+    float in_ = 0.0;
+    for (int k = 0; k < 12; k++) {
+        float w = 2.39996 * float(k);
+        vec2 at = clamp(uv + vec2(cos(w), sin(w)) * sqrt((float(k) + 0.5) / 12.0) * 7.0 * px, vec2(0.001), vec2(0.999));
+        vec2 on = texture(uMat, at).gb;
+        in_ += on.x < 0.5 && on.y < 0.19 ? 0.0 : 1.0 / 12.0;
+    }
+    return smoothstep(0.35, 0.85, in_);
+}
 in vec2 vUV;
 in vec3 vWorld;
 flat in vec4 vWhat;
@@ -68,6 +84,9 @@ void main()
     float gap = 2.0 * uProj.x * uProj.y / (uProj.y + uProj.x - behind * (uProj.y - uProj.x)) - dot(vWorld - uEye, uFwd);
     if (gap < (kind == 2 || kind == 3 ? -2.5 : -0.3) || (kind == 2 && gap > 3.0))
         discard;
+    float keep = uEdge.z > 0.5 ? kept(gl_FragCoord.xy * uProj.zw, uEdge.xy) : 1.0;
+    if (keep < 0.01)
+        discard;
     vec3 col = uColor;
     if (kind == 1) {             // a drop: thin, its head the brightest
         a = (1.0 - smoothstep(0.2, 1.0, abs(vUV.x))) * smoothstep(-1.0, 0.7, vUV.y) * (1.0 - smoothstep(0.8, 1.0, vUV.y));
@@ -90,14 +109,13 @@ void main()
     }
     if (kind == 9) {
         float glow = (exp(-r * r * 9.0) + 0.35 * exp(-r * r * 2.5)) * (1.0 - smoothstep(0.8, 1.0, r)) * vWhat.y * smoothstep(-0.3, 1.5, gap);
-        oLit = vec4(min(mix(uColor, vec3(1.0), 0.4 * exp(-r * r * 16.0)) * glow, vec3(1.0)) * uAir.x, 0.0);
+        oLit = vec4(min(mix(uColor, vec3(1.0), 0.4 * exp(-r * r * 16.0)) * glow, vec3(1.0)) * uAir.x * keep, 0.0);
         return;
     }
-    a *= vWhat.y * (kind == 2 || kind == 3 ? 1.0 : smoothstep(-0.3, 1.5, gap));
+    a *= keep * vWhat.y * (kind == 2 || kind == 3 ? 1.0 : smoothstep(-0.3, 1.5, gap));
     if (a < 0.006)
         discard;
-    vec2 on = texture(uMat, gl_FragCoord.xy * uProj.zw).gb;
-    if (behind > 0.9998 || (on.x < 0.5 && on.y < 0.19))   // (none in the void about a room)
+    if (behind > 0.9998)
         discard;
     vec4 s = uLightMVP * vec4(vWorld, 1.0);
     s.xyz = s.xyz / s.w * 0.5 + 0.5;

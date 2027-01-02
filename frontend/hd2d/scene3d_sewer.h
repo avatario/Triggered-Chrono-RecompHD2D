@@ -53,6 +53,8 @@ static int solid_at(const ct_scene *s, float x, float y, float more)
     static const float foot[S3D_THINGS][4] = {
         [S3D_PALLET] = {11.5f, 9.5f, 0, 1}, [S3D_PALLET_UP] = {11.5f, 6, 4, 0}, [S3D_PALLETS] = {13, 11, 0, 0.3f}, [S3D_CRATE] = {6.5f, 6, 0, 0.4f}, [S3D_CARTON] = {5.5f, 6, 1.5f, 0.5f},
         [S3D_CHAIR] = {8, 8, 0, 1}, [S3D_TABLE] = {12, 9, 0, 1}, [S3D_COUCH] = {16.5f, 7, 0, 0.5f}, [S3D_DRAWERS] = {8, 7, 2.5f, 0.3f}, [S3D_MATTRESS] = {9, 6, 4, 0}};
+    if (s3d_in_way(s, x, y, more))   /* (walls, and all that stands about) */
+        return 1;
     if (!s->sewer || things_of != s->map_id)
         return 0;
     for (int k = 0; k < n_things; k++) {

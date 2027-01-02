@@ -126,6 +126,7 @@ int s3d_underfoot(const ct_scene *s, float x, float y, float z, float rgb[3]);
 int s3d_stands_who(int k);   /* who that is, 1-63, as the edge texture's first channel says it (<< 2); 0: nobody known */
 int s3d_stands(const s3d_mesh *m, int k, float at[3], float size[2], int *first, int *count);
 float s3d_floor_at(const ct_scene *s, float x, float y);
+int s3d_in_way(const ct_scene *s, float x, float y, float r);
 int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m);
 
 /* Which pixels of this frame's sprites are the outer edge of the whole
@@ -200,6 +201,7 @@ int s3d_around_color(const ct_scene *s, uint16_t *color);   /* the same, or as t
 #define S3D_ROOM_TILES 128
 #define S3D_ROOM_NEVER 255   /* pieces kept in the void to change the map with */
 int s3d_rooms(const ct_scene *s, uint8_t *label);
+extern int s3d_no_names;   /* the world map's names are drawn by someone else */
 /* How to even out the seams in a landscape's art (scene3d_seams.h). */
 int s3d_seams(const ct_scene *s, uint8_t *out);
 

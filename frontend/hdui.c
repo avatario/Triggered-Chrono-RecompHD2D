@@ -150,6 +150,52 @@ static void cache_clear(void)
     memset(cache, 0, sizeof cache);
 }
 
+/* Signs of the game's font that few fonts have, drawn here where this one
+   lacks them: a note, a heart, the sign of infinity. */
+static int own_sign(uint32_t ch)
+{
+    return (ch == 0x266A || ch == 0x2661 || ch == 0x221E) && !stbtt_FindGlyphIndex(&F.info, (int)ch);
+}
+
+static float off_line(float x, float y, float ax, float ay, float bx, float by)
+{
+    float dx = bx - ax, dy = by - ay, k = sat(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
+    return hypotf(x - ax - k * dx, y - ay - k * dy);
+}
+
+/* How far (x, y) is from being in the sign, in capitals; y up from the line. */
+static float sign_off(uint32_t ch, float x, float y)
+{
+    if (ch == 0x266A) {
+        float u = 0.94f * (x - 0.27f) + 0.34f * (y - 0.13f), v = (-0.34f * (x - 0.27f) + 0.94f * (y - 0.13f)) * 1.45f;
+        float d = (hypotf(u, v) - 0.245f) * 0.8f;
+        d = fminf(d, off_line(x, y, 0.485f, 0.16f, 0.485f, 1.02f) - 0.045f);
+        d = fminf(d, off_line(x, y, 0.49f, 1.00f, 0.62f, 0.80f) - 0.062f);
+        d = fminf(d, off_line(x, y, 0.62f, 0.80f, 0.76f, 0.63f) - 0.052f);
+        return fminf(d, off_line(x, y, 0.76f, 0.63f, 0.74f, 0.44f) - 0.036f);
+    }
+    if (ch == 0x2661) {
+        float u = (fabsf(x - 0.5f)), a = hypotf(u - 0.215f, y - 0.66f) - 0.235f;
+        float in = fmaxf(0.745f * u - 0.667f * (y - 0.02f) + 0.0f, y - 0.66f);   /* under the two rounds: down to a point */
+        return fminf(a, in);
+    }
+    return fabsf(hypotf(fabsf(x - 0.55f) - 0.245f, y - 0.45f) - 0.20f) - 0.055f;
+}
+
+static void draw_sign(glyph *g, uint32_t ch, float cap)
+{
+    g->w = (int)ceilf(cap * 1.15f) + 1;
+    g->h = (int)ceilf(cap * 1.15f) + 2;
+    g->ox = (int)(0.14f * cap);
+    g->oy = 1 - g->h;
+    g->px = calloc((size_t)g->w * (size_t)g->h, 1);
+    if (!g->px)
+        g->w = g->h = 0;
+    for (int y = 0; y < g->h; y++)
+        for (int x = 0; x < g->w; x++)
+            g->px[y * g->w + x] = (uint8_t)(255.0f * sat(0.5f - cap * sign_off(ch, ((float)x + 0.5f) / cap, ((float)(g->h - 1 - y) - 0.5f) / cap)));
+}
+
 /* Glyph ch with capitals `size` / 16 texels high, a little bolder than the font. */
 static const glyph *glyph_of(uint32_t ch, int size)
 {
@@ -170,6 +216,10 @@ static const glyph *glyph_of(uint32_t ch, int size)
     g->ch = ch;
     g->size = size;
     float cap = (float)size / 16.0f, sc = cap / F.cap;
+    if (own_sign(ch)) {
+        draw_sign(g, ch, cap);
+        return g;
+    }
     int x0, y0, x1, y1, bold = (int)lrintf(cap * 0.035f);
     stbtt_GetCodepointBitmapBox(&F.info, (int)ch, sc, sc, &x0, &y0, &x1, &y1);
     int w = x1 - x0, hh = y1 - y0;
@@ -196,6 +246,8 @@ static const glyph *glyph_of(uint32_t ch, int size)
 
 static float advance(uint32_t ch, uint32_t next, float cap)
 {
+    if (own_sign(ch))
+        return 1.2f * cap;
     int adv, lsb;
     stbtt_GetCodepointHMetrics(&F.info, (int)ch, &adv, &lsb);
     int k = next ? stbtt_GetCodepointKernAdvance(&F.info, (int)ch, (int)next) : 0;
@@ -247,7 +299,7 @@ static void draw_text(const uint32_t *s, int n, float x, float x1, float by, flo
     }
 }
 
-static int has(uint32_t ch) { return ch == ' ' || (ch && stbtt_FindGlyphIndex(&F.info, (int)ch)); }
+static int has(uint32_t ch) { return ch == ' ' || (ch && (own_sign(ch) || stbtt_FindGlyphIndex(&F.info, (int)ch))); }
 
 /* The picture of console button b around (cx, cy), `size` console px; returns its half width. */
 static float draw_button(int b, float cx, float cy, float size)
@@ -315,6 +367,10 @@ static ct_ui_tile *tile_at(int l, int x, int y)
 /* Pixels that are no interface (4 and up): a spell's, in the interface's layer; 2: nothing to be seen. */
 static const uint8_t *not_ui;
 void hdui_set_mask(const uint8_t *mask) { not_ui = mask; }
+/* The names of places on the world map, which are sprites: only where the
+   picture under them is drawn anew (the 3D view). */
+static int names_on;
+void hdui_set_names(int on) { names_on = on; }
 
 static void gather(const sched_prov_px *prov)
 {
@@ -614,7 +670,7 @@ static void draw_fixed(const sched_vmem *m)
 
 /* ---- lines of the text engine ---- */
 
-typedef struct { int n, y; color c; ct_text_glyph g[CT_TEXT_GLYPHS]; } line;
+typedef struct { int n, y, name; color c; ct_text_glyph g[CT_TEXT_GLYPHS]; } line;
 static line lines[24];
 static int n_lines;
 
@@ -629,19 +685,22 @@ static void read_lines(const sched_vmem *m)
         if (!any)
             memset(px, 0, sizeof px);
         any = 1;
-        for (int y = 0; y < 8; y++) {
-            unsigned w = m->vram[(tl[k].chr + y) & 0x7FFF];
-            for (int x = 0; x < 8; x++)
-                px[tl[k].y + M + y][tl[k].x + M + x] = (w >> (7 - x) & 1) && (w >> (15 - x) & 1);
-        }
+        int big = tl[k].layer == OBJ_LAYER;   /* (a sprite of 16 x 16) */
+        for (int q = 0; q < (big ? 4 : 1); q++)
+            for (int y = 0; y < 8; y++) {
+                unsigned w = m->vram[(tl[k].chr + 16 * (q & 1) + 256 * (q >> 1) + y) & 0x7FFF];
+                int py = tl[k].y + M + 8 * (q >> 1) + y, px_ = tl[k].x + M + 8 * (q & 1);
+                for (int x = 0; x < 8 && py >= 0 && py < H + 4 * M && px_ >= 0 && px_ + x < W + 2 * M; x++)
+                    px[py][px_ + x] = (w >> (7 - x) & 1) && (w >> (15 - x) & 1);
+            }
     }
     if (!any)
         return;
     for (int k = 0; k < nt; k++) {   /* rows from the top: tl is in the picture's order */
         if (tl[k].kind != CT_UI_LINE)
             continue;
-        int y = tl[k].y + M, left = 0;
-        for (int v = 0; v < 8 && !left; v++)
+        int y = tl[k].y + M, left = 0, name = tl[k].layer == OBJ_LAYER;
+        for (int v = 0; v < (name ? 16 : 8) && !left; v++)
             left = memchr(px[y + v], 1, W + 2 * M) != NULL;
         if (!left)
             continue;   /* read already */
@@ -660,7 +719,7 @@ static void read_lines(const sched_vmem *m)
             for (int j = 0; j < nt; j++)
                 if (tl[j].kind == CT_UI_LINE && tl[j].y == tl[k].y)
                     tl[j].kind = CT_UI_ART;
-            memset(px[y], 0, 8 * sizeof px[0]);
+            memset(px[y], 0, (name ? 16 : 8) * sizeof px[0]);
             continue;
         }
         memset(px[top], 0, 12 * sizeof px[0]);
@@ -668,7 +727,8 @@ static void read_lines(const sched_vmem *m)
             l->g[j].x = (int16_t)(l->g[j].x - M);
         l->n = n;
         l->y = top - M;
-        l->c = ink(m, &tl[k]);
+        l->name = name;
+        l->c = name ? (color){0.97f, 0.97f, 0.97f, 1} : ink(m, &tl[k]);
         n_lines++;
     }
 }
@@ -685,6 +745,18 @@ static void draw_lines(void)
 {
     for (int i = 0; i < n_lines; i++) {
         const line *l = &lines[i];
+        if (l->name) {   /* (all of it at once, around its middle) */
+            uint32_t s[2 * CT_TEXT_GLYPHS];
+            int n = 0;
+            for (int k = 0; k < l->n; k++) {
+                if (k && l->g[k].x > l->g[k - 1].x + l->g[k - 1].w + 1)
+                    s[n++] = ' ';
+                s[n++] = l->g[k].ch;
+            }
+            float mid = 0.5f * (float)(l->g[0].x + l->g[l->n - 1].x + l->g[l->n - 1].w);
+            draw_text(s, n, mid - 70, mid + 70, (float)l->y + 11, 8.0f, l->c, 2);
+            continue;
+        }
         struct { int a, b; } wd[CT_TEXT_GLYPHS];
         int nw = 0;
         for (int a = 0; a < l->n;) {
@@ -872,12 +944,21 @@ int hdui_frame(const sched_prov_px *prov, const sched_vmem *m, const uint8_t *bg
     scale = scale < 1 ? 1 : scale > 10 ? 10 : scale;
     gather(prov);
     int screen = ct_ui_tiles(tl, nt);
+    for (int k = 0; k < nt && screen == CT_UI_SCENE && names_on; k++)
+        if (tl[k].kind == CT_UI_LINE && tl[k].layer == OBJ_LAYER) {
+            read_lines(m);
+            if (!n_lines)
+                break;
+            screen = CT_UI_BOXES;
+            r->names = 1;
+        }
     if (screen == CT_UI_SCENE)
         return screen;
     for (int k = 0; k < nt; k++)
         if ((tl[k].kind == CT_UI_TEXT) && !has(tl[k].ch))
             tl[k].kind = CT_UI_ART;
-    read_lines(m);
+    if (!r->names)
+        read_lines(m);
     find_panels();
 
     /* The picture without it: the page empty, a window's place dark. */

@@ -467,6 +467,7 @@ static int spell_pic;   /* ... of fire or ice that scene3d_spell.c makes */
 static int bolt_pic;    /* whole_px is of lightning: scene3d_bolt.c draws it */
 static int ui_mode;
 void hd2d_set_ui(int mode) { ui_mode = mode; }
+void hd2d_set_names(int ours) { s3d_no_names = ours; }
 static int user_weather = 1, user_life = 1, user_hours = 1;
 void hd2d_set_hours(int on) { user_hours = on != 0; }
 void hd2d_set_weather(int on) { user_weather = on != 0; }
@@ -5335,6 +5336,10 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P3_ADD, "uSrc"), 0);
         p_glUniform1i(U(P3_ADD, "uMat"), 1);
         bind_tex(1, g.s3.t_mat);
+        {   /* (a mist stays out of the black about a place) */
+            float one = 1.0f / (2.0f * dist * tanf(0.5f * fovy));
+            p_glUniform3f(U(P3_ADD, "uEdge"), one * (float)rh / (float)rw, one, !world && !sc->vista && thick > 0.0f ? 1.0f : 0.0f);
+        }
         p_glUniform1f(U(P3_ADD, "uActors"), thick > 0.0f ? 0.45f : 0.25f);   /* the haze is behind them, mostly */
         bind_tex(0, g.s3.air.tex);
         draw_to(g.s3.fbo_lit, rw, rh);
@@ -5371,6 +5376,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     }
     float fade[3], bleach[3];
     place_fade(sc, fade, bleach);
+    /* A place has an end: what drifts or lives there stays out of the black about it. */
+    int in_place = !world && !sc->vista;
+    float world_px = (float)rh / (2.0f * dist * tanf(0.5f * fovy));
     for (int turn = -1; turn < 7; turn++) {
         int set = turn < 0 ? 7 : turn < 2 && !world && s3d_fx_gates() ? 1 - turn : turn;   /* (what grows and lives about a gate is behind it) */
         if (set >= 3 ? world || g.s3.fx <= 0 || a < 0.02f : set == 2 ? g.s3.fx <= 0 || a < 0.02f : set ? !alive || a < 0.02f : world || g.s3.fx <= 0)
@@ -5399,6 +5407,9 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             p_glUniform1i(U(P, "uShadowMap"), 2);
             bind_tex(0, g.s3.t_depth);
             bind_tex(2, g.s3.t_shadow);
+            p_glUniform1i(U(P, "uMat"), 10);
+            bind_tex(10, g.s3.t_mat);
+            p_glUniform3f(U(P, "uEdge"), world_px / (float)rw, world_px / (float)rh, in_place && set == 1 ? 1.0f : 0.0f);
             p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
             p_glUniformMatrix4fv(U(P, "uLightMVP"), 1, GL_FALSE, lmvp);
             p_glUniform3f(U(P, "uEye"), eye[0], eye[1], eye[2]);
@@ -5483,6 +5494,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform1i(U(P, "uWet"), 1);
         p_glUniform1i(U(P, "uMat"), 3);
         bind_tex(3, g.s3.t_mat);
+        p_glUniform3f(U(P, "uEdge"), world_px / (float)rw, world_px / (float)rh, in_place ? 1.0f : 0.0f);
         p_glUniform1f(U(P, "uLand"), falling(sc) || rain_amt > 0.02f ? 1.0f : 0.0f);
         bind_tex(1, world ? g.s3.t_shore : g.s3.t_flow);
         p_glUniformMatrix4fv(U(P, "uMVP"), 1, GL_FALSE, mvp);
@@ -5885,6 +5897,7 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
             p_glUniform1i(U(P3_ADD, "uSrc"), 0);
             p_glUniform1i(U(P3_ADD, "uMat"), 1);
             bind_tex(1, g.t_mat);
+            p_glUniform3f(U(P3_ADD, "uEdge"), 0.0f, 0.0f, 0.0f);
             p_glUniform1f(U(P3_ADD, "uActors"), 1.0f);
             bind_tex(0, g.soft[0].tex);
             draw_to(g.held.fbo, g.held.w, g.held.h);

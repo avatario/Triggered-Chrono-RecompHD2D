@@ -38,7 +38,8 @@ uniform vec3 uOffset;
 uniform vec2 uMirror;
 uniform vec2 uAgain;   // past its top edge: drawn again so far up (0: itself); the edge
 uniform float uLeafy;   // the light's view of a wood: its tops end in leaves, not in a line
-#define SHOWN ((uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos) - vec3(0.0, 0.0, uAgain.x))
+// (past the foot it goes on mirrored: that joins whatever is there)
+#define SHOWN (uAgain.x < 0.0 ? vec3(uMirror.x > 0.5 ? uMirror.y - aPos.x : aPos.x, aPos.y, 2.0 * (uAgain.y + aPos.y) - aPos.z) : (uMirror.x > 0.5 ? vec3(uMirror.y - aPos.x, aPos.yz) : aPos) - vec3(0.0, 0.0, uAgain.x))
 #endif
 out vec2 vUV;
 out vec3 vWorld;

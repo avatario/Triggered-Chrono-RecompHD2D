@@ -565,7 +565,8 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
             unsigned pr = w[OBJ_PRIO + o + !in.piece[j].top] >> 4 & 3;
             ob->part[j].dx = (int8_t)in.piece[j].dx;
             ob->part[j].dy = (int8_t)in.piece[j].dy;
-            ob->part[j].prio = (uint8_t)(pr || (w[OBJ_ACTIVE + o] & 0x80) ? pr : 2);   /* never set: not shown yet */
+            ob->part[j].prio = (uint8_t)(pr || ob->fx != CT_FX_NONE || (w[OBJ_ACTIVE + o] & 0x80) ? pr : 2);   /* never set: not shown yet
+                (but an effect waits there on purpose: the water of a book nobody has opened) */
             for (int t = 0; t < 4; t++)
                 ct_sprite_tile((int)i, in.piece[j].tile[t],
                                &chr[k * CT_SCENE_PART_WORDS + (4 * j + t) * 16]);
@@ -1416,7 +1417,7 @@ int ct_game_scene(ct_scene *out)
             out->vapor = CT_VAPOR_NONE;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
-    out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
+    out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || out->map_id == 0xB6 || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
     lights_of(out);
     wear_of(out);
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;

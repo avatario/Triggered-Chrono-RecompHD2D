@@ -219,7 +219,7 @@ static void step_wild(const ct_scene *s, float dt)
         float nx = a->x + ux / l * v, ny = a->y + uy / l * v;
         if (fabsf(ux) > 2)
             a->flip = ux < 0;
-        if (s->sewer && (a->round_ > 0 || !open_at(s, a->kind, nx, ny))) {   /* something lies there: round it, by the side begun with */
+        if (a->kind != V_DRAGONFLY && (a->round_ > 0 || !open_at(s, a->kind, nx, ny))) {   /* something lies there: round it, by the side begun with */
             float room = kinds[a->kind].size > 0.9f ? 5.0f : 3.0f;
             int found = 0;
             if (!a->side)

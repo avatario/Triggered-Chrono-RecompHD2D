@@ -37,6 +37,7 @@
 int s3d_cell_hooked(const ct_scene *s, int x, int y, s3d_mesh *m);   /* scene3d.c */
 
 #define WS CT_SCENE_WORLD_STRIDE
+int s3d_no_names;
 
 enum { DIST_CAP = 8 };
 static const float WATER_Y = -5.0f, SHORE_Y = -1.5f;
@@ -1164,6 +1165,9 @@ int s3d_build_world(const ct_scene *s, s3d_mesh *m)
 
 static int oam_entry(const ct_scene *s, int e, int *x, int *y, int *size)
 {
+    unsigned tile = s->oam[2 * e + 1] & 0x1FF;
+    if (s3d_no_names && tile >= 0x1E0 && tile < 0x1EC && s->oam[2 * e] >> 8 == 64)   /* (a place's name) */
+        return 0;
     uint16_t w0 = s->oam[2 * e];
     unsigned hi = s->oam[0x100 + e / 8] >> (2 * (e % 8));
     *size = s->obj_size[(hi >> 1) & 1];

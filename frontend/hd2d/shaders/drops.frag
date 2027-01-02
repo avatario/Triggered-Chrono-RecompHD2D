@@ -206,7 +206,25 @@ vec4 glowing(int k, float r)
     return vec4(vCol * (0.45 + 0.75 * n + 0.25 * (1.0 - r)) * a, 0.85 * a);
 }
 
-void main()
+uniform sampler2D uMat;
+uniform vec3 uEdge;              // one world px in the picture; 1: not over the black about a place
+// The black about a place (the picture's material, b = 1 / 8, or nothing at
+// all) is no part of it: nothing that drifts or lives here goes there. 1 in
+// the place, 0 over the black, soft along the edge; a thin black line in the
+// art doesn't count. px: one world px in the picture.
+float kept(vec2 uv, vec2 px)
+{
+    float in_ = 0.0;
+    for (int k = 0; k < 12; k++) {
+        float w = 2.39996 * float(k);
+        vec2 at = clamp(uv + vec2(cos(w), sin(w)) * sqrt((float(k) + 0.5) / 12.0) * 7.0 * px, vec2(0.001), vec2(0.999));
+        vec2 on = texture(uMat, at).gb;
+        in_ += on.x < 0.5 && on.y < 0.19 ? 0.0 : 1.0 / 12.0;
+    }
+    return smoothstep(0.35, 0.85, in_);
+}
+
+void drawn()
 {
     float r = length(vUV), a, white = 1.0;
     int kind = int(vWhat.w + 0.5);
@@ -784,4 +802,14 @@ void main()
     float sun = any(lessThan(s.xy, vec2(0.0))) || any(greaterThan(s.xy, vec2(1.0))) ? 1.0 : texture(uShadowMap, vec3(s.xy, s.z - 0.002));
     vec3 col = vec3(0.84, 0.90, 0.94) * white * mix(1.0 - uAir.z, 1.0, sun) * uTint * (1.0 - uRoom.x);
     oLit = vec4(min(col, vec3(0.94)) * uAir.x * a, a);
+}
+
+void main()
+{
+    bool hangs = int(vWhat.w + 0.5) == 10 && fract(vWhat.z) > 0.2;   // (a web, in the corner of a wall)
+    float keep = uEdge.z > 0.5 && !hangs ? kept(gl_FragCoord.xy * uProj.zw, uEdge.xy) : 1.0;
+    if (keep < 0.01)
+        discard;
+    drawn();
+    oLit *= keep;
 }

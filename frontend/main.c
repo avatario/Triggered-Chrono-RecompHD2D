@@ -3714,11 +3714,13 @@ static void on_frame(long f)
             const sched_ppu_state *ps = sched_ppu_state_get();
             hdui_set_opacity(ui_opacity);
             hdui_set_mask(hd2d_wants_scene() ? boxes_now() : NULL);
+            hdui_set_names(hd2d_wants_scene());
             hdui_frame(sched_prov(), sched_prov_mem(), sched_frame(), sched_layers(),
                        ps ? ps->brightness : 15, (wh + SCHED_HEIGHT - 1) / SCHED_HEIGHT,
                        (unsigned)glyphs_in_use(), &hd_ui_now);
         }
-        hd2d_set_ui(hd_ui_now.screen);
+        hd2d_set_ui(hd_ui_now.names ? CT_UI_SCENE : hd_ui_now.screen);
+        hd2d_set_names(hd_ui_now.names);
         if (hd_ui_now.screen) {   /* in the places the text overlay has */
             hd_text_now = (hdtext_result){.bgrx = hd_ui_now.bgrx, .layers = hd_ui_now.layers,
                                           .rgba = hd_ui_now.rgba, .w = hd_ui_now.w, .h = hd_ui_now.h,

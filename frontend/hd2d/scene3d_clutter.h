@@ -32,7 +32,7 @@ static int level(const ct_scene *s, float x, float y)
 }
 static void bit(float x, float y, int cell, float size, const float *col, int lies, int sways, int glows, float seed)
 {
-    if (n_bits == MAX_CLUTTER)
+    if (n_bits == MAX_CLUTTER || (sways != 2 && s3d_in_way(now, x, y, 2)))   /* (2: hangs on a wall) */
         return;
     clutter *b = &bits[n_bits++];
     *b = (clutter){x, y, size, seed, {col[0], col[1], col[2]}, (uint8_t)cell, (uint8_t)lies, (uint8_t)sways, (uint8_t)glows};

@@ -21,6 +21,7 @@
 /* The font: a TrueType file in memory (kept by the caller). 0, or -1. */
 int hdui_set_font(const uint8_t *data, size_t n);
 void hdui_set_opacity(int percent);   /* of the panels, 0-100 */
+void hdui_set_names(int on);   /* the names of places on the world map too */
 void hdui_set_mask(const uint8_t *mask);   /* 4: a pixel that is no interface; NULL: none such */
 
 /* A console button's picture (size x size coverage) for "the A Button" in
@@ -36,6 +37,7 @@ typedef struct {
     int w, h;
     float x, y, cw, ch;
     unsigned gen;                  /* changes with the pixels */
+    int names;               /* it has the name of a place on the world map: its sprites are not to be drawn */
 } hdui_result;
 
 /* One frame. scale: overlay texels per console pixel (1-10); extra: goes

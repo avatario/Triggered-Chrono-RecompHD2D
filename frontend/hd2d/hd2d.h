@@ -81,6 +81,7 @@ void hd2d_set_picture(const uint32_t *px, int part);
    (hd2d_set_text_overlay) draws it. 0: it has; 1: windows over the scene;
    2: a whole page (the last scene shows dimly behind it). */
 void hd2d_set_ui(int mode);
+void hd2d_set_names(int ours);   /* the overlay has the name of a place on the world map: its sprites are left out */
 
 /* The console's own picture and where its pixels come from (sched_frame,
    sched_prov, sched_prov_mem; NULL: unknown), before hd2d_render: a fight's

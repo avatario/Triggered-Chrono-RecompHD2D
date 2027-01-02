@@ -952,6 +952,26 @@ static void emit_level_sides(build_ctx *c)
                 s3d_emit_corners(c->m, c4, pack(L, e, S3D_N_UP, S3D_RAISED), (e & 0x4000) != 0, (e & 0x8000) != 0))
                 return;
         }
+    /* A floor and, next to it in the picture, one that lies higher: between
+       them is floor the higher one hid. More of the same. */
+    for (int x = 0; x < W; x++)
+        for (int y = 0; y + 1 < H; y++) {
+            int z0 = y + 1 + lv_lo[y][x] / 8, z1 = y + 1 + lv_lo[y + 1][x] / 8, flat_ = lv_lo[y][x] == lv_hi[y][x] && !in_shaft[y][x] && !in_shaft[y + 1][x];
+            for (int k = 0; k < 2 && flat_; k++) {
+                int kind = lv_kind[y + k][x], a = spots[0][y + k][x].kind, b = spots[1][y + k][x].kind;
+                flat_ = (kind == L_FLOOR || kind == L_NONE) && (a == '_' || b == '_');
+            }
+            if (!flat_ || z1 <= z0 || z1 > z0 + 8)
+                continue;
+            for (int z = z0; z < z1 && z < T + 32; z++) {
+                static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1};
+                int row = (z - z0) & 1 && y > 0 && lv_lo[y - 1][x] == lv_lo[y][x] && (spots[0][y - 1][x].kind == '_' || spots[1][y - 1][x].kind == '_') ? y - 1 : y;
+                int m = spots[0][row][x].kind == '_' && (coverage(s, 0, x, row) >= 60 || spots[1][row][x].kind != '_') ? 0 : 1;
+                const float o[3] = {8.0f * (float)x, lv_lo[y][x], 8.0f * (float)z};
+                if (layer_of(s, m) && !tile_empty(s, layer_of(s, m), layer_of(s, m)->tiles[row * CT_SCENE_STRIDE + x]))
+                    emit_tile(c, m, x, row, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+            }
+        }
     static const float V[3] = {0, -1, 0};
     for (int z = 0; z < T + 32; z++)
         for (int x = 0; x < W; x++)

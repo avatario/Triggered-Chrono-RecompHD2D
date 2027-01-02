@@ -289,18 +289,23 @@ int s3d_foot(void)
 static void emit_foot(build_ctx *c)
 {
     foot_row = 0;
+    foot_sea[1] = 0;
     enum { OUT = 16, BACK = 5 };
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h, y1 = s->area[2] > 0 && s->area[3] / 8 < H ? s->area[3] / 8 : H;
     for (int on = 0; s->shore && y1 > 2 * BACK && !on; y1 -= !on)   /* (only so much of it is painted) */
         for (int x = 0; x < W; x++)
             on += layer_of(s, 0) && coverage(s, 0, x, y1 - 1) > 20;
-    if (!have_terrain || s->mode != CT_SCENE_FIELD || s->vista || s->front || s->mood == CT_MOOD_CAVE || y1 < 2 * BACK || (!s->back_tiles && y1 < H - 4))
+    int sea = 0;   /* (it goes on below, whatever else is kept there) */
+    for (int x = 0; x < W && y1 > 0; x++)
+        sea += have_terrain && ter_art[y1 - 1][x] == A_WATER;
+    if (!have_terrain || s->mode != CT_SCENE_FIELD || s->vista || s->front || s->mood == CT_MOOD_CAVE || y1 < 2 * BACK || (!s->back_tiles && y1 < H - 4 && sea < W / 4))
         return;
     foot_row = 8 * y1;
+    foot_sea[0] = y1, foot_sea[1] = s->shore || y1 + OUT > T ? 0 : OUT;
     for (int x = 0; x < W; x++) {
         int free = 1;   /* (not over what lies below) */
-        for (int y = y1; y < H && y < y1 + 3 && y1 < H - 4; y++)
+        for (int y = y1; y < H && y < y1 + 3 && y1 < H - 4 && sea < W / 4; y++)
             free &= ter_void[y][x] || !((layer_of(s, 0) && coverage(s, 0, x, y)) || (layer_of(s, 1) && coverage(s, 1, x, y)));
         int any = (layer_of(s, 0) && coverage(s, 0, x, y1 - 1) > 20) || (layer_of(s, 1) && coverage(s, 1, x, y1 - 1) > 20);
         if (!free || !any || ter_void[y1 - 1][x] || (x > 0 && ter_void[y1 - 1][x - 1]) || (x + 1 < W && ter_void[y1 - 1][x + 1]))
@@ -322,11 +327,22 @@ static void emit_foot(build_ctx *c)
         }
         for (int out = 0; out < OUT; out++) {
             int at = out % (2 * BACK), y = y1 - 1 - (at < BACK ? at : 2 * BACK - 1 - at);
+            while (foot_sea[1] && y < y1 - 1 && ter_art[y][from] != ter_art[y1 - 1][from])   /* (a cliff by the sea: no meadow in it) */
+                y++;
             float p[4][3], n[4][3];
             for (int k = 0; k < 4; k++) {
                 float d = down[k & 1], r = (float)(out + (k >> 1)), h = ter_h[y1][x + (k & 1)] - d * r;
                 p[k][0] = 8.0f * (float)(x + (k & 1)), p[k][1] = h, p[k][2] = 8.0f * (float)y1 + 8 * r + h;
                 n[k][0] = 0, n[k][1] = 1 - d / 8, n[k][2] = d / 8;
+            }
+            if (foot_sea[1] && ter_art[y1 - 1][x] == A_WATER) {   /* (with waves of its own: see find_water) */
+                int l = layer_of(s, 0) && coverage(s, 0, x, y1 - 1) ? 0 : 1;
+                const ct_scene_layer *L = layer_of(s, l);
+                uint16_t e = L->tiles[(ter_art[y][x] == A_WATER ? y : y1 - 1) * CT_SCENE_STRIDE + x];
+                if (!s3d_emit_corners(c->m, p, pack(L, e, S3D_N_WATER, l ? S3D_BACK : 0), (e & 0x4000) != 0, (e & 0x8000) != 0))
+                    for (int j = 0; j < 4; j++)
+                        c->m->v[c->m->nv - 4 + j].side = 2, c->m->v[c->m->nv - 4 + j].up = 8;
+                continue;
             }
             for (int l = 1; l >= 0; l--)
                 if (layer_of(s, l) && coverage(s, l, from, y))

@@ -8,6 +8,7 @@
  * which pixels are water, not which tiles (wet_pixels). Water runs
  * towards the falls it goes over; what no fall drains stands. */
 enum { W_DRY, W_WATER, W_FALL };
+static int foot_sea[2];   /* the sea past a place's foot: the row it begins at, how many rows (scene3d_border.h) */
 static uint8_t water_kind[T][T];
 static uint8_t water_map[T][T][4];
 enum { WPX = 8 * T };
@@ -103,7 +104,7 @@ static void wet_pixels(const ct_scene *s, int X0, int Y0, int X1, int Y1)
         for (int tx = X0 >> 3; tx <= X1 >> 3; tx++) {
             int k = water_kind[ty][tx], all = inner[ty][tx];
             uint16_t c64[64];
-            ground_colors(s, tx, ty, c64);
+            ground_colors(s, tx, foot_sea[1] && ty >= foot_sea[0] ? foot_sea[0] - 1 : ty, c64);
             for (int i = 0; i < 64; i++) {
                 int c = c64[i];
                 col[8 * ty + (i >> 3)][8 * tx + (i & 7)] = (uint16_t)c;
@@ -286,6 +287,8 @@ static void find_water(const ct_scene *s)
                 water_kind[y][x] = ter_art[y][x] == A_WATER ? W_WATER : ter_art[y][x] == A_FALL ? W_FALL : W_DRY;
             if (s->water == 2 && water_kind[y][x] == W_DRY && dark_pool(s, x, y))
                 water_kind[y][x] = W_WATER;
+            if (have_terrain && foot_sea[1] && y >= foot_sea[0])   /* (past the place's foot: emit_foot) */
+                water_kind[y][x] = y < foot_sea[0] + foot_sea[1] && ter_art[foot_sea[0] - 1][x] == A_WATER ? W_WATER : W_DRY;
             n += water_kind[y][x] != W_DRY;
             if (water_kind[y][x] != W_DRY) {
                 X0 = x < X0 ? x : X0, X1 = x > X1 ? x : X1;

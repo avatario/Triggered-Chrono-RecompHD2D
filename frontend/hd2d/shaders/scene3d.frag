@@ -1442,6 +1442,11 @@ void main()
         if (int(vTile & 0x7FFFu) == uSkyGap || (uSkyArt[q >> 5u] >> (q & 31u) & 1u) != 0u)
             discard;
     }
+#if !defined(WORLD_MAP) && !defined(MODEL)
+    // (a sky that stands before what the console shows is that of another place, further down its map)
+    if ((vTile & ((1u << 19) | (1u << 31u))) == (1u << 31u) && ((vTile >> 20u) & 7u) == 1u && vWorld.z > uCam.y + 256.0)
+        discard;
+#endif
     bool outside = false;   // the wood around the place
     float leaf_at = 0.0;
 #ifndef MODEL
@@ -1453,11 +1458,11 @@ void main()
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
     float row = vWorld.z - vWorld.y;
-    if ((row - uAgain.x - uAgain.y) * uAgain.x > 0.0)
+    if (uAgain.x < 0.0 ? row > uAgain.y + 0.01 : (row - uAgain.x - uAgain.y) * uAgain.x > 0.0)
         discard;
 #endif
 #if !defined(MODEL)
-    outside = ((vTile >> 20u) & 7u) == 6u && (vTile & (1u << 19)) == 0u && (vRound.y > 6.0 || vRound.y < -15.0);
+    outside = ((vTile >> 20u) & 7u) >= 6u && (vTile & (1u << 19)) == 0u && (vRound.y > 6.0 || vRound.y < -15.0);
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
     if (uAgain.x == 0.0 && !outside && ((uJoin.x > 0.0 && row < uJoin.x) || (uJoin.y > 0.0 && row > uJoin.y)))
@@ -1536,6 +1541,8 @@ void main()
         }
         vec4 c = overlayTexel(at);
         if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u)   // an effect
+            discard;
+        if (uAround.w > 0.0 && distance(tileTexel(vTile, vUV).rgb, uVoid) < 0.014)   // (not over the void)
             discard;
         if (c.a < 0.5 || tileTexel(vTile, vUV).a < 0.5 || behind().a > 0.5 ||
             ((vTile & (1u << 19)) == 0u && !((vTile & (1u << 30)) != 0u ? uVeil.y : uVeil.x)))
@@ -2453,7 +2460,7 @@ void main()
 
     float dist = length(vWorld - uEye);
     lit = mix(lit, uFog.rgb, uFog.a * smoothstep(uMisc.y, uMisc.z, dist));
-    bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.004;   // the void: no light, no shade
+    bool nothing = uAround.w > 0.0 && !obj && distance(tex.rgb, uVoid) < 0.014;   // the void: no light, no shade
     vec3 none = uAround.rgb;
     if (nothing && uMathAmt > 0.0 && uFight < 0.5 && uKeep.w < 0.5) {   // (but a beam of light is seen before it)
         vec3 add = max(texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.012, vec3(0.0));
@@ -2497,7 +2504,7 @@ void main()
         ao = n.y > 0.7 ? 0 : abs(n.x) > abs(n.z) ? (n.x > 0.0 ? 2 : 3) : (n.z > 0.0 ? 1 : 4);
     oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, cls / 8.0, obj || ni == 7 ? 0.0 : float(min(ao, 5) + 1) / 8.0);
 #else
-    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, (nothing ? 1.0 : cls) / 8.0, obj || ni == 7 || nothing ? 0.0 : float(min(ni, 5) + 1) / 8.0);
+    oMat = vec4(0.0, obj ? (vTile & (1u << 28)) != 0u ? 0.7 : 1.0 : 0.0, (nothing || (!obj && uFight < 0.5 && max(tex.r, max(tex.g, tex.b)) < 0.03) ? 1.0 : cls) / 8.0, obj || ni == 7 || nothing ? 0.0 : float(min(ni, 5) + 1) / 8.0);
 #endif
 }
 #endif
