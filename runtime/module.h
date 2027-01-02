@@ -84,6 +84,8 @@ enum {                       /* ct_scene_cell.flags */
     CT_CELL_EVENT    = 1 << 1,   /* an exit, or stepping on it starts an event */
     CT_CELL_COVER    = 1 << 2,   /* walkable; the walker draws partly hidden (tall grass, woods) */
     CT_CELL_BUBBLES  = 1 << 3,   /* a pit of slime or acid */
+    CT_CELL_TALL     = 1 << 4,   /* the front of a statue or pillar, however high it is: none of it lies flat */
+    CT_CELL_CAP      = 1 << 5,   /* the far edge of its top: up there too, and with no side under it */
 };
 typedef struct {
     uint8_t cls;             /* CT_CELL_* class */
@@ -123,6 +125,8 @@ typedef struct {
 #define CT_SHAPE_BASE     'N'
 #define CT_SHAPE_BED      'b'   /* a top that people lie on */
 #define CT_SHAPE_CUTOUT   'c'   /* a small thing standing up on what the other layer shows */
+#define CT_SHAPE_ROOTED   'i'   /* a cutout drawn with the bright ground about it: that stays down, what is brown stands */
+#define CT_SHAPE_CROWN    'Y'   /* a cutout, the lower edge of a treetop: what begins below it is another tree, unless it is the trunk */
 #define CT_SHAPE_BALL     'o'   /* all four of a 16 x 16 cell: a round thing on the floor, its picture bent over it */
 #define CT_SHAPE_DECAL    'd'   /* lies on, or hangs at, what the other layer shows */
 /* Solid out of their own picture: a round thing (a pot, a barrel) in one column of
@@ -400,6 +404,7 @@ typedef struct {
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
     uint8_t lifeless;             /* in flight, in space or out of the world: nothing lives or grows there, no weather comes */
     uint8_t cabin;                /* a craft from above, open: who is aboard lies under its hull, seen through the hole in it */
+    uint8_t once_to;              /* down to which row (px) the whole picture isn't repeated at its sides (one moon); 0: it all is */
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
     int16_t prism[5];             /* CT_SCENE_FIELD: a hollow pyramid of light stands there: its base's
                                      left, back, right, front, px on the map, its height (0: none) */

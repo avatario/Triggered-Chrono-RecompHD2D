@@ -2407,12 +2407,15 @@ void main()
     // The art stays the art: light makes a pixel no brighter than white
     // paint would be there, eased, and all of its color the same, so the
     // picture's own steps and hues never wash out.
+    float gate = 1.0;         // what a gate leaves of the light of all behind it
 #ifndef WORLD_MAP
     for (int k = 0; k < 6; k++) {
         if (k >= uMarks)
             break;
         float is = uMarkHow[k].x, amt = uMarkHow[k].y, R = uMark[k].w;
         vec3 to = vWorld - uMark[k].xyz;
+        if (is == 5.0 && obj && uMarkHow[k].z < 0.0)      // (a gate: who comes out of it is before it)
+            continue;
         if (is == 5.0) {          // a hole in the light: a black ball, and from all of its edge outwards the light goes out, softly
             vec3 C = uMark[k].xyz - uEye, ray = vWorld - uEye;
             float far_ = length(ray), s = clamp(dot(C, ray / far_), 0.0, far_), d = length(C - ray / far_ * s) / max(R, 1.0);
@@ -2421,6 +2424,8 @@ void main()
             float halo = exp(-max(d - 0.97, 0.0) * max(R, 14.0) / 30.0 * (1.0 + 0.7 * flow)), body = 1.0 - smoothstep(0.90, 1.02, d + 0.05 * flow);
             lit = mix(lit, dot(lit, vec3(0.3, 0.55, 0.15)) * vec3(0.80, 0.68, 1.05), 0.6 * halo * amt);
             lit *= 1.0 - amt * (obj ? 0.42 * halo : mix(0.93 * halo, 1.0, body));
+            if (uMarkHow[k].z < 0.0)
+                gate *= 1.0 - amt * (1.0 - smoothstep(0.90, 1.16, d + 0.05 * flow));
             continue;
         }
         if (is == 3.0) {          // the dark drinks the light about it, off all there is
@@ -2491,6 +2496,7 @@ void main()
         none = mix(none, under.rgb, under.a * open * uStone.w);
     }
 #endif
+    none *= gate;
     lit = nothing ? none : mix(mix(uAround.rgb, lit, open), none, shut);
 #ifndef MODEL
     if (!obj && vRound.x > 8.0)   // a vista's sky: the moon has its own light

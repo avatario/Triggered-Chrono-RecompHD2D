@@ -821,6 +821,23 @@ static void find_levels(build_ctx *c)
                     lv_lo[y][x] = lv_hi[y][x] = h;
                     set[y][x] = (uint8_t)(pass + 1);
                 }
+    /* (a low wall along the map's lower edge has no such thing: it stands on
+       the sunken yard behind it, or at the foot of the stairs close by) */
+    for (int x = 0; x < W; x++) {
+        int y = H - 1, n = 0;
+        while (y > 0 && lv_kind[y][x] == L_NONE && !set[y][x])
+            y--;
+        if (y == H - 1 || lv_kind[y][x] != L_WALL)
+            continue;
+        while (y - n > 0 && lv_kind[y - n][x] == L_WALL)
+            n++;
+        float h = n <= 3 && set[y - n][x] ? lv_lo[y - n][x] : 0;
+        for (int d = -4; d <= 4 && h >= 0; d++)
+            if (x + d >= 0 && x + d < W && lv_kind[y][x + d] == L_STAIR)
+                h = lv_lo[y][x + d];
+        if (h < 0)
+            lv_lo[y + 1][x] = lv_hi[y + 1][x] = h;
+    }
     for (int x = 0; x < W; x++)
         for (int y = H - 2; y >= 0; y--)
             if (lv_kind[y][x] == L_WALL)
@@ -907,13 +924,14 @@ static void emit_level_sides(build_ctx *c)
 {
     const ct_scene *s = c->s;
     int W = 2 * s->map_w, H = 2 * s->map_h;
+    const float NOWHERE = -1e6f;
     static float at[T + 32][T];   /* the ground's height by where it is */
     static int16_t of[T + 32][T];
     if (!have_levels || have_terrain)
         return;
     for (int z = 0; z < T + 32; z++)
         for (int x = 0; x < T; x++)
-            at[z][x] = -1, of[z][x] = -1;
+            at[z][x] = NOWHERE, of[z][x] = -1;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             if (lv_kind[y][x] == L_WALL || lv_kind[y][x] == L_NONE || (lv_kind[y][x] >= L_EAST && flight[lv_reg[y][x] - 1].on))
@@ -976,13 +994,13 @@ static void emit_level_sides(build_ctx *c)
     for (int z = 0; z < T + 32; z++)
         for (int x = 0; x < W; x++)
             for (int d = -1; d <= 1; d += 2) {
-                if (at[z][x] <= 0 || x + d < 0 || x + d >= W)
+                if (at[z][x] == NOWHERE || x + d < 0 || x + d >= W)
                     continue;
                 float to = at[z][x + d];
                 int j = 1;
-                while (to < 0 && ++j <= 9 && x + j * d >= 0 && x + j * d < W)
+                while (to == NOWHERE && ++j <= 9 && x + j * d >= 0 && x + j * d < W)
                     to = at[z][x + j * d];
-                if (to < 0 || at[z][x] - to < 5)
+                if (to == NOWHERE || at[z][x] - to < 5)
                     continue;
                 int y = of[z][x], l = spots[0][y][x].kind == '_' && coverage(s, 0, x, y) >= 48 ? 0 : 1;
                 if (!layer_of(s, l) || tile_empty(s, layer_of(s, l), layer_of(s, l)->tiles[y * CT_SCENE_STRIDE + x]))

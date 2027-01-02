@@ -26,6 +26,9 @@ int s3d_spell_picture(const ct_scene *s, const uint32_t *px);
    256x224): those made here are taken from it. 1: some were. */
 int s3d_spell_shapes(const ct_scene *s, uint8_t *out);
 
+/* A gate in a place's own scene, as the console cuts it out: black, or the one color col; screen px. */
+void s3d_spell_gate(float x, float y, float w, float h, int black, const float col[3]);
+
 /* This frame's pictures, before the sprites are built. */
 void s3d_spell_look(const ct_scene *s);
 /* Whether object k is made here: its sprites aren't drawn. */

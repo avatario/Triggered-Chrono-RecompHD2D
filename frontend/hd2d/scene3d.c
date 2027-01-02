@@ -960,8 +960,8 @@ static void find_runs(build_ctx *c)
                 bounds[2] = x * 16 + 16 > bounds[2] ? x * 16 + 16 : bounds[2];
                 bounds[3] = y * 16 + 16 > bounds[3] ? y * 16 + 16 : bounds[3];
             }
-            c->solid[y][x] = cl->cls == CT_CELL_SOLID || cl->cls == CT_CELL_WALLISH;
-            c->raised[y][x] = !empty && !blank_cell(s, x, y) && (c->solid[y][x] || (cl->flags & CT_CELL_OVERHEAD));
+            c->solid[y][x] = s->front != 2 && (cl->cls == CT_CELL_SOLID || cl->cls == CT_CELL_WALLISH);
+            c->raised[y][x] = s->front != 2 && !empty && !blank_cell(s, x, y) && (c->solid[y][x] || (cl->flags & CT_CELL_OVERHEAD));
         }
     /* What stands alone beside a way up, or beside its end, is that's own
        (a ladder's rails), and no wall. */
@@ -1007,6 +1007,10 @@ static void mark_runs(build_ctx *c, int hmax)
             int a = y, len = b - a + 1, h = len < hmax ? len : hmax, nsolid = 0;
             for (int r = a; r <= b; r++)
                 nsolid += c->solid[r][x];
+            int tall = 0;
+            while (tall < len && s->cells[(b - tall) * CT_SCENE_MAX_CELLS + x].flags & CT_CELL_TALL)
+                tall++;
+            h = tall > h ? tall : h;
             /* Long runs of overhead tiles over walkable ground (railings,
                edges drawn over sprites) stay on the floor: standing them
                up would make walls the original never had. */
@@ -1038,10 +1042,19 @@ static void emit_cell(build_ctx *c, int x, int y)
     if (c->empty[y][x])
         return;
     int in_run = c->run_b[y][x] >= 0, solid = c->solid[y][x];
-    place fl, up;
+    place fl, up = {0};
     floor_place(&fl, x, y);
     if (in_run)
         raised_place(c, &up, x, y);
+    /* The far edge of a top, before the foot of what stands behind: it is the
+       one's below. */
+    place cap = up;
+    int capped = s->cells[y * CT_SCENE_MAX_CELLS + x].flags & CT_CELL_CAP && y + 1 < s->map_h &&
+                 c->run_b[y + 1][x] >= 0 && c->run_b[y + 1][x] != c->run_b[y][x];
+    if (capped) {
+        int h = c->run_h[y + 1][x];
+        cap = (place){{(float)x * 16, (float)h * 16, (float)(y + h) * 16}, {1, 0, 0}, {0, 0, 1}, S3D_N_UP, S3D_RAISED};
+    }
     int floor_drawn[4] = {0};
     for (int li = 0; li < 2; li++) {
         int l = draw_layers[li];
@@ -1050,12 +1063,13 @@ static void emit_cell(build_ctx *c, int x, int y)
             uint16_t e = entry_at(L, x, y, q);
             if (tile_empty(s, L, e))
                 continue;
-            int rise = in_run && (solid || (e & 0x2000));
+            int top = !l && s->cells[y * CT_SCENE_MAX_CELLS + x].flags & CT_CELL_CAP;
+            int rise = (top && capped) || (in_run && (solid || (e & 0x2000) || top));
             /* The back layer's floor is opaque: its color 0 is the backdrop. */
             uint32_t base = !rise && li == 0 ? S3D_OPAQUE : 0;
             if (!rise)
                 floor_drawn[q] = 1;
-            emit_quarter(c, L, e, rise ? &up : &fl, q, li, base);
+            emit_quarter(c, L, e, top && capped ? &cap : rise ? &up : &fl, q, li, base);
         }
     }
     /* Ground under raised tiles that no box covers: the ground north of the
@@ -1174,7 +1188,8 @@ static void emit_sides(build_ctx *c)
             int src = east ? x : x + 1, lo = (east ? h2 : h1) / 16, hi = (east ? h1 : h2) / 16;
             int b = box_b[z][src];
             float X = (float)(x + 1) * 16;
-            if (bare_edge(s, src, z - hi, east))
+            if (bare_edge(s, src, z - hi, east) ||
+                (z >= hi && z - hi < s->map_h && s->cells[(z - hi) * CT_SCENE_MAX_CELLS + src].flags & CT_CELL_CAP))
                 continue;
             int px = 0, run = -1, run_b = 0;
             for (int k = 0; k < hi && b - k >= 0; k++)
@@ -1458,6 +1473,13 @@ static void find_masses(const build_ctx *c)
         }
 }
 
+static uint8_t rooted[2][CT_SCENE_STRIDE][CT_SCENE_STRIDE];   /* CT_SHAPE_ROOTED */
+static uint8_t treetop[2][CT_SCENE_STRIDE][CT_SCENE_STRIDE];    /* CT_SHAPE_CROWN */
+/* Whether the cut-out at (x, y) goes on in the one at (u, y + 1). */
+static int grows(int l, int m, int x, int y, int u)
+{
+    return !treetop[l][y][x] || rooted[m][y + 1][u];
+}
 static void place_shapes(build_ctx *c)
 {
     find_masses(c);
@@ -1465,6 +1487,8 @@ static void place_shapes(build_ctx *c)
     memset(posts, 0, sizeof posts);
     memset(leaves, 0, sizeof leaves);
     memset(barky, 0, sizeof barky);
+    memset(rooted, 0, sizeof rooted);
+    memset(treetop, 0, sizeof treetop);
     memset(rails, 0, sizeof rails);
     for (int x = 0; x < 2 * c->s->map_w; x++) {
         int own[2] = {0, 0}, cap = 0, deck[2] = {0, 0};   /* deck: 1 on a flat top, 2 on what stands at its back */
@@ -1490,6 +1514,10 @@ static void place_shapes(build_ctx *c)
             for (int l = 0; l < 2; l++) {
                 int empty = 0;
                 k[l] = shape_at(c, l, x, y, &empty);
+                if (k[l] == CT_SHAPE_ROOTED)
+                    k[l] = CT_SHAPE_CUTOUT, rooted[l][y][x] = !empty;
+                if (k[l] == CT_SHAPE_CROWN)
+                    k[l] = CT_SHAPE_CUTOUT, treetop[l][y][x] = !empty;
                 if (k[l] == CT_SHAPE_MASS || k[l] == CT_SHAPE_RIM)
                     k[l] = !l && (solid_dark[y][x] || k[l] == CT_SHAPE_RIM) ? CT_SHAPE_TOP : CT_SHAPE_FLOOR;
                 /* What ground on the front layer hides whole does not stand up out of it. */
@@ -1600,9 +1628,9 @@ static void place_shapes(build_ctx *c)
                 }
                 if (k[l] == CT_SHAPE_DECAL)
                     *p = on && !(l == 1 && leaves[0][y][x]) ? *o : (spot){'_', 0, 0, 0};   /* (not up on the leaves before it) */
-                else if (below[l] == CT_SHAPE_CUTOUT)
+                else if (below[l] == CT_SHAPE_CUTOUT && grows(l, l, x, y, x))
                     *p = (spot){'f', 1, (int16_t)(spots[l][y + 1][x].h + 8), spots[l][y + 1][x].z};
-                else if (below[!l] == CT_SHAPE_CUTOUT && k[!l] != CT_SHAPE_CUTOUT)   /* (drawn on both layers) */
+                else if (below[!l] == CT_SHAPE_CUTOUT && k[!l] != CT_SHAPE_CUTOUT && grows(l, !l, x, y, x))   /* (drawn on both layers) */
                     *p = (spot){'f', 1, (int16_t)(spots[!l][y + 1][x].h + 8), spots[!l][y + 1][x].z};
                 else if (on && o->kind == 'f')
                     *p = (spot){'f', 1, o->h, (int16_t)(o->z + 1)};
@@ -1631,10 +1659,11 @@ static void place_shapes(build_ctx *c)
             for (int l = 0; l < 2; l++)
                 for (int y = H - 1; y >= 0; y--) {
                     int up = 0, top = y;
-                    for (; top >= 0 && spots[l][top][x].loose == 2; top--) {
+                    for (; top >= 0 && spots[l][top][x].loose == 2 && (top == y || grows(l, l, x, top, x)); top--) {
                         const spot *a = &spots[l][top][x];
                         for (int k = -1; k <= 1; k++) {   /* (or corner to corner) */
-                            if (top + k < 0 || top + k >= H || spots[l][top + k][n].loose != 2)
+                            if (top + k < 0 || top + k >= H || spots[l][top + k][n].loose != 2 ||
+                                (k > 0 && !grows(l, l, x, top, n)) || (k < 0 && !grows(l, l, n, top - 1, x)))
                                 continue;
                             int d = spots[l][top + k][n].h + 8 * k - a->h;
                             up = d > up ? d : up;
@@ -1644,8 +1673,8 @@ static void place_shapes(build_ctx *c)
                         spots[l][r][x].h = (int16_t)(spots[l][r][x].h + up);
                         spots[l][r][x].z = (int16_t)(spots[l][r][x].z + up);
                     }
-                    if (top < y)
-                        y = top;
+                    if (top < y)   /* (the next one may begin right above) */
+                        y = top >= 0 && spots[l][top][x].loose == 2 ? top + 1 : top;
                 }
         }
 }
@@ -1944,6 +1973,53 @@ static void emit_patch(build_ctx *c, int l, int x, int y, float c4[4][3], float 
         float u = px + (float)(k & 1) * d, v = py + (float)(k >> 1) * d;
         q[k].u = e & 0x4000 ? 8 - u : u;
         q[k].v = e & 0x8000 ? 8 - v : v;
+    }
+}
+
+/* A trunk and the snow it stands in, one picture: the snow on the ground, and
+   the brown of it upright, some px thick. */
+static void emit_rooted(build_ctx *c, int l, int x, int y, const spot *p)
+{
+    static const float X[3] = {1, 0, 0}, Z[3] = {0, 0, 1};
+    const ct_scene *s = c->s;
+    const ct_scene_layer *L = layer_of(s, l);
+    uint16_t e = L->tiles[y * CT_SCENE_STRIDE + x];
+    uint32_t a = tile_addr(L, e);
+    float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
+    emit_tile(c, l, x, y, o, X, Z, S3D_N_UP, 0);
+    for (int v = 0; v < 8; v++) {
+        int from = -1;
+        uint32_t r = (uint32_t)(e & 0x8000 ? 7 - v : v);
+        unsigned lo = s->vram[(a + r) & S3D_ADDR_MASK], hi = s->vram[(a + 8 + r) & S3D_ADDR_MASK];
+        for (int u = 0; u <= 8; u++) {
+            int bark = 0;
+            if (u < 8) {
+                int b = e & 0x4000 ? u : 7 - u, i = (lo >> b & 1) | (lo >> (b + 8) & 1) << 1 | (hi >> b & 1) << 2 | (hi >> (b + 8) & 1) << 3;
+                uint16_t k = s->cgram[(e >> 10 & 7) * 16 + i];
+                bark = i && ((k & 31) >= (k >> 10 & 31) + 3 || (k & 31) < 9);
+            }
+            if (bark && from < 0)
+                from = u;
+            if (bark || from < 0)
+                continue;
+            for (int d = 0; d < 5; d++) {
+                float c4[4][3];
+                for (int q = 0; q < 4; q++) {
+                    c4[q][0] = o[0] + (float)(q & 1 ? u : from);
+                    c4[q][1] = (float)(p->h + 8 - v - (q >> 1));
+                    c4[q][2] = (float)p->z - (float)d;
+                }
+                if (!s3d_emit_corners(c->m, c4, pack(L, e, S3D_N_SOUTH, S3D_RAISED | (l ? S3D_BACK : 0)), 0, 0)) {
+                    s3d_vertex *w = &c->m->v[c->m->nv - 4];
+                    for (int q = 0; q < 4; q++) {
+                        float uu = (float)(q & 1 ? u : from), vv = (float)(v + (q >> 1));
+                        w[q].u = e & 0x4000 ? 8 - uu : uu;
+                        w[q].v = e & 0x8000 ? 8 - vv : vv;
+                    }
+                }
+            }
+            from = -1;
+        }
     }
 }
 
@@ -3353,6 +3429,10 @@ static void build_shaped(build_ctx *c)
                         emit_tile(c, l, x, y, o, X, DOWN, !k ? S3D_N_SOUTH : k < thick ? S3D_N_UP : S3D_N_NORTH, S3D_RAISED | S3D_ALONE);
                     }
                     unlike(c->m, v0, p);
+                    continue;
+                }
+                if (p->kind == 'f' && rooted[l][y][x]) {
+                    emit_rooted(c, l, x, y, p);
                     continue;
                 }
                 if (p->kind == 'f') {

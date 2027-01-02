@@ -2337,6 +2337,34 @@ static void math_show(const ct_scene *sc)
     math_on = 1;
 }
 
+/* A gate opens in a place's own scene: inside a window's edges the console
+   shows nothing of the place, all black or all one color. */
+static void gate_update(const ct_scene *sc)
+{
+    enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
+    for (int black = 1; black >= 0; black--) {
+        int n = 0, x0 = W, x1 = -1, y0 = H, y1 = -1;
+        float c[3] = {0};
+        for (int y = 0; y < H; y += 2)
+            for (int x = 0; x < W; x += 2) {
+                const sched_prov_px *q = &math_px[y * W + x];
+                const uint8_t *b = &math_shown[(y * W + x) * 4];
+                if (black ? (q->layer & 7) != 5 || b[0] + b[1] + b[2] > 2
+                          : !q->flags || q->flags & SCHED_PROV_OBJ || (q->layer & 7) > 1 || b[2] < 90 || b[0] < 90 || b[1] > 40)
+                    continue;
+                n++, x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1, y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+                for (int k = 0; k < 3; k++)
+                    c[k] += (float)b[2 - k] / 255.0f;
+            }
+        int w = x1 - x0 + 2, h = y1 - y0 + 2;
+        if (n < 12 || w > 220 || h > 190 || (black && 4 * n < w * h / 2))
+            continue;
+        for (int k = 0; k < 3; k++)
+            c[k] /= (float)n;
+        s3d_spell_gate(0.5f * (float)(x0 + x1 + 2), black ? 0.5f * (float)(y0 + y1 + 2) : (float)y1 + 2, (float)w, (float)h, black, c);
+    }
+}
+
 static void math_update(const ct_scene *sc)
 {
     enum { W = SCHED_WIDTH, H = SCHED_HEIGHT };
@@ -2356,6 +2384,8 @@ static void math_update(const ct_scene *sc)
     /* (Out of a fight: a light laid over part of the place, one color inside
        a window's edges.) */
     int beam = !sc->battle;
+    if (beam && sc->spell && sc->brightness > 3 && g.s3.fx > 0)
+        gate_update(sc);
     static float usual[3];
     static int map = -1;
     if (beam && math_st && !(math_st->math_enabled & 3) && sc->brightness > 3 && map != (int)sc->map_id)
@@ -2726,7 +2756,7 @@ static void rooms_update(const ct_scene *sc, int fresh)
     if (fresh) {
         static uint32_t map;
         int was = n_rooms;
-        n_rooms = sc->mode == CT_SCENE_FIELD && g.s3.rooms > 0 && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)
+        n_rooms = sc->mode == CT_SCENE_FIELD && sc->front != 2 && g.s3.rooms > 0 && !(g.s3.look[0] != 0 || g.s3.look[1] != 0)
                       ? s3d_rooms(sc, room_of) : 0;
         fresh = map != sc->map_id || was != n_rooms;   /* (a door opening is no new place) */
         map = sc->map_id;
@@ -3860,6 +3890,7 @@ static float copies[9][2];
    doesn't): there the map is drawn again, mirrored. */
 static int beyond[2] = {-1, -1};
 static int halves[3];   /* (module.h; and how wide the map is) */
+static int once_to;     /* the rows above this aren't repeated at the sides */
 static int again[2][2];   /* past its top and its foot: the map again, so many px up (0: nothing); the edge's row */
 
 static void s3d_draw(int raised_only, int prog)
@@ -3882,7 +3913,9 @@ static void s3d_draw(int raised_only, int prog)
         if (beyond[k] < 0 || g.s3.map_ni <= 0)
             continue;
         p_glUniform2f(U(prog, "uMirror"), 1.0f, 2.0f * (float)beyond[k]);
+        p_glUniform3f(U(prog, "uHalves"), once_to ? 1e5f : 0.0f, (float)once_to, 0.0f);
         p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
+        p_glUniform3f(U(prog, "uHalves"), 0.0f, 0.0f, 0.0f);
         p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
     }
     for (int k = 0; k < 2 && prog == P3_SCENE && !raised_only && g.s3.map_ni > 0 && halves[0]; k++) {
@@ -3987,6 +4020,7 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     p_glUniform4f(U(P, "uFire"), fire[0], fire[1], fire[2], fire[3]);
     p_glUniform1f(U(P, "uStage"), sc->front == 1 ? 1.0f : 0.0f);
     p_glUniform2f(U(P, "uSides"), (float)beyond[0], (float)beyond[1]);
+    once_to = world ? 0 : sc->once_to;
     p_glUniform1f(U(P, "uSolo"), sc->front_once ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uLava"), sc->lava ? clampf(a * g.s3.lava, 0, 1) : 0.0f);
     p_glUniform1i(U(P, "uWins"), n);
@@ -4574,6 +4608,8 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     float ao_base = user_ao >= 0.0f ? user_ao : s->ao3d, ao_amt = ao_base * a;
     if (g.float_type != GL_HALF_FLOAT)   /* its depths need half floats */
         ao_base = ao_amt = 0.0f;
+    if (sc->mode == CT_SCENE_FIELD && sc->front == 2)   /* (a painting: it has no corners) */
+        ao_amt = 0.0f;
     int div = user_ao_div ? user_ao_div : s->ao_div > 0 ? s->ao_div : 2;
     int aw = ao_base > 0.0f ? rw / div : 0, ah = ao_base > 0.0f ? rh / div : 0;
     if (s3d_resize(rw, rh, pw, ph, aw, ah))
@@ -4820,7 +4856,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
             float raise = steady_nudge(need_up, fresh > 0);
             fresh -= fresh > 0;
             if (sc->front == 2)
-                off[0] = 0, off[1] = (float)sc->camera_y + 109.0f - want[1];
+                off[0] = 0, off[1] = (float)sc->camera_y + (sc->once_to ? 115.0f : 109.0f) - want[1];
             map = sc->map_id, cam[0] = sc->camera_x, cam[1] = sc->camera_y;
             at[0] = want[0] + off[0];
             at[2] = want[1] + off[1] - (sc->front == 2 ? 0 : raise);

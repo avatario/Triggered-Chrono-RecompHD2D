@@ -580,6 +580,16 @@ static void live_step(const ct_scene *s, const s3d_view *v, float stretch, live_
         throw_(about, 7, 8 * rnd(), 0.6f + 0.5f * rnd(), 0.3f + 0.3f * rnd(), way, -40);
 }
 
+void s3d_spell_gate(float x, float y, float w, float h, int black, const float col[3])
+{
+    shape_ *q = &shapes[black ? 0 : 1];
+    if (!q->what)
+        *q = (shape_){.x = x, .y = y, .w = 0.3f * w, .h = 0.3f * h, .seed = rnd()};
+    q->seed = black ? -1 : q->seed;
+    q->what = black ? DOME : BEAM, q->of = black ? CT_SPELL_DARK : CT_SPELL_MEND, q->black = black, q->gone = 0;
+    q->x += 0.3f * (x - q->x), q->y += 0.3f * (y - q->y), q->w += 0.3f * (w - q->w), q->h += 0.3f * (h - q->h);
+    memcpy(q->col, col, sizeof q->col);
+}
 static void shape_step(const ct_scene *s, shape_ *q)
 {
     const float dt = 1.0f / 60;
@@ -728,7 +738,11 @@ void s3d_spell_step(const ct_scene *s, const s3d_view *v, float stretch)
     } else if ((rest += dt) > 0.5f)     /* (what it has left fades on its own) */
         of_ = 0, by_ = -1;
     if (!s->battle)
-        memset(live, 0, sizeof live), memset(shapes, 0, sizeof shapes);
+        memset(live, 0, sizeof live);
+    if (!s->battle && !s->spell)
+        memset(shapes, 0, sizeof shapes);
+    for (int k = 0; k < MAX_SHAPES && !s->battle; k++)   /* (gates: s3d_spell_gate) */
+        shapes[k].gone += shapes[k].what ? dt : 0;
     for (int k = 0; k < MAX_LIVE; k++)
         if (live[k].what)
             live[k].gone += dt, live[k].age += dt;

@@ -294,6 +294,33 @@ static int over_shaft(const uint8_t *w, int tileset, unsigned x, unsigned y)
     return 0;
 }
 
+/* The hall of the queen ($14B-$14E, two pictures side by side): its throne is
+   drawn on both layers, a sky outside its windows and far below its floor.
+   What a cell shows there: nothing (-1), or the metatile of layer l. */
+static int queens_hall(const uint8_t *w, int l, unsigned x, unsigned y, int *below)
+{
+    int m = (int)metatile_at(w, l, x, y), back = (int)metatile_at(w, 1, x, y);
+    int throne = y >= 4 && y <= 5 && ((back & 0x1EF) >= 0x1C1 && (back & 0x1EF) <= 0x1C4);
+    *below = l && y >= 11 && ((m >= 0x11F && m < 0x190) || !m);
+    if (y >= 18 || (l && y < 10 && ((x + 1) & 15) <= 1))   /* (pieces kept for later; what the corner pillars hide) */
+        return -1;
+    return throne ? (l ? -1 : back) : m;
+}
+
+/* The statues of the palace under the sea, five cells from foot to head (1),
+   and the ring on top (2; its far edge: 3). */
+static int statue(const uint8_t *w, int tileset, unsigned x, unsigned y)
+{
+    for (int l = 0; l < 2 && tileset == 0x19; l++) {
+        unsigned m = metatile_at(w, l, x, y), row = m >> 4, col = m & 15;
+        if (row >= 2 && row <= 6 && ((col >= 7 && col <= 10) || (row >= 3 && row <= 5 && col >= 2 && col <= 5)))
+            return 1;
+        if (row <= 1 && ((col >= 2 && col <= 5) || (col >= 7 && col <= 10)))
+            return row ? 2 : 3;
+    }
+    return 0;
+}
+
 static void build(const uint8_t *w, unsigned mw, unsigned mh)
 {
     memset(tiles, 0, sizeof tiles);
@@ -315,8 +342,11 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                 else
                     base = META3 + w[g + 0x80] * 8;
                 uint16_t *t = &tiles[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
+                int under = 0, hall = l < 2 && tileset == 0x11 ? queens_hall(w, l, x, y, &under) : 0;
+                if (hall)   /* (metatile 0 is empty) */
+                    base = META12 + (hall > 0 ? (unsigned)hall * 8 : 0);
                 if (l < 2 && have_shapes) {
-                    unsigned m = metatile_at(w, l, x, y);
+                    unsigned m = hall > 0 ? (unsigned)hall : metatile_at(w, l, x, y);
                     const char *r = ct_shapes_of(tileset, (int)(m >> 4)) + 2 * (m & 15);
                     char *sh = &shapes[l][(2 * y) * CT_SCENE_STRIDE + 2 * x];
                     sh[0] = sh[1] = r[0];
@@ -336,6 +366,8 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                     if (!l && ((m == 0x1D5 && (tileset == 0x02 || tileset == 0x05)) || (m == 0x1EC && tileset == 0x04)) &&
                         (!y || metatile_at(w, 0, x, y - 1) != m - 0x10))
                         sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_CUTOUT;
+                    if (under)
+                        sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = CT_SHAPE_BELOW;
                     if (over_shaft(w, tileset, x, y))   /* (the deck itself is level) */
                         sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = l ? CT_SHAPE_BELOW : CT_SHAPE_FLOOR;
                 }
@@ -356,7 +388,8 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
             c->cls = hot == 4 ? CT_CELL_FLAT : cell_class(cls);
             c->raw = (uint8_t)cls;
             c->plane = b & 3;
-            c->flags = (over ? CT_CELL_OVERHEAD : 0) | (goo > 1 ? CT_CELL_BUBBLES : 0) |
+            int st = statue(w, tileset, x, y);
+            c->flags = (over || st > 1 ? CT_CELL_OVERHEAD : 0) | (st == 1 ? CT_CELL_TALL : st == 3 ? CT_CELL_CAP : 0) | (goo > 1 ? CT_CELL_BUBBLES : 0) |
                        ((a & 0x10) || w[PROPS + 0x80 + y * 256 + x] != 0x80 ? CT_CELL_EVENT : 0);
         }
     /* The chief's tent: its pole is lit at the foot alone, and black above,
@@ -1572,6 +1605,9 @@ int ct_game_scene(ct_scene *out)
     memset(out->back_disc, 0, sizeof out->back_disc);
     if (out->front == 2)   /* (all of a picture is seen, wherever its limits are) */
         memset(out->area, 0, sizeof out->area);
+    if (out->map_id == 0x1A7 || out->map_id == 0x1CB || out->map_id == 0x1D3)   /* (spare parts are kept beside it) */
+        out->area[2] = 256, out->area[3] = (int16_t)(16 * mh);
+    out->once_to = out->map_id == 0x6B ? 44 : 0;
     out->front_once = out->map_id == 0x1A7 && out->camera_y < 128;   /* (the machine that hangs there) */
     if (out->front_once) {   /* (what comes next lies below it on the map) */
         static uint16_t top[CT_SCENE_STRIDE * CT_SCENE_STRIDE];
@@ -1643,6 +1679,11 @@ int ct_game_scene(ct_scene *out)
         out->overlay_x = whole ? out->camera_x : (int32_t)u16at(w, BG3_HOFS);
         out->overlay_y = whole ? out->camera_y : (int32_t)u16at(w, BG3_VOFS);
     }
+    /* The spawn comes through a gate that the console cuts out of its picture. */
+    if (!out->battle)
+        out->spell = out->map_id == 0x60 || (out->map_id >= 0x4C && out->map_id <= 0x4E) ? CT_SPELL_DARK : 0;
+    if (out->map_id == 0x6B)   /* (a band that the console doesn't show) */
+        out->overlay_w = out->overlay_h = out->layer[2].present = 0;
     /* The barrier in the wood is drawn on it, a pyramid seen from before. */
     memset(out->prism, 0, sizeof out->prism);
     if (out->map_id == 0x2A && out->overlay_w && out->layer[2].present && (out->layer[2].tiles[12 * CT_SCENE_STRIDE + 15] & 0x3FF) == 0x47) {

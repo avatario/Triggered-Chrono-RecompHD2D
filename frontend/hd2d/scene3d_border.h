@@ -349,9 +349,14 @@ static void emit_foot(build_ctx *c)
                         c->m->v[c->m->nv - 4 + j].side = 2, c->m->v[c->m->nv - 4 + j].up = 8;
                 continue;
             }
+            int as = from;   /* (no foot of a tree without the tree: the snow beside it) */
+            for (int k = 1; (rooted[0][y][as] || rooted[1][y][as]) && k < 24; k++) {
+                int u = k & 1 ? from + (k + 1) / 2 : from - k / 2;
+                as = u >= 0 && u < W && ter_art[y][u] == A_GROUND ? u : as;
+            }
             for (int l = 1; l >= 0; l--)
-                if (layer_of(s, l) && coverage(s, l, from, y))
-                    leaves[l][y][from] == 1 ? leafy_quad(c, l, from, y, p, n) : wood_quad(c, l, from, y, p, n);
+                if (layer_of(s, l) && coverage(s, l, as, y))
+                    leaves[l][y][as] == 1 ? leafy_quad(c, l, as, y, p, n) : wood_quad(c, l, as, y, p, n);
         }
     }
 }
