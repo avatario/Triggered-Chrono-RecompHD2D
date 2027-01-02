@@ -404,7 +404,9 @@ typedef struct {
     uint8_t back_still;           /* (the frontend) it has never moved here: no repeating pattern */
     uint8_t lifeless;             /* in flight, in space or out of the world: nothing lives or grows there, no weather comes */
     uint8_t cabin;                /* a craft from above, open: who is aboard lies under its hull, seen through the hole in it */
+    int16_t view_to;         /* lava: what stands below this row belongs to the next view (0: none) */
     uint8_t once_to;              /* down to which row (px) the whole picture isn't repeated at its sides (one moon); 0: it all is */
+    int16_t once[4];              /* what the front layer has in here (px: left, top, right, bottom) is there once, not at the repeated sides too */
     uint8_t front_once;           /* its front layer is a thing before the rest: not repeated where that goes on at the sides */
     int16_t prism[5];             /* CT_SCENE_FIELD: a hollow pyramid of light stands there: its base's
                                      left, back, right, front, px on the map, its height (0: none) */

@@ -1271,7 +1271,8 @@ static void loose_front(const uint8_t *w, ct_scene *out)
     for (int k = 0; k < 4; k++)
         d[k] = (int16_t)(now[k] - was[k]), was[k] = now[k];
     out->front_loose = 0;
-    if (map != out->map_id || abs(d[0]) > 24 || abs(d[1]) > 24 || abs(d[2]) > 24 || abs(d[3]) > 24) {
+    /* (in the dark a place is being set up: the scroll of the one before goes back to 0) */
+    if (map != out->map_id || !out->brightness || abs(d[0]) > 24 || abs(d[1]) > 24 || abs(d[2]) > 24 || abs(d[3]) > 24) {
         never = map == out->map_id ? never : 0;
         runs = map == out->map_id ? runs : 0;
         map = out->map_id;
@@ -1506,7 +1507,7 @@ int ct_game_scene(ct_scene *out)
             out->vapor = CT_VAPOR_NONE;
     }
     out->vista = ts == 0x1E ? &night_castle : NULL;
-    out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || out->map_id == 0xB6 || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
+    out->front = ts == 0x1C ? 1 : out->map_id == 0x1AD || out->map_id == 0xB6 || out->map_id == 0x4B || ts == 0x17 || ts == 0x1D || ts == 0x2E || ts == 0x30 || ts == 0x35 || ts == 0x25 ? 2 : 0;
     lights_of(out);
     wear_of(out);
     out->rocky = ts == 0x0C ? 255 : ts == 0x13 ? 190 : ts == 0x14 ? 150 : ts == 0x0F ? 170 : 0;
@@ -1548,6 +1549,7 @@ int ct_game_scene(ct_scene *out)
     out->n_lamps = (uint16_t)n_lamps;
     out->lamp = lamps;
     out->lava = ts == 0x29;
+    out->view_to = out->map_id == 0x12A && out->camera_y < 80 ? 256 : 0;   /* (views of the castle, one below the other) */
     const uint8_t *ar = w + AREA;
     memset(out->area, 0, sizeof out->area);
     if (ar[1] >= ar[0] + 15 && ar[3] >= ar[2] + 11 && ar[0] < mw && ar[2] < mh) {
@@ -1608,6 +1610,8 @@ int ct_game_scene(ct_scene *out)
     if (out->map_id == 0x1A7 || out->map_id == 0x1CB || out->map_id == 0x1D3)   /* (spare parts are kept beside it) */
         out->area[2] = 256, out->area[3] = (int16_t)(16 * mh);
     out->once_to = out->map_id == 0x6B ? 44 : 0;
+    static const int16_t bike[4] = {864, 112, 960, 160}, none[4];
+    memcpy(out->once, out->map_id == 0xE1 ? bike : none, sizeof out->once);   /* (one machine is parked there) */
     out->front_once = out->map_id == 0x1A7 && out->camera_y < 128;   /* (the machine that hangs there) */
     if (out->front_once) {   /* (what comes next lies below it on the map) */
         static uint16_t top[CT_SCENE_STRIDE * CT_SCENE_STRIDE];

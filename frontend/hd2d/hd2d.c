@@ -3750,7 +3750,10 @@ static void s3d_update(const ct_scene *sc)
 
     uint32_t eh = s3d_empty_hash(sc);
     int fresh = 0;
-    if (!g.s3.have_map || sc->map_generation != g.s3.map_gen || eh != g.s3.empty_hash ||
+    /* A layer may be off while a place fades in: once it's there the map is made again with it. */
+    static unsigned made_of;
+    unsigned layers_on = (sc->layer[0].present ? 1u : 0u) | (sc->layer[1].present ? 2u : 0u);
+    if (!g.s3.have_map || (layers_on & ~made_of) || sc->map_generation != g.s3.map_gen || eh != g.s3.empty_hash ||
         sc->mode != g.s3.map_mode || g.model_built != g.model_gen) {
         /* port: asset packs' models: their cell hook first, then (below,
            once the map's heights are known) their triangles */
@@ -3801,6 +3804,7 @@ static void s3d_update(const ct_scene *sc)
         }
         g.s3.map_ni_floor = g.s3.map.ni_floor;
         g.s3.map_gen = sc->map_generation;
+        made_of = layers_on;
         fresh = 1;
         g.s3.map_mode = sc->mode;
         g.s3.empty_hash = eh;
@@ -3890,6 +3894,7 @@ static float copies[9][2];
    doesn't): there the map is drawn again, mirrored. */
 static int beyond[2] = {-1, -1};
 static int halves[3];   /* (module.h; and how wide the map is) */
+static float once_in[4];   /* ct_scene.once */
 static int once_to;     /* the rows above this aren't repeated at the sides */
 static int again[2][2];   /* past its top and its foot: the map again, so many px up (0: nothing); the edge's row */
 
@@ -3914,6 +3919,7 @@ static void s3d_draw(int raised_only, int prog)
             continue;
         p_glUniform2f(U(prog, "uMirror"), 1.0f, 2.0f * (float)beyond[k]);
         p_glUniform3f(U(prog, "uHalves"), once_to ? 1e5f : 0.0f, (float)once_to, 0.0f);
+        p_glUniform4f(U(prog, "uOnce"), once_in[0], once_in[1], once_in[2], once_in[3]);
         p_glDrawElements(GL_TRIANGLES, g.s3.map_ni, GL_UNSIGNED_INT, NULL);
         p_glUniform3f(U(prog, "uHalves"), 0.0f, 0.0f, 0.0f);
         p_glUniform2f(U(prog, "uMirror"), 0.0f, 0.0f);
@@ -4014,13 +4020,15 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
                   (float)(g.frame % 360000u) / 60.0f, !world && no_water ? 0.0f : a * g.s3.water, a * g.s3.lava);
     /* (molten ground goes on past a place's edges: emit_beyond) */
     int shut = !world && !sc->vista && !sc->lava && sc->area[2] > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0;
-    p_glUniform4f(U(P, "uArea"), sc->area[0], sc->area[1], shut ? sc->area[2] : 0.0f, place_ends > 0 && place_ends < sc->area[3] ? place_ends : sc->area[3]);
+    p_glUniform4f(U(P, "uArea"), sc->area[0], sc->area[1], shut ? sc->area[2] : !world && sc->lava && sc->view_to > 0 && g.s3.look[0] == 0 && g.s3.look[1] == 0 ? -1.0f : 0.0f, sc->lava && sc->view_to > 0 ? sc->view_to : place_ends > 0 && place_ends < sc->area[3] ? place_ends : sc->area[3]);
     float fire[4] = {0};
     fire[3] = world && g.s3.fx > 0 ? s3d_pits_fire(fire) * g.s3.lamps : 0;
     p_glUniform4f(U(P, "uFire"), fire[0], fire[1], fire[2], fire[3]);
     p_glUniform1f(U(P, "uStage"), sc->front == 1 ? 1.0f : 0.0f);
     p_glUniform2f(U(P, "uSides"), (float)beyond[0], (float)beyond[1]);
     once_to = world ? 0 : sc->once_to;
+    for (int k = 0; k < 4; k++)
+        once_in[k] = world ? 0.0f : (float)sc->once[k];
     p_glUniform1f(U(P, "uSolo"), sc->front_once ? 1.0f : 0.0f);
     p_glUniform1f(U(P, "uLava"), sc->lava ? clampf(a * g.s3.lava, 0, 1) : 0.0f);
     p_glUniform1i(U(P, "uWins"), n);

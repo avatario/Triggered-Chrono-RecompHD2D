@@ -3278,6 +3278,13 @@ static void emit_beyond(build_ctx *c)
         for (int x = -OUT; x < W + OUT; x++) {
             int out = x < 0 ? -1 - x : x >= W ? x - W : -1, fx = x, fy = y;
             int sky = out < 0 && y < H && sky_astray(s, x, y);
+            if (out < 0 && y < y1 && y < H && (spots[1][y][x].kind == 'f' || spots[1][y][0].kind == 'f')) {   /* (no hole at the foot of that sky) */
+                int r = under_sky(s, x, y);
+                if (r < y) {
+                    float o[3] = {8.0f * (float)x, -0.3f, 8.0f * (float)y};
+                    emit_tile(c, 1, x, r, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+                }
+            }
             if (out < 0 && !sky && (y < y1 || (y < H && (spots[0][y][x].kind || spots[1][y][x].kind))))
                 continue;
             if (sky) {
@@ -3299,7 +3306,7 @@ static void emit_beyond(build_ctx *c)
                 r--;
             if (r < fy && r >= y0 + 4) {
                 float o[3] = {8.0f * (float)x, 0, 8.0f * (float)y};
-                emit_tile(c, 1, fx, r - (fy - r - 1) % 4, o, X, Z, S3D_N_UP, S3D_OPAQUE);
+                emit_tile(c, 1, fx, under_sky(s, fx, fy), o, X, Z, S3D_N_UP, S3D_OPAQUE);
             }
             if (p->kind == 'f' && y < y1) {
                 float o[3] = {8.0f * (float)x, (float)(p->h + 8), (float)p->z};

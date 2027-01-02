@@ -440,6 +440,7 @@ float pastThem(vec3 p, vec3 to, float wide, bool obj)
 // meets the floor and how wide; how strong, its beat, 1: through a grate, 1: a lamp's.
 #if !defined(WORLD_MAP) && !defined(MODEL)
 uniform vec3 uHalves;            // (only so near that side: map px, 0: all of it; from which row down; where the side is)
+uniform vec4 uOnce;              // the front layer in here (px) is there once
 uniform vec2 uMirror;            // on, twice the side's x: this is its picture past the side
 uniform vec2 uJoin;              // the rows past which those go on (top, foot; 0: none)
 uniform vec2 uAgain;             // (and so its picture past the top, or below 0 past the foot)
@@ -1476,6 +1477,11 @@ void main()
         discard;
 #endif
 #if !defined(WORLD_MAP) && !defined(MODEL)
+    if (uMirror.x > 0.5 && uOnce.z > 0.0 && vWorld.y > 0.03) {   // (one thing of its kind: not in the picture too)
+        vec2 o = vec2(vWorld.x, vWorld.z - vWorld.y);
+        if (all(greaterThan(o, uOnce.xy)) && all(lessThan(o, uOnce.zw)))
+            discard;
+    }
     if (uHalves.x > 0.0 && (abs(vWorld.x - uHalves.z) > uHalves.x || row < uHalves.y))
         discard;
 #endif
@@ -1498,6 +1504,9 @@ void main()
         if (open < 0.02)
             discard;
     }
+    // (molten ground goes on below the view: what stands in the next one doesn't)
+    if (uArea.z < 0.0 && ((vTile >> 20u) & 7u) != 5u && !outside && vWorld.y > 1.0 && vWorld.z - vWorld.y > uArea.w + 0.1)
+        discard;
     // Another place may lie right beside this one on its map: not there.
     if (uArea.z > 0.0 && ((vTile >> 20u) & 7u) != 5u) {
         vec2 q = vec2(vWorld.x, vWorld.z - vWorld.y);
