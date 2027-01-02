@@ -1002,7 +1002,8 @@ vec4 belowAt(vec3 p)
         c = mix(c, s * (0.62 * (1.0 - uRoom.x) * uTint + 1.1 * lamps * uRoom.z), gone);
     }
     vec2 in2 = min(vec2(p.x, p.z - p.y), uMapSize - vec2(p.x, p.z - p.y));
-    return vec4(c, max(smoothstep(0.02, 0.5, by.y), in_rock ? 1.0 : 0.72) * smoothstep(0.0, 46.0, min(in2.x, in2.y)));
+    float top_ = p.z - p.y - (uArea.z > 0.0 ? uArea.y : 0.0);   // (it ends in the dark there, not in a line)
+    return vec4(c, max(smoothstep(0.02, 0.5, by.y), in_rock ? 1.0 : 0.72) * smoothstep(0.0, 46.0, min(in2.x, in2.y)) * (in_rock || hit > 0.0 ? 1.0 : smoothstep(2.0, 130.0, top_)));
 }
 // Of a room's floor, and not of the dark rock about it?
 bool indoors()
