@@ -212,7 +212,7 @@ void main()
     if (ni == 7u || flat_)
         discard;
 #elif !defined(MODEL)
-    if (((vTile >> 20u) & 7u) == 7u && (vTile & (1u << 19)) != 0u)   // an effect
+    if ((((vTile >> 20u) & 7u) == 7u || (vTile & (1u << 28)) != 0u) && (vTile & (1u << 19)) != 0u)   // an effect, or what gives light
         discard;
     if ((vTile & (1u << 19)) == 0u && vWorld.y > uTallest)   // (what is painted behind a place keeps no low sun from it)
         discard;

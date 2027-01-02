@@ -153,6 +153,88 @@ static void emit_links(s3d_mesh *m, const hung_px ink[2], float X, float Z, floa
     }
 }
 
+/* A round or even-sided thing: each row of its picture turned about its middle,
+   the picture laid on from the front. lid: its top is seen, an ellipse. */
+static int emit_spun(s3d_mesh *m, int form, float X, float Z, float base, float stretch, float near_)
+{
+    int a[HUNG_H], b[HUNG_H], top = -1, low = -1, lid = form == CT_FORM_BARREL;
+    float half[HUNG_H + 1] = {0}, sum = 0, all = 0, widest = 1;
+    for (int v = 0; v < HUNG_H; v++) {
+        a[v] = HUNG_W, b[v] = -1;
+        for (int u = 0; u < HUNG_W; u++)
+            if (hung[v][u].on)
+                a[v] = u < a[v] ? u : a[v], b[v] = u;
+        if (b[v] < 0)
+            continue;
+        float w = (float)(b[v] - a[v] + 1);
+        low = v, top = top < 0 ? v : top, sum += w * 0.5f * (float)(a[v] + b[v] + 1), all += w;
+        widest = w > widest ? w : widest;
+    }
+    if (top < 0 || low - top < 3)
+        return 0;
+    for (int v = top + 1; v <= low; v++)
+        if (b[v] < 0)
+            a[v] = a[v - 1], b[v] = b[v - 1];
+    float mid = roundf(2 * sum / all) / 2;
+    for (int v = top; v <= low; v++)
+        half[v] = 0.5f * (float)(b[v] - a[v] + 1);
+    int rim = top;
+    while (lid && rim < low - 1 && rim - top < 6 && half[rim + 1] > half[rim] + 0.4f)
+        rim++;
+    float q = lid ? fminf(fmaxf((float)(rim - top) / half[rim], 0.16f), 0.5f) : 0;
+    /* (four sides: seen with a corner of its foot in front, which is its picture's lowest point) */
+    int wide = top;
+    for (int v = top; v <= low && form == CT_FORM_SPIRE; v++)
+        wide = half[v] > half[wide] ? v : wide;
+    if (form == CT_FORM_SPIRE)
+        lid = 1, q = (float)(low - wide) / half[wide];
+    int foot = form == CT_FORM_SPIRE ? wide + 1 : lid ? low - (int)lroundf(q * half[low - 2]) : low + 1, N = form == CT_FORM_GEM ? 6 : form == CT_FORM_SPIRE ? 4 : 24, fine = N < 24 ? (int)widest : 1;
+    half[low + 1] = half[low];
+    float off = X + mid - HUNG_W / 2, ground = base + (float)(HUNG_FOOT - (lid ? low + 1 : 0)) * stretch * (float)lid;
+    for (int r = rim; r < foot; r++) {
+        float R1 = form == CT_FORM_BARREL || r > top ? half[r] : 0, R0 = r + 1 < foot ? half[r + 1] : lid ? half[r] : 0.5f * half[r];
+        float h1 = lid ? ground + (float)(foot - r) * stretch : base + (float)(HUNG_FOOT - r) * stretch, h0 = h1 - stretch;
+        float flat = 1 / sqrtf(1 + (R0 - R1) * (R0 - R1));   /* (looks up or down where it narrows) */
+        for (int i = 0; i < N * fine; i++) {
+            float c[4][3], n[4][2], at[2][2];
+            for (int e = 0; e < 2; e++) {
+                int k = i + e;
+                float t0 = 6.28319f * (float)(k / fine) / (float)N, t1 = 6.28319f * (float)(k / fine + 1) / (float)N, f = (float)(k % fine) / (float)fine;
+                at[e][0] = sinf(t0) + (sinf(t1) - sinf(t0)) * f, at[e][1] = cosf(t0) + (cosf(t1) - cosf(t0)) * f;
+            }
+            float t = 6.28319f * ((float)(i / fine) + 0.5f) / (float)N;
+            for (int j = 0; j < 4; j++) {
+                float R = j >> 1 ? R0 : R1;
+                c[j][0] = off + R * at[j & 1][0], c[j][1] = j >> 1 ? h0 : h1, c[j][2] = Z + R * at[j & 1][1];
+                n[j][0] = flat * (fine > 1 ? sinf(t) : at[j & 1][0]), n[j][1] = flat * (fine > 1 ? cosf(t) : at[j & 1][1]);
+            }
+            float s = 0.5f * (at[0][0] + at[1][0]), d = 0.5f * (at[0][1] + at[1][1]), R = fmaxf(0.5f * (R0 + R1) - 0.5f, 0);
+            int v = r + (int)lroundf(q * R * fabsf(d)), u = (int)floorf(mid + R * s);
+            v = v > low ? low : v;
+            for (int go = 1, from = u; go < 24 && (u < 0 || u >= HUNG_W || !hung[v][u].on); go++)   /* (the next there is) */
+                u = from + (go & 1 ? go / 2 + 1 : -go / 2);
+            if (u >= 0 && u < HUNG_W && hung[v][u].on && !hung_face(m, &hung[v][u], c, n, 0, near_))
+                return 1;
+        }
+    }
+    int R = form == CT_FORM_BARREL ? (int)ceilf(half[rim]) : 0;
+    for (int j = -R; j < R; j++)
+        for (int i = -R; i < R; i++) {
+            if (hypotf((float)i + 0.5f, (float)j + 0.5f) > half[rim])
+                continue;
+            float c[4][3], n[4][2] = {{0}};
+            for (int k = 0; k < 4; k++)
+                c[k][0] = off + (float)(i + (k & 1)), c[k][1] = ground + (float)(foot - rim) * stretch, c[k][2] = Z + (float)(j + (k >> 1));
+            int v = rim + (int)lroundf(q * ((float)j + 0.5f)), u = (int)floorf(mid + (float)i + 0.5f);
+            v = v < top ? top : v;
+            for (int go = 0; go < 40 && (u < 0 || u >= HUNG_W || !hung[v][u].on); go++)
+                u += (float)u < mid ? 1 : -1;
+            if (u >= 0 && u < HUNG_W && hung[v][u].on && !hung_face(m, &hung[v][u], c, n, 0, near_))
+                return 1;
+        }
+    return 1;
+}
+
 /* Object k, if it is one of the two. The head has the chain's links with it;
    the chain's own pictures, which grow and shrink, aren't drawn then. */
 static int emit_hung(const ct_scene *s, s3d_mesh *m, int k, int foot_sy, int parts, float Z, float base, float stretch, float near_)
@@ -166,6 +248,8 @@ static int emit_hung(const ct_scene *s, s3d_mesh *m, int k, int foot_sy, int par
     int n = hung_read(s, k, foot_sy, parts), y0 = HUNG_H, y1 = 0;
     if (!n)
         return 0;
+    if (o->form >= CT_FORM_ROUND)
+        return emit_spun(m, o->form, (float)o->x, Z, base, stretch, near_);
     for (int y = 0; y < HUNG_H; y++)
         for (int x = 0; x < HUNG_W; x++)
             if (hung[y][x].on)

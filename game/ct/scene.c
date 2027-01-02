@@ -445,6 +445,21 @@ static int far_step(const uint8_t *w, unsigned i)
     return far_anim[i].step;
 }
 
+/* The things among them that can be made solid. */
+static uint8_t form_of(unsigned id)
+{
+    switch (id) {
+    case 0x5A: return CT_FORM_HEAD;
+    case 0x5B: return CT_FORM_CHAIN;
+    case 0x6E: case 0x7D: case 0xC7: case 0xB5:                         /* an iron ball, two bells, a bomb */
+    case 0x98: case 0xE0: case 0xE1: case 0xE2: case 0xE3: return CT_FORM_ROUND;   /* balloons */
+    case 0x6C: return CT_FORM_BARREL;
+    case 0x60: return CT_FORM_GEM;
+    case 0xAC: return CT_FORM_SPIRE;
+    }
+    return CT_FORM_NONE;
+}
+
 /* The effects among the NPC sprites (by id, $1101). Smoke, dust, stars that
    fall and the like stay as they are drawn. */
 static uint8_t effect_of(const uint8_t *w, unsigned i)
@@ -452,13 +467,14 @@ static uint8_t effect_of(const uint8_t *w, unsigned i)
     static const uint8_t what[256] = {
         [0x56] = CT_FX_BOLT,        /* lightning about a gate */
         [0xD4] = CT_FX_BOLT,        /* the same in white */
-        [0x8F] = CT_FX_SHINE,       /* a golden stroke from the sky */
+        [0x8F] = CT_FX_BOLT,        /* a golden stroke from the sky */
         [0x8E] = CT_FX_SHINE, [0xC2] = CT_FX_SHINE,   /* blue sparks, a glint */
         [0xA5] = CT_FX_SPARKS,      /* where a falling blade strikes */
         [0xE4] = CT_FX_SHINE, [0xE5] = CT_FX_SHINE, [0xE6] = CT_FX_SHINE,   /* stars that open into rings */
         [0x57] = CT_FX_GATE, [0x58] = CT_FX_GATE_LOW, [0x97] = CT_FX_ORB,
         [0x70] = CT_FX_SHINE, [0x71] = CT_FX_SHINE, [0x79] = CT_FX_SHINE,   /* sparkles */
         [0x7C] = CT_FX_SHINE, [0x7F] = CT_FX_SHINE, [0x88] = CT_FX_SHINE, [0x96] = CT_FX_SHINE,
+        [0x82] = CT_FX_SHINE, [0xC3] = CT_FX_SHINE, [0xAC] = CT_FX_SHINE,
         [0xAB] = CT_FX_SHINE, [0xAD] = CT_FX_SHINE, [0xE7] = CT_FX_SHINE,
         [0x72] = CT_FX_FLAME, [0x73] = CT_FX_FIRE,
         [0x74] = CT_FX_BLAST, [0x75] = CT_FX_BLAST_BIG,
@@ -1571,7 +1587,7 @@ int ct_game_scene(ct_scene *out)
         ob->y = (int32_t)(u16at(w, OBJ_Y + o) >> 4);
         ob->facing = w[OBJ_FACING + o] <= 3 ? w[OBJ_FACING + o] : 0xFF;
         ob->party = type <= 2;
-        ob->form = type != 4 ? CT_FORM_NONE : w[OBJ_TYPE + 1 + o] == 0x5A ? CT_FORM_HEAD : w[OBJ_TYPE + 1 + o] == 0x5B ? CT_FORM_CHAIN : CT_FORM_NONE;
+        ob->form = type == 4 ? form_of(w[OBJ_TYPE + 1 + o]) : CT_FORM_NONE;
         ob->eyes = type <= 3 || type == 5 || type == 6 ? eyes_of(type > 3, w[OBJ_TYPE + 1 + o]) : 0;
         ob->matter = type <= 6 ? matter_of(type <= 3 ? 0 : type == 4 ? 1 : 2, w[OBJ_TYPE + 1 + o]) : 0;
         if (w[OBJ_ACTIVE + o] & 0x80) {

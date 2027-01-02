@@ -235,7 +235,8 @@ typedef struct {
     uint32_t matter;         /* what its 16 colors are, two bits each: 0 matt, 1 metal, 2 gives light, 3 glossy */
 } ct_scene_object;
 
-enum { CT_FORM_NONE, CT_FORM_HEAD /* an axe's, hung up */, CT_FORM_CHAIN /* what it hangs on */ };
+enum { CT_FORM_NONE, CT_FORM_HEAD /* an axe's, hung up */, CT_FORM_CHAIN /* what it hangs on */,
+       CT_FORM_ROUND /* a ball, a bell */, CT_FORM_BARREL /* round, seen from above */, CT_FORM_GEM /* of six sides */, CT_FORM_SPIRE /* of four */ };
 
 /* What an effect's object shows, for a view that can do better than its
    pictures. */
