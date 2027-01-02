@@ -2953,7 +2953,7 @@ static void light_lamps(const ct_scene *sc, const float *at)
             float t = (float)(g.frame % 360000u) / 60.0f, h = (float)k * 1.7f, on = 0.01f * (float)q->amt;
             float gl = s3d_floor_at(sc, (float)q->x, (float)q->y);
             float by[3] = {(float)q->x, gl + (float)q->h, (float)q->y + gl}, rgb[3] = {(float)q->r / 255.0f, (float)q->g / 255.0f, (float)q->b / 255.0f};
-            if (q->way == CT_LIGHT_FLAME) {
+            if (q->way == CT_LIGHT_FLAME || q->way == CT_LIGHT_BARREL || q->way == CT_LIGHT_SCONCE) {
                 on *= 0.93f + 0.05f * sinf(t * 5.1f + h) + 0.035f * sinf(t * 12.7f + 2.3f * h) * sinf(t * 3.1f + h);
                 by[0] += 1.1f * sinf(t * 2.9f + h) + 0.6f * sinf(t * 7.3f + 1.9f * h);
             } else if (q->way == CT_LIGHT_PULSE) {
@@ -3509,7 +3509,9 @@ static void ground_map(const ct_scene *sc)
     const uint8_t *wet = s3d_water_map(sc);
     if (sc->lava)
         wet = lava_map(sc);
-    if (!sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
+    if (sc->sewer)
+        wet = s3d_sewer_map(sc), masonry[3] = 0;
+    if (!sc->sewer && !sc->water && !sc->lava && !sc->sky && !sc->front && !sc->vista && !sc->back_tiles && (stony(sc) >= 1 || (sc->mood == CT_MOOD_CAVE && sc->rocky))) {
         const uint8_t *under = s3d_below_map(sc, masonry);
         below_px = under, below_rows = 0;
         n_sink = under ? s3d_sinks(sink_at, sand_ink) : 0;
@@ -3777,6 +3779,16 @@ static void s3d_update(const ct_scene *sc)
             own.seed = 0.37f * (float)k, own.px = own.at[0], own.py = own.at[2] - own.at[1], own.ground = 0;
             s3d_fx_flame(&own, room_at(own.px, own.py), p.stretch);
         }
+        for (int k = 0; p.fx && g.s3.fx < 1.5f && k < sc->n_lights; k++) {   /* a barrel's, a sconce's */
+            const ct_scene_light *q = &sc->light[k];
+            int barrel = q->way == CT_LIGHT_BARREL;
+            if (!barrel && q->way != CT_LIGHT_SCONCE)
+                continue;
+            own.px = q->x, own.py = q->y, own.ground = s3d_floor_at(sc, q->x, q->y), own.seed = 0.37f * (float)k;
+            own.at[0] = q->x, own.at[1] = own.ground + (barrel ? 13.0f : 27.0f), own.at[2] = (float)q->y + own.ground;
+            own.w = barrel ? 10.0f : 6.0f, own.h = barrel ? 15.0f : 10.0f;
+            s3d_fx_flame(&own, room_at(own.px, own.py), p.stretch);
+        }
         /* its third layer (fog, light, water): its tilemap */
         g.s3.spr_ni = g.s3.spr.ni;
         fog_on = 0;
@@ -3888,6 +3900,7 @@ static void void_color(uint16_t c, float out[3])
 }
 
 #include "hd2d_sunlight.h"
+#include "subtitle.h"
 
 /* How much its floors are of hewn stone: 1 halls and dungeons, less where
    they are of metal or boards. */
@@ -3996,6 +4009,8 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
                   around ? n_rooms ? 1.0f : 0.5f : 0.0f);
     p_glUniform3f(U(P, "uTint"), (1.0f + (mood_now.tint[0] - 1.0f) * a) * (1 + 0.35f * alarm_), (1.0f + (mood_now.tint[1] - 1.0f) * a) * (1 - 0.68f * alarm_),
                   (1.0f + (mood_now.tint[2] - 1.0f) * a) * (1 - 0.72f * alarm_));
+    if (!world && sc->sewer)   /* (little light comes down here, and that is foul) */
+        p_glUniform3f(U(P, "uTint"), 1 - 0.20f * a, 1 - 0.15f * a, 1 - 0.24f * a);
     float time = (float)(g.frame % 360000u) / 60.0f;
     p_glUniform4f(U(P, "uWindow"), !world && g.s3.lamps > 0 ? (float)sc->window[0] : 0.0f, sc->window[1], sc->window[2], sc->window[3]);
     {
@@ -4076,6 +4091,18 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
             p_glUniform1i(U(P, name[k]), feet_who[k]);
         }
         p_glUniform4fv(U(P, "uUnder"), n_feet_, under[0]);
+    }
+    p_glUniform1f(U(P, "uSewer"), !world && sc->sewer ? 1.0f : 0.0f);
+    if (!world && sc->sewer) {
+        float ring[20][4], wake[5][4], spill[10][4];
+        int n_wake, n_ring = s3d_sewer_stir(ring, 20, wake, &n_wake), n_spill = s3d_sewer_spills(spill, 10);
+        p_glUniform3i(U(P, "uStir"), n_ring, n_wake, n_spill);
+        if (n_ring)
+            p_glUniform4fv(U(P, "uRing"), n_ring, ring[0]);
+        if (n_wake)
+            p_glUniform4fv(U(P, "uWake"), n_wake, wake[0]);
+        if (n_spill)
+            p_glUniform4fv(U(P, "uSpill"), n_spill, spill[0]);
     }
     p_glUniform1i(U(P, "uStands"), world ? 0 : n_who);
     if (n_who && !world) {
@@ -4370,6 +4397,8 @@ static void shadow_draw(int PS, const float lmvp[16])
     p_glDisable(GL_POLYGON_OFFSET_FILL);
 }
 
+#include "scene3d_things.h"
+
 static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int ui_z,
                       float scene_amt)
 {
@@ -4391,6 +4420,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
     if (s3d_resize(rw, rh, pw, ph, aw, ah))
         return -1;
     s3d_update(sc);
+    sewer_things(sc);
 
     /* The camera: looking at the middle of the console's view, tilted
        back from straight down, far enough off to show about its width. */
@@ -5012,7 +5042,7 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         p_glUniform3f(U(P3_AO, "uRadius"), g.s3.ao_radius, (float)n, dist);
         p_glUniform1i(U(P3_AO, "uScene"), 1);
         bind_tex(1, g.s3.t_color);
-        p_glUniform1f(U(P3_AO, "uBounce"), g.s3.bounce * a);
+        p_glUniform1f(U(P3_AO, "uBounce"), g.s3.bounce * a * (!world && sc->sewer ? 1.9f : 1.0f));
         p_glUniform1f(U(P3_AO, "uEyeY"), eye[1]);
         p_glUniform1f(U(P3_AO, "uRange"), dist * 1.6f);   /* scene3d.frag's uDepth */
         draw_to(g.s3.ao[0].fbo, g.s3.ao[0].w, g.s3.ao[0].h);
@@ -5453,6 +5483,8 @@ void hd2d_render(const uint8_t *bgrx, const uint8_t *layers, const uint8_t *behi
     }
     uint64_t tc = SDL_GetPerformanceCounter();
     const settings *s = &presets[cur_preset];
+    if (s->scene3d)
+        bgrx = subtitle(bgrx, &layers);
     /* The 3D diorama where the preset has it and the game says this is a
        map view; else the 2D path; both while crossfading. Fading out with
        no scene left (a battle starting), the last 3D frame stays. */

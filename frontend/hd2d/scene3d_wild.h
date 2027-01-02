@@ -24,7 +24,7 @@ static const struct { uint8_t a, b, top, most; float speed, size, fear, apart; u
     [V_FOX] = {C_FOX, C_FOX2, 0, 1, 30, 1, 64, 400, E(V_HARE) | E(V_RAT)},
 };
 enum { GO_ABOUT, GO_HUNT, GO_FLEE, GO_EAT, GO_GONE };
-typedef struct { float x, y, hx, hy, tx, ty, t, wait, hunger, seed, amt, step, tongue[2]; uint8_t kind, state; uint8_t person; int8_t flip; int16_t prey; } animal;
+typedef struct { float x, y, hx, hy, tx, ty, t, wait, hunger, seed, amt, step, tongue[2]; uint8_t kind, state; uint8_t person; int8_t flip, side; int16_t prey; float round_, stuck; } animal;
 #define MAX_ANIMALS 40
 static animal pack[MAX_ANIMALS];
 static int n_pack;
@@ -36,7 +36,7 @@ static int open_at(const ct_scene *s, int kind, float x, float y)
     int wet = s3d_is_water((int)x, (int)y) != 0;
     if (kind == V_DRAGONFLY)
         return wet || s3d_is_water((int)x - 20, (int)y) || s3d_is_water((int)x + 20, (int)y) || s3d_is_water((int)x, (int)y + 20) || s3d_is_water((int)x, (int)y - 20);
-    return !wet && floor_cell(s, (int)x >> 4, (int)y >> 4);
+    return !wet && floor_cell(s, (int)x >> 4, (int)y >> 4) && !solid_at(s, x, y, kind == V_ROACH || kind == V_SPIDER ? 3.0f : 6.0f);
 }
 static int bug_kind(int k) { return k == V_ROACH || k == V_SPIDER; }
 static int green_kind(int k) { return k == V_HARE || k == V_FOX || k == V_FROG; }
@@ -60,11 +60,13 @@ static void find_wild(const ct_scene *s)
         with |= E(k);
         kinds_now++;
     }
+    if (s->sewer)   /* (there, always all of them) */
+        with = s->wild & (E(V_KINDS) - 1);
     for (int kind = 0; kind < V_KINDS; kind++) {
         int had = 0;
         if (!(with & E(kind)))
             continue;
-        int start_ = (int)(rnd() * (float)cells), most = 1 + (int)(rnd() * 0.5f * (float)kinds[kind].most);
+        int start_ = (int)(rnd() * (float)cells), most = s->sewer ? kinds[kind].most + (kind == V_RAT ? 3 : 0) : 1 + (int)(rnd() * 0.5f * (float)kinds[kind].most);
         for (int i = 0; i < cells && had < most && n_pack < MAX_ANIMALS; i++) {
             int j = (int)(((uint32_t)(i + start_) * 2654435761u) % (uint32_t)cells), x = j % s->map_w, y = j / s->map_w;
             float px = (float)(16 * x + 8), py = (float)(16 * y + 9);
@@ -155,7 +157,7 @@ static void step_wild(const ct_scene *s, float dt)
         if (a->state == GO_FLEE) {
             fast = a->person ? (bug_kind(a->kind) ? 72 : RUN) / kinds[a->kind].speed : 2.3f;
             if (a->t > 1.5f)
-                a->state = GO_ABOUT, a->person = 0, a->wait = 0.4f + 2 * rnd();
+                a->state = GO_ABOUT, a->person = 0, a->wait = 0.4f + 2 * rnd(), a->tx = a->x, a->ty = a->y;
         } else if (a->state == GO_EAT) {
             if ((a->wait -= dt) < 0)
                 a->state = GO_ABOUT;
@@ -194,6 +196,7 @@ static void step_wild(const ct_scene *s, float dt)
         }
         float ux = a->tx - a->x, uy = a->ty - a->y, l = sqrtf(ux * ux + uy * uy);
         if (l < 1.5f) {
+            a->round_ = 0, a->side = 0, a->stuck = 0;
             if (a->state == GO_FLEE)
                 a->state = GO_ABOUT, a->person = 0, a->wait = 0.6f;
             if ((a->wait -= dt) < 0) {
@@ -216,6 +219,26 @@ static void step_wild(const ct_scene *s, float dt)
         float nx = a->x + ux / l * v, ny = a->y + uy / l * v;
         if (fabsf(ux) > 2)
             a->flip = ux < 0;
+        if (s->sewer && (a->round_ > 0 || !open_at(s, a->kind, nx, ny))) {   /* something lies there: round it, by the side begun with */
+            float room = kinds[a->kind].size > 0.9f ? 5.0f : 3.0f;
+            int found = 0;
+            if (!a->side)
+                a->side = ux * (a->hy - a->y) - uy * (a->hx - a->x) > 0 ? 1 : -1;
+            for (int try_ = 0; try_ < 2 && !found; try_++, a->side = (int8_t)(found ? a->side : -a->side))
+                for (int q = 0; q < 8 && !found; q++) {
+                    float turn = 0.40f * (float)q * (float)a->side, c = cosf(turn), n = sinf(turn), p = (ux * c - uy * n) / l, r = (ux * n + uy * c) / l;
+                    if (open_at(s, a->kind, a->x + p * v, a->y + r * v) && open_at(s, a->kind, a->x + p * room, a->y + r * room)) {
+                        nx = a->x + p * v, ny = a->y + r * v, found = 1;
+                        a->round_ = q ? 0.35f : a->round_ - dt;
+                        if (fabsf(p) > 0.3f)
+                            a->flip = p < 0;
+                    }
+                }
+            a->stuck = found ? a->stuck + dt : 9;
+            if (a->stuck > 4)   /* (no way there) */
+                a->tx = nx = a->x, a->ty = ny = a->y, a->round_ = 0, a->state = a->state == GO_HUNT ? GO_ABOUT : a->state;
+        } else
+            a->side = 0, a->stuck = 0;
         if (!open_at(s, a->kind, nx, ny) || fabsf(s3d_floor_at(s, nx, ny) - s3d_floor_at(s, a->x, a->y)) > 3.5f) {
             a->tx = a->x, a->ty = a->y;
             a->state = a->state == GO_HUNT ? GO_ABOUT : a->state;

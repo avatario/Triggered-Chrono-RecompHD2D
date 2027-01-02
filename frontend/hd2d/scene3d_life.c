@@ -20,7 +20,7 @@ enum { C_GULL_WING, C_GULL, C_DARK_WING, C_DARK, C_BAT_WING, C_BAT, C_MOTH_WING,
        C_RUBBLE, C_RUBBLE2, C_SCORPION, C_SCORPION2, C_RAT, C_RAT2, C_SLIME, C_SLIME2, C_BOT, C_BOT2, C_LIZARD, C_LIZARD2,
        C_FROG, C_FROG2, C_HARE, C_HARE2, C_FOX, C_FOX2, C_OWL_WING, C_OWL, C_FLIT_WING, C_FLIT, C_DRONE,
        C_ANT, C_ANT2, C_GRUB, C_HILL, C_SPLAT, C_SPLAT2, C_DOT, C_TORCH, C_CRYSTAL, C_CRYSTAL2,
-       C_ROOT, C_ROOT2, C_PICK, C_COALS, C_BOOK, C_PAPER, C_CHALK, C_CHALK2, C_PILLAR, C_STUMP, C_HEAD, C_RIB, C_SKULL, C_COUNT };
+       C_ROOT, C_ROOT2, C_PICK, C_COALS, C_BOOK, C_PAPER, C_CHALK, C_CHALK2, C_PILLAR, C_STUMP, C_HEAD, C_RIB, C_SKULL, C_LURK, C_LURK2, C_HEAP, C_HEAP2, C_BAG, C_CAN, C_BOTTLE, C_STRIDER, C_CAT, C_CAT2, C_COUNT };
 static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_GULL_WING] = {{"wwwlll..", "wwwwwllk", "llwwwlk.", "..lll..."}},
     [C_GULL] = {{".o.", "www", "www", "lwl", "lwl", ".l.", "lll"}},
@@ -120,6 +120,16 @@ static const struct { const char *row[16]; } art[C_COUNT] = {
     [C_RIB] = {{"....wwlglww....", "..wwl.....lww..", ".wwl.......lwg.", ".wl.........lg.", "wl...........lg", "wl...........lg", "wl...........lg", "wl...........lg",
                 "wg...........gg", ".wg.........gg.", ".wg.........gg.", "..wg.......gg..", "..gg.......gg.."}},
     [C_SKULL] = {{"...wwwwl......", "..wwwwwwll....", ".wwwwwwwwll...", ".wwkkwwkkwlg..", ".wwkkwwkkwlgg.", "..wwwkkwwllg..", "...wwwwwwlg...", "...lwlwlwg....", "...k.k.k.k...."}},
+    [C_HEAP] = {{"......kk.......", ".....kggk..t...", "..t.kgkkk.tlt..", ".tltkkkkkkbBb..", "..bBBkkgkkkBbx.", ".bBbkkkkkkkkxXx", "kkbkkgkkkalkkxk", "kkkkkkkkkkaAkkk"}},
+    [C_HEAP2] = {{"..bBBBb....", "..BbbbBk...", "..BbbbBkxX.", "l.BBBBBkxXx", "tlkkkkkkkxk"}},
+    [C_BAG] = {{"...kk...", "..kgk...", ".kkdkk..", "kdgkdkk.", "kdkkkddk", "kkdkkdkk", ".kkkkkk."}},
+    [C_CAN] = {{"xXXlA", "xXXlk", "kxxk."}},
+    [C_BOTTLE] = {{"..eeee.", "EEEffee", "..eeee."}},
+    [C_CAT] = {{"..k.....k....", ".kBk...kbk...", ".ktbkkkBk....", ".kBBbBBBBk...", "kByBBbBlBk...", "kBBkktBBbk...", ".kBrBkBbk....", "..kBttBk...kk", "..kbttrBk.ktk", ".kBbtBbBk.kt.", ".kBtbBtbBkkbk", ".kBBbtbttBktk", ".kbBkBbtBBkk.", ".kktkktkkkk.."}},
+    [C_CAT2] = {{"..k.....k....", ".kBk...kbk...", ".ktbkkkBk....", ".kBBbBBBBk...", "kBkBBbBkBk...", "kBBkktBBbk...", ".kBrrrBbk....", "..kBttBk.....", "..kbttrBk..kk", ".kBbtBbBk.ktk", ".kBtbBtbBk.kt", ".kBBbtbttBkbk", ".kbBkBbtBBtk.", ".kktkktkkkk.."}},
+    [C_STRIDER] = {{"k.......k", ".k..k..k.", "..k.k.k..", "...kkk...", "..k.k.k..", ".k..k..k.", "k.......k"}},
+    [C_LURK] = {{"..EEE.......EEE..", ".EEeeE.....EeeEE.", ".eoooeE...Eeoooe.", ".eokoeE...Eeokoe.", "EeokoeEEEEEeokoeE", "eekkkeEfEfEekkkee", ".keeeeeekeeeeeek.", "..kkkkkk.kkkkkk.."}},
+    [C_LURK2] = {{"..EEE.......EEE..", ".EEeeE.....EeeEE.", ".eEEEeE...EeEEEe.", ".eeeeeE...Eeeeee.", "EekkkeEEEEEekkkeE", "eeeeeeEfEfEeeeeee", ".keeeeeekeeeeeek.", "..kkkkkk.kkkkkk.."}},
     [C_CRAWL2] = {{".k.k.k..", ".kbbkkk.", "kbBbbkk.", ".kbbkkk.", ".k.k.k.."}},
 };
 static int art_w[C_COUNT], art_h[C_COUNT];
@@ -215,6 +225,10 @@ static void remembered_place(uint32_t id)
 static float wind_x(void);
 static int dusty(const ct_scene *s, float x, float z, float *col);
 static void step_air(const ct_scene *s, float dt);
+static void sewer_reset(void);
+static void step_sewer(const ct_scene *s, float dt);
+static void find_trash(const ct_scene *s);
+static int solid_at(const ct_scene *s, float x, float y, float more);
 static uint32_t life_map = ~0u, life_mode;
 static float dry = 1, clock_, look[3], reach_, calm;   /* calm 0: a fight */
 static const ct_scene *now;
@@ -247,6 +261,8 @@ static int floor_cell(const ct_scene *s, int x, int y)
     if (x < 1 || y < 1 || x >= s->map_w - 1 || y >= s->map_h - 1)
         return 0;
     const ct_scene_cell *c = &s->cells[y * CT_SCENE_MAX_CELLS + x];
+    if (s->sewer && (s3d_sewer_at(16.0f * (float)x + 8, 16.0f * (float)y + 8) >= 0 || s3d_sewer_at(16.0f * (float)x + 8, 16.0f * (float)y + 14) >= 0))
+        return 0;   /* (the water is no wall to the game) */
     return c->cls == CT_CELL_FLOOR && !(c->flags & (CT_CELL_OVERHEAD | CT_CELL_EVENT));
 }
 static int blocked(const ct_scene *s, int x, int y)
@@ -506,7 +522,23 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         wait_leap = 3 + 5 * rnd();
         wait_whale = 6 + 16 * rnd();
         calm = s->battle ? 0.0f : 1.0f;
+        if (s->sewer)
+            s3d_sewer_ready(s);
+        sewer_reset();
+        if (s->sewer)
+            find_clutter(s);   /* (what lies there first: the animals keep off it) */
         find_homes(s);
+        for (int k = 0; s->sewer && k < n_homes; k++) {   /* a mouse's way along the wall ends before it */
+            home *h = &homes[k];
+            int way = h->to > h->x ? 4 : -4;
+            if (h->kind != H_MOUSE && h->kind != H_CRAWLER)
+                continue;
+            for (int x = h->x; abs(x - h->x) < abs(h->to - h->x); x += way)
+                if (solid_at(s, (float)x, (float)h->y, 5) || solid_at(s, (float)x, (float)h->y + 5, 4))
+                    h->to = (int16_t)(x - way);
+            if (abs(h->to - h->x) < 26)
+                homes[k--] = homes[--n_homes];
+        }
         find_wild(s);
         air_reset();
         find_bugs(s);
@@ -521,6 +553,8 @@ void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain
         step_bugs(s, dt);
     step_wild(s, dt);
     step_air(s, dt);
+    if (s->sewer)
+        step_sewer(s, dt);
     calm += ((s->battle ? 0.0f : 1.0f) - calm) * 0.05f;
     int world = s->mode == CT_SCENE_WORLD;
     uint32_t has = s->life;
@@ -737,6 +771,7 @@ static float near_of(const home *h)
 #include "scene3d_wild.h"
 #include "scene3d_bugs.h"
 #include "scene3d_air.h"
+#include "scene3d_sewer.h"
 
 static void draw_home(const ct_scene *s, const s3d_view *v, const home *h)
 {
@@ -897,6 +932,8 @@ const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n)
         draw_drones(v);
     }
     draw_air(s, v);
+    if (s->sewer && !world)
+        draw_sewer(s, v, light);
     for (int k = 0; k < n_homes && !world; k++)
         if (fabsf((float)homes[k].x - look[0]) < reach_ + 60 && fabsf((float)homes[k].y + look[1] - look[2]) < reach_ + 60)
             draw_home(s, v, &homes[k]);

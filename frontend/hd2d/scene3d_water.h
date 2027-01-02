@@ -373,3 +373,80 @@ const uint8_t *s3d_water_map(const ct_scene *s)
     water_any &= 1;
     return &water_px[0][0][0];
 }
+
+static float spills[10][4];
+static int n_spills;
+static uint32_t sewer_of = ~0u;
+int s3d_sewer_ready(const ct_scene *s)
+{
+    if (sewer_of != s->map_id)
+        s3d_sewer_map(s);
+    return 1;
+}
+
+const uint8_t *s3d_sewer_map(const ct_scene *s)
+{
+    const ct_scene_layer *under = layer_of(s, 0), *sheet = layer_of(s, 1);
+    memset(water_px, 0, sizeof water_px);
+    n_spills = 0;
+    sewer_of = s->map_id;
+    if (!under || !sheet)
+        return &water_px[0][0][0];
+    int W = 16 * s->map_w, H = 16 * s->map_h;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int e = sheet->tiles[(y >> 3) * CT_SCENE_STRIDE + (x >> 3)] & 0x3FF;
+            if (e == 0x3FA && !(x & 7) && !(y & 7) && n_spills < 10)
+                spills[n_spills][0] = (float)x + 8, spills[n_spills++][1] = (float)y + 2;
+            /* (where a pipe spills its drops are drawn in the sheet, with gaps) */
+            if ((e == 0x3CA || e == 0x3CB || e == 0x3DA || e == 0x3DB || e == 0x3EA || e == 0x3EB) && map_color(s, sheet, x, y) >= 0)
+                water_px[y][x][3] = 100;   /* (running down) */
+            if (!((e >= 0x3B4 && e <= 0x3B6 && map_color(s, sheet, x, y) >= 0) || e == 0x3FA || e == 0x3FB))
+                continue;
+            int c = map_color(s, under, x, y);
+            uint8_t *m = water_px[y][x];
+            m[0] = c < 0 ? 0 : (uint8_t)(255 * (9 * (c & 31) + 17 * (c >> 5 & 31) + 6 * (c >> 10 & 31)) / (32 * 31));
+            m[3] = 255;
+            if (!y || water_px[y - 1][x][3] != 255)
+                m[1] = m[0] > 20 ? 255 : 0;
+            else
+                m[1] = water_px[y - 1][x][1] > 8 ? (uint8_t)(water_px[y - 1][x][1] - 8) : 0;
+            /* and the wall above it, upside down */
+            int d = (255 - m[1]) / 8, up = y - 2 * d - 2;
+            if (m[1] && d < 20 && up >= 0 && water_px[up][x][3] != 255 && (c = map_color(s, under, x, up)) >= 0) {
+                int lum = 255 * (9 * (c & 31) + 17 * (c >> 5 & 31) + 6 * (c >> 10 & 31)) / (32 * 31);
+                m[0] = (uint8_t)((m[0] + lum) / 2);
+            }
+        }
+    for (int pass = 0; pass < 2; pass++)   /* how far the bank is */
+        for (int i = 0; i < W * H; i++) {
+            int j = pass ? W * H - 1 - i : i, x = j % W, y = j / W, r = pass ? 1 : -1, near_ = 0;
+            uint8_t *m = water_px[y][x];
+            if (m[3] != 255) {
+                m[2] = 255;
+                continue;
+            }
+            static const int8_t to[4][3] = {{1, 0, 8}, {0, 1, 8}, {1, 1, 11}, {-1, 1, 11}};
+            for (int k = 0; k < 4; k++) {
+                int u = x + r * to[k][0], v = y + r * to[k][1];
+                int there = u < 0 || v < 0 || u >= W || v >= H ? 0 : water_px[v][u][2];
+                near_ = there - to[k][2] > near_ ? there - to[k][2] : near_;
+            }
+            m[2] = (uint8_t)(near_ > m[2] ? near_ : m[2]);
+        }
+    return &water_px[0][0][0];
+}
+
+float s3d_sewer_at(float x, float y)
+{
+    if (x < 0 || y < 0 || x >= WPX || y >= WPX || water_px[(int)y][(int)x][3] != 255)
+        return -1;
+    return (float)(255 - water_px[(int)y][(int)x][2]) / 8;
+}
+
+int s3d_sewer_spills(float at[][4], int most)
+{
+    int n = n_spills < most ? n_spills : most;
+    memcpy(at, spills, (size_t)n * sizeof *spills);
+    return n;
+}

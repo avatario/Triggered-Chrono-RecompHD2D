@@ -313,7 +313,12 @@ static void emit_foot(build_ctx *c)
                 u = u < 0 ? 0 : u >= W ? W - 1 : u;
                 rock += ter_art[y1 - 1][u] == A_ROCK || ter_art[y1 - 1][u] == A_FALL;
             }
-            down[k] = 4.0f * (float)rock;
+            down[k] = s->shore ? 0.0f : 4.0f * (float)rock;
+        }
+        int from = x;   /* (on a shore a rock ends at the map's foot: the ground beside it goes on) */
+        for (int k = 1; s->shore && ter_art[y1 - 1][from] != A_GROUND && k < 2 * W; k++) {
+            int u = k & 1 ? x + (k + 1) / 2 : x - k / 2;
+            from = u >= 0 && u < W && ter_art[y1 - 1][u] == A_GROUND ? u : from;
         }
         for (int out = 0; out < OUT; out++) {
             int at = out % (2 * BACK), y = y1 - 1 - (at < BACK ? at : 2 * BACK - 1 - at);
@@ -324,8 +329,8 @@ static void emit_foot(build_ctx *c)
                 n[k][0] = 0, n[k][1] = 1 - d / 8, n[k][2] = d / 8;
             }
             for (int l = 1; l >= 0; l--)
-                if (layer_of(s, l) && coverage(s, l, x, y))
-                    leaves[l][y][x] == 1 ? leafy_quad(c, l, x, y, p, n) : wood_quad(c, l, x, y, p, n);
+                if (layer_of(s, l) && coverage(s, l, from, y))
+                    leaves[l][y][from] == 1 ? leafy_quad(c, l, from, y, p, n) : wood_quad(c, l, from, y, p, n);
         }
     }
 }

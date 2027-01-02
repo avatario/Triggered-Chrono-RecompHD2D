@@ -649,7 +649,7 @@ static int find_terrain(const ct_scene *s)
     /* Nothing leans over what is before it. */
     for (int y = H - 1; y >= 0; y--)
         for (int x = 0; x <= W; x++)
-            if (ter_h[y][x] > ter_h[y + 1][x] + 8)
+            if (ter_h[y][x] > ter_h[y + 1][x] + 8 && !(is_void(x - 1, y, W, H) && is_void(x, y, W, H)))   /* (the void is not before it) */
                 ter_h[y][x] = ter_h[y + 1][x] + 8;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {

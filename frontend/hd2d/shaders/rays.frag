@@ -104,7 +104,10 @@ float shaftAt(vec3 p, float time)
             continue;
         }
         float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
-        if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
+        if (uShaftAmt[k].z > 0.5 && uShaftAmt[k].z < 0.9) {   // a manhole: round, its cover's rows of slots
+            vec2 s = abs(fract(q / vec2(0.66, 0.40) / r + vec2(0.0, 0.5)) - 0.5);
+            in_ = smoothstep(1.08, 0.86, d) * (0.16 + 0.84 * smoothstep(0.46, 0.34, s.x) * smoothstep(0.44, 0.26, s.y));
+        } else if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
             vec2 s = abs(q) / vec2(2.4 * r, 1.1 * r);
             in_ = smoothstep(1.0, 0.8, s.x) * smoothstep(1.0, 0.7, s.y) * smoothstep(0.12, 0.34, abs(fract(q.x / (0.95 * r)) - 0.5) * 1.6);
         } else {

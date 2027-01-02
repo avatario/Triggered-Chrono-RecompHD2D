@@ -166,7 +166,9 @@ typedef struct {
     int16_t reach;           /* px */
     uint8_t way;             /* CT_LIGHT_* */
 } ct_scene_light;
-enum { CT_LIGHT_STEADY, CT_LIGHT_FLAME, CT_LIGHT_PULSE, CT_LIGHT_ALARM /* turns */, CT_LIGHT_FAULTY /* goes out now and then */ };
+enum { CT_LIGHT_STEADY, CT_LIGHT_FLAME, CT_LIGHT_PULSE, CT_LIGHT_ALARM /* turns */, CT_LIGHT_FAULTY /* goes out now and then */,
+       /* and with the thing itself, that the picture has not: */
+       CT_LIGHT_BARREL /* a fire in one */, CT_LIGHT_SCONCE, CT_LIGHT_MANHOLE /* the moon through it; reach: its beam, twice as wide */ };
 
 /* What the years (and worse) have done to a place's floor. */
 typedef struct {
@@ -430,6 +432,9 @@ typedef struct {
     uint8_t painted_foe;    /* who they fight is the place's own picture, its sprites pieces of it: no line round them */
     uint8_t beams;           /* its third layer is of beams of daylight, from a hole to the ground */
     uint8_t sand;            /* its ground is sand that runs to where it sinks, its third layer a picture of that */
+    uint8_t sewer;           /* its water is a dark sheet, half clear, in its second layer: tiles 3B4-3B6, 3FA and 3FB where a pipe spills */
+    int16_t cat[2];          /* in it: where the cat sits (map px; 0: nowhere), that looks the part there */
+    int16_t prop[2][2];      /* and the box and the can: solid in the view (the same) */
     uint8_t desert;          /* it is a desert, under the open sky: whirls of sand go about there, and nowhere else */
     uint8_t n_wear;          /* CT_SCENE_FIELD */
     const ct_scene_wear *wear;

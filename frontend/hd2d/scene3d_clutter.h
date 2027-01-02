@@ -236,6 +236,8 @@ static void find_clutter(const ct_scene *s)
     if (s->mode != CT_SCENE_FIELD || !has || s->vista)
         return;
     learn_ground(s);
+    if (s->sewer)
+        find_trash(s);
     if (has & CT_FLORA_STORY && s->map_w > 8 && s->map_h > 8)
         find_story(s);
     if (has & CT_FLORA_ROOTS)

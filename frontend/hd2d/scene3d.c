@@ -4434,6 +4434,14 @@ int s3d_build_sprites(const ct_scene *s, const s3d_params *p, s3d_mesh *m)
                     clear[k] = d;
             }
         }
+    /* (and who stands still doesn't shift as others come and go behind them) */
+    for (int k = 0; in_land && !s->battle && k < s->n_objects && k < CT_SCENE_MAX_OBJECTS; k++) {
+        static struct { int x, y; uint32_t map; float at; } stood[CT_SCENE_MAX_OBJECTS];
+        const ct_scene_object *o = &s->object[k];
+        if (stood[k].map == s->map_id && stood[k].x == o->x && stood[k].y == o->y)
+            clear[k] = clear[k] > stood[k].at + 1 ? stood[k].at + 1 : clear[k] < stood[k].at ? stood[k].at : clear[k];
+        stood[k].map = s->map_id, stood[k].x = o->x, stood[k].y = o->y, stood[k].at = clear[k];
+    }
     /* Where two overlap and the console draws the one further back over the
        other (someone up on a machine), it is in front here too. */
     float over[CT_SCENE_MAX_OBJECTS] = {0};

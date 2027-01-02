@@ -309,6 +309,13 @@ void s3d_fx_flame(const s3d_flame *f, float on, float stretch);
 /* What the last built map's water does (scene3d_water.h), for each px of its
    picture: 1024 x 1024 x 4. NULL: it has none, nor had the one before. */
 const uint8_t *s3d_water_map(const ct_scene *s);
+/* A sewer's: how light what lies under it is (r), how far below its line at
+   the wall (g: 255, 8 less each px; 0: no wall) and from any bank (b: the
+   same), whether it is water (a). */
+const uint8_t *s3d_sewer_map(const ct_scene *s);
+int s3d_sewer_ready(const ct_scene *s);   /* (looked at, if it wasn't yet) */
+float s3d_sewer_at(float x, float y);   /* px to the bank; -1: no water */
+int s3d_sewer_spills(float at[][4], int most);   /* where pipes run into it */
 float s3d_warm_water(void);   /* 0-1: how much of it has a color wood could have */
 /* Plain pieces of its ground and rock (scene3d_terrain.h), 16 x 16
    tiles each, one under the other: as s3d_vertex.tile, flips in bits 30, 31.

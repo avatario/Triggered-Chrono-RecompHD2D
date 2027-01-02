@@ -180,6 +180,17 @@ static void find_accent(const ct_scene *sc, int day)
         find_beams(sc);
     if (n_shafts)
         return;
+    if (sc->sewer) {   /* the moon, through what covers the street's holes */
+        accent = ACC_MOON;
+        for (int k = 0; k < sc->n_lights && n_shafts < MAX_SPOTS; k++) {
+            const ct_scene_light *l = &sc->light[k];
+            if (l->way != CT_LIGHT_MANHOLE)
+                continue;
+            shaft[n_shafts].x = l->x, shaft[n_shafts].z = l->y, shaft[n_shafts].y = s3d_floor_at(sc, l->x, l->y);
+            shaft[n_shafts].r = 0.5f * (float)l->reach, shaft[n_shafts++].beat = 1.7f * (float)k;
+        }
+        return;
+    }
     if (sc->sand && sc->cells) {
         /* Over sand the day falls in through cracks: no two of a size, a shape
            or a brightness, beside the places where it sinks, never on them;
@@ -338,6 +349,8 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
             x += 46 * sinf(t * 0.06f + b), z += 22 * sinf(t * 0.047f + 1.7f * b), lit *= 0.75f + 0.25f * sinf(t * 0.11f + b);
         else if (accent == ACC_SEARCH)
             x += 58 * sinf(t * 0.37f + b), z += 20 * sinf(t * 0.23f + 2 * b);
+        else if (sc->sewer)
+            lit *= 1.9f + 0.15f * sinf(t * 0.31f + b);   /* (a thin cloud goes by) */
         else if (golden(sc))
             lit *= shaft[use[k]].lit;
         else
@@ -359,7 +372,7 @@ static void accent_uniforms(int P, const ct_scene *sc, int world, float a)
             p_glUniform4f(U(P, nm[1][k]), lit, b, shaft[use[k]].torn, -shaft[use[k]].flat);
             continue;
         }
-        p_glUniform4f(U(P, nm[1][k]), lit, b, accent == ACC_GRATE ? 1.0f : 0.0f, accent == ACC_SEARCH ? 1.0f : 0.0f);
+        p_glUniform4f(U(P, nm[1][k]), lit, b, sc->sewer ? 0.7f : accent == ACC_GRATE ? 1.0f : 0.0f, accent == ACC_SEARCH ? 1.0f : 0.0f);
     }
     s3d_life_drones(0, NULL, col[accent]);
 }

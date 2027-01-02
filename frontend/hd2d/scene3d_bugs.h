@@ -49,7 +49,7 @@ static void on_trail(const trail *t, float u, float *x, float *y)
     *x = t->x[0] + dx * u - dy / l * w;
     *y = t->y[0] + dy * u + dx / l * w;
 }
-static int dry_floor(const ct_scene *s, float x, float y) { return floor_cell(s, (int)x >> 4, (int)y >> 4) && !s3d_is_water((int)x, (int)y); }
+static int dry_floor(const ct_scene *s, float x, float y) { return floor_cell(s, (int)x >> 4, (int)y >> 4) && !s3d_is_water((int)x, (int)y) && !solid_at(s, x, y, 3); }
 
 static void find_bugs(const ct_scene *s)
 {
@@ -61,7 +61,7 @@ static void find_bugs(const ct_scene *s)
     const char *all = getenv("CT_HD2D_BUGS");   /* (to look at them: all there can be) */
     int ants = s->wild & CT_WILD_ANTS && (all || rnd() < 0.45f) ? all ? 2 : 1 + (rnd() < 0.3f) : 0;
     int worms = s->wild & CT_WILD_GRUBS && (all || rnd() < 0.40f) ? all ? 4 : 1 + (int)(2.9f * rnd()) : 0;
-    int clouds = s->wild & CT_WILD_GNATS && (all || rnd() < 0.60f) ? all ? 3 : 1 + (int)(2.5f * rnd()) : 0;
+    int clouds = s->wild & CT_WILD_GNATS && (all || s->sewer || rnd() < 0.60f) ? all || s->sewer ? 3 : 1 + (int)(2.5f * rnd()) : 0;
     int cells = s->map_w * s->map_h, from = (int)(rnd() * (float)cells);
     for (int i = 0; i < cells && (n_trails < ants || n_grubs < worms || n_swarms < clouds); i++) {
         int j = (int)((uint32_t)(i + from) * 2654435761u % (uint32_t)cells), cx = j % s->map_w, cy = j / s->map_w;
@@ -69,10 +69,12 @@ static void find_bugs(const ct_scene *s)
         if (!floor_cell(s, cx, cy) || (all && (fabsf(x - look[0]) > 110 || fabsf(y + look[1] - look[2]) > 60)))
             continue;
         int wet = s->water && (s3d_is_water((int)x, (int)y) || s3d_is_water((int)x - 24, (int)y) || s3d_is_water((int)x + 24, (int)y) || s3d_is_water((int)x, (int)y + 24) || s3d_is_water((int)x, (int)y - 24));
+        for (int k = 0; s->sewer && !wet && k < 4; k++)
+            wet = s3d_sewer_at(x + (float)(k == 0 ? 20 : k == 1 ? -20 : 0), y + (float)(k == 2 ? 20 : k == 3 ? -20 : 0)) > 0;
         int apart = 1;
         for (int k = 0; k < n_swarms; k++)
             apart &= hypotf(swarms[k].x - x, swarms[k].y - y) > 150;
-        if (n_swarms < clouds && apart && wet) {
+        if (n_swarms < clouds && apart && wet && !solid_at(s, x, y, 8)) {
             swarms[n_swarms++] = (gnats){.x = x, .y = y, .t = 20 * rnd(), .seed = rnd(), .n = 12 + (int)(10 * rnd())};
             continue;
         }

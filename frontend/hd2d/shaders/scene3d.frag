@@ -474,7 +474,10 @@ float shaftAt(vec3 p, float time)
             continue;
         }
         float b = uShaftAmt[k].y, way = atan(q.y, q.x), d = length(q) / r, in_;
-        if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
+        if (uShaftAmt[k].z > 0.5 && uShaftAmt[k].z < 0.9) {   // a manhole: round, its cover's rows of slots
+            vec2 s = abs(fract(q / vec2(0.66, 0.40) / r + vec2(0.0, 0.5)) - 0.5);
+            in_ = smoothstep(1.08, 0.86, d) * (0.16 + 0.84 * smoothstep(0.46, 0.34, s.x) * smoothstep(0.44, 0.26, s.y));
+        } else if (uShaftAmt[k].z > 0.5) {   // bars, one beside the other
             vec2 s = abs(q) / vec2(2.4 * r, 1.1 * r);
             in_ = smoothstep(1.0, 0.8, s.x) * smoothstep(1.0, 0.7, s.y) * smoothstep(0.12, 0.34, abs(fract(q.x / (0.95 * r)) - 0.5) * 1.6);
         } else {
@@ -718,6 +721,95 @@ vec3 foamLit(vec3 lit, float shade, float foot, float shore)
 #endif
 
 #if !defined(WORLD_MAP) && !defined(MODEL)
+// A sewer's water, as the original has it: a dark sheet, half clear, in which
+// the wall goes on down and is lost; along the wall a line of lights that
+// trade places, three steps of a 24 frame round; white drops where a pipe
+// spills. Here it moves, too, from what falls and swims in it.
+uniform ivec3 uStir;             // how many rings, wakes, pipes
+uniform vec4 uRing[20], uWake[5];
+uniform vec4 uSpill[10];
+vec3 sewerWater(vec2 q, inout vec3 n, out float bright)
+{
+    float t = uSky.y;
+    vec2 p = floor(q * 2.0) * 0.5 + 0.25;
+    vec2 g = 0.05 * vec2(noise2(p / 15.0 + vec2(0.16, 0.07) * t) - noise2(p / 15.0 + 7.0 - vec2(0.10, 0.15) * t),
+                         noise2(p / 13.0 + 21.0 + vec2(-0.13, 0.11) * t) - noise2(p / 13.0 + 33.0 + vec2(0.08, -0.14) * t));
+    float crest = 0.0;
+    for (int k = 0; k < uStir.x; k++) {   // rings about a drop: three, each weaker
+        vec2 d = (p - uRing[k].xy) * vec2(1.0, 1.15);
+        float r = length(d), age = uRing[k].z, at = 2.0 + 13.0 * age, far_ = r - at;
+        if (abs(far_ + 4.0) > 12.0)
+            continue;
+        float w = uRing[k].w * (1.0 - age / 2.6) * (1.0 - age / 2.6) * smoothstep(3.0, 0.5, far_) * smoothstep(-13.0, -3.0, far_);
+        float s = cos(far_ * 1.45);
+        g += d / max(r, 0.5) * 0.42 * w * s;
+        crest += w * smoothstep(0.55, 1.0, s);
+    }
+    for (int k = 0; k < uStir.y; k++) {   // who swims: the water about it, and a wake behind when it goes
+        vec2 d = p - uWake[k].xy, way = vec2(cos(uWake[k].z), sin(uWake[k].z));
+        if (dot(d, d) > 2500.0)
+            continue;
+        float up = fract(uWake[k].w), go = floor(uWake[k].w) / 50.0;
+        // A small circle about each lid, then a wider one about both, then an oval.
+        float two = length(vec2(abs(d.x) - 5.5, d.y * 1.2)) - 2.5 - 4.0 * up, one = length(d * vec2(1.0, 1.15)) - 9.5;
+        float oval = (length(d / vec2(14.0, 6.0)) - 1.0) * 8.0;
+        float off = mix(mix(two, one, smoothstep(0.30, 0.62, up)), oval, smoothstep(0.68, 0.98, up));
+        vec2 o = d / max(length(d), 0.5);
+        float w = smoothstep(0.0, 0.12, up) * smoothstep(13.0, 1.0, off) * smoothstep(-1.5, 0.3, off), s = cos(off * 1.25 - 2.6 * t);
+        g += o * 0.17 * w * s;
+        crest += 0.34 * w * smoothstep(0.60, 1.0, s) + 0.55 * smoothstep(0.0, 0.12, up) * (1.0 - smoothstep(0.2, 1.1, abs(off)));
+        float back = -dot(d, way) - 5.0, side = abs(dot(d, vec2(-way.y, way.x)));
+        float arm = side - 6.0 - 0.36 * back, v = go * smoothstep(0.0, 5.0, back) * smoothstep(38.0, 6.0, back);
+        float a_ = v * (0.55 + 0.45 * cos(back * 0.8 + 1.5 * side + 2.6 * t)) * exp(-arm * arm * 0.16), in_ = v * smoothstep(0.0, -3.0, arm) * (0.5 + 0.5 * cos(back * 0.95 + 2.6 * t));
+        g += vec2(-way.y, way.x) * sign(dot(d, vec2(-way.y, way.x))) * 0.30 * a_ - way * 0.14 * in_;
+        crest += 0.42 * a_ + 0.16 * in_;
+    }
+    float foam = 0.0;
+    for (int k = 0; k < uStir.z; k++) {   // under a pipe: churned, and rings without end
+        vec2 d = (p - uSpill[k].xy) * vec2(1.0, 1.5);
+        float r = length(d);
+        if (r > 34.0)
+            continue;
+        float s = cos(r * 1.1 - 7.0 * t + 2.0 * noise2(p / 4.0)), w = smoothstep(30.0, 4.0, r);
+        g += d / max(r, 0.5) * 0.20 * w * s;
+        crest += 0.30 * w * w * smoothstep(0.6, 1.0, s);
+        // (it churns where it lands, and is carried out from there in threads that break up)
+        vec2 o = d / max(r, 0.5);
+        float way_ = atan(d.y, d.x), run = streaks(p, normalize(o + vec2(0.0, 0.6)), 5.0, 0.55, t * 0.8);
+        float boil = noise2(p / 1.5 + vec2(0.0, -5.0) * t) * 0.6 + 0.4 * noise2(p / 2.6 + 9.0 + vec2(2.5, -3.0) * t);
+        foam = max(foam, smoothstep(0.42, 0.80, boil * smoothstep(11.0, 2.0, r) + 0.35 * smoothstep(4.5, 0.5, r)));
+        float out_ = fract(r / 13.0 - 0.55 * t + 0.25 * sin(3.0 * way_)), carried = smoothstep(28.0, 8.0, r) * smoothstep(2.0, 7.0, r);
+        foam = max(foam, 0.50 * carried * smoothstep(0.58, 0.85, run) * (0.5 + 0.5 * out_));
+        g += o * 0.16 * (run - 0.5) * carried;
+    }
+    n = normalize(vec3(-g.x * 1.6, 1.0, -g.y * 1.6));
+    vec4 here = texture(uFlow, p / 1024.0), bent = texture(uFlow, (p + 9.0 * g) / 1024.0);
+    float deep = (1.0 - here.g) * 32.0;      // px below the line
+    float wall = mix(here.r, bent.r, step(0.99, bent.a) * smoothstep(0.5, 3.0, deep));
+    vec3 col = vec3(0.170, 0.116, 0.120) * (1.0 + 1.8 * (g.x + g.y));
+    col += vec3(0.66, 0.84, 0.82) * max(wall - 0.065, 0.0) * step(0.004, here.g) * (1.0 - smoothstep(4.0, 24.0, deep));
+    // Scum that gathers by the banks, and parts where something moves it.
+    float scum = smoothstep(0.50, 0.66, 0.55 * noise2(p / 26.0 + 0.02 * t + 3.0 * g) + 0.30 * noise2(p / 7.0 - 0.03 * t + 4.0 * g) + 0.15 * noise2(p / 2.2) + 0.16 * smoothstep(0.55, 1.0, here.b) - 0.25 * min(crest, 1.0));
+    col = mix(col, vec3(0.105, 0.128, 0.048) * (0.45 + 1.0 * noise2(p / 1.7 + 3.0)), 0.70 * scum);
+    // A little of what is over it: pale, in long soft patches, more of it far off.
+    vec3 V = normalize(uEye - vWorld);
+    float sheen = smoothstep(0.42, 0.80, noise2(vec2(p.x / 34.0 + 2.0 * g.x, p.y / 11.0 + 5.0 * g.y) + vec2(0.03, 0.02) * t));
+    col += vec3(0.046, 0.062, 0.065) * (0.25 + 0.75 * sheen) * (0.35 + 1.5 * pow(1.0 - max(dot(n, V), 0.0), 2.0));
+    // The line: all but straight; the water slops along the wall, to one side and back.
+    float at_ = p.x + 3.0 * noise2(vec2(p.x / 9.0, 0.12 * t));
+    float slop = 5.5 * sin(0.85 * t + 1.3 * noise2(vec2(at_ / 70.0, 3.0)) * 6.28) + 1.6 * sin(1.9 * t + at_ / 37.0);   // (px along it)
+    float lap = 0.75 + 0.22 * sin((at_ + slop) * 0.16) + 0.16 * sin(0.85 * t + 1.6);
+    float by_wall = step(0.004, here.g) * step(deep, 7.0);
+    float glint = smoothstep(0.30, 0.66, 0.65 * noise2(vec2((at_ + slop) / 9.0, 5.0)) + 0.35 * noise2(vec2((at_ + 1.5 * slop) / 3.1, 9.0)));
+    float lip = by_wall * (1.0 - smoothstep(0.35, 1.05, abs(deep - 0.3 - lap))) * (0.22 + 0.78 * glint);
+    float second = by_wall * (1.0 - smoothstep(0.3, 0.9, abs(deep - 3.0 - 0.5 * lap))) * 0.7 * smoothstep(0.52, 0.78, noise2(vec2((at_ - 0.8 * slop) / 8.0, 7.0)));
+    col = mix(col, vec3(0.40, 0.46, 0.44), 0.52 * lip + 0.20 * second);
+    bright = clamp(crest, 0.0, 1.0) * 0.55;
+    col += vec3(0.150, 0.165, 0.160) * clamp(crest, 0.0, 1.2);
+    col = mix(col, vec3(0.62, 0.68, 0.66), 0.85 * foam);
+    return col;
+}
+
 // A landscape's surface at its real size. Its picture is right where the
 // ground is level or upright, as the original saw it; on a slope away from
 // that or to the side it would be drawn out. There the map's own plain
@@ -778,6 +870,7 @@ vec4 landAt(vec3 n)
 // the map as seen from above (uTop: how high it is); people: pastThem. A
 // flame is no point: a shadow is sharp by what throws it, then ever softer.
 uniform int uLamps;
+uniform float uSewer;            // a sewer: its water, its dirt (sewerWater)
 uniform vec3 uLampPos[12], uLampCol[12], uLampEtc[12];
 uniform vec3 uLampDir[12];       // the way one shines (0: all ways)
 uniform vec4 uWood;              // a dark wood round the place: its leaves' color; how much of it
@@ -1166,6 +1259,30 @@ vec3 figureLight(vec3 l)
     shine *= figF0 + (1.0 - figF0) * pow(1.0 - vh, 5.0);
     return vec3((1.0 - 0.55 * figMetal) * clamp(0.8 * raw + 0.2, 0.0, 1.0), min(shine, 3.0), clamp(0.8 * dot(figV, l) + 0.2, 0.15, 1.0));
 }
+#if !defined(WORLD_MAP)
+// Light that comes back from what it fell on: each fire's from the ground
+// under it and the wall behind, in the stone's color, and the moon's from
+// where its beam ends. Wide and soft, into corners the light itself never
+// sees; so without shadows.
+vec3 thrownBack(vec3 p, vec3 n)
+{
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 12; k++) {
+        if (k >= uLamps)
+            break;
+        vec3 to = vec3(uLampPos[k].x, max(uLampPos[k].y - 26.0, 0.0), uLampPos[k].z + 5.0) - p;
+        float d = length(to) + 0.01, f = max(1.0 - d / (1.9 * uLampEtc[k].x), 0.0);
+        float up = clamp(0.45 - 0.55 * to.y / d, 0.12, 1.0);   // (the ground throws it upwards)
+        sum += uLampCol[k] * vec3(0.96, 0.78, 0.52) * f * f * up * (0.5 + 0.5 * dot(n, to / d)) * 0.62;
+    }
+    if (uShafts > 0 && uShaftAmt[0].w < 1.5) {
+        vec3 to = uShaft[0].xyz + vec3(0.0, 1.0, 0.0) - p;
+        float d = length(to) + 0.01, f = max(1.0 - d / 135.0, 0.0);
+        sum += uShaftCol * vec3(0.86, 0.95, 0.90) * uShaftAmt[0].x * f * f * clamp(0.45 - 0.55 * to.y / d, 0.15, 1.0) * (0.5 + 0.5 * dot(n, to / d)) * 1.05;
+    }
+    return sum / (1.0 + 0.5 * max(sum.r, max(sum.g, sum.b)));
+}
+#endif
 vec3 paint_ = vec3(0.0);   // light that colors what it falls on (a time gate's)
 vec3 lampsAt(vec3 p, vec3 n, bool obj)
 {
@@ -1725,7 +1842,56 @@ void main()
                 col = min(col * 1.4 + 0.02, vec3(1.0));
         }
     }
-    if (uMetal.x > 0.0 && !obj && ni != 7 && ni != 5) {
+    bool sewer_ = false;
+    float sheet_ = uSewer > 0.5 && !obj ? texelFetch(uFlow, clamp(ivec2(floor(vec2(vWorld.x, vWorld.z - vWorld.y))), ivec2(0), ivec2(1023)), 0).a : 0.0;
+    if (sheet_ > 0.3 && sheet_ < 0.5) {   // running down out of a pipe
+        float x_ = floor(vWorld.x * 2.0) * 0.5, y_ = vWorld.z - 2.0 * vWorld.y;
+        float run_ = 0.6 * noise2(vec2(x_ * 1.1, y_ * 0.22 - 7.0 * uSky.y)) + 0.4 * noise2(vec2(x_ * 2.1 + 9.0, y_ * 0.5 - 12.0 * uSky.y));
+        col = mix(col, vec3(0.58, 0.66, 0.65), 0.25 + 0.65 * smoothstep(0.35, 0.70, run_));
+        sewer_ = true;
+    }
+    if (sheet_ > 0.9 && n.y > 0.8 && vWorld.y < 3.0 && (vTile & (1u << 24)) == 0u) {
+        vec2 q = vec2(vWorld.x, vWorld.z - vWorld.y);
+        if (sheet_ > 0.9) {
+            float crest;
+            col = sewerWater(q, n, crest);
+            polish = 1.4 + crest;
+            sewer_ = true;
+        }
+    }
+    if (uSewer > 0.5 && !obj && ni != 5 && !sewer_) {   // the filth of years: dirt, runs down the walls, slime in the wet corners
+        vec2 q_ = n.y > 0.6 ? vWorld.xz : vec2(abs(n.z) > 0.5 ? vWorld.x : vWorld.z, vWorld.y * 1.3 + 400.0);
+        q_ = floor(q_ * 2.0) * 0.5;
+        float fine_ = noise2(q_ / 2.3), mid_ = noise2(q_ / 9.0 + 17.0);
+        float dirt_ = smoothstep(0.38, 0.72, 0.52 * noise2(q_ / 33.0 + 4.0) + 0.33 * mid_ + 0.15 * fine_);
+        col *= mix(vec3(1.0), vec3(0.42, 0.38, 0.31), dirt_);
+        // No two stones or plates alike: each its own shade, here and there one sunk or gone.
+        vec2 c_ = floor(q_ / vec2(8.0, 8.0)), h_ = hash22(c_ + 11.0);
+        col *= (0.72 + 0.56 * h_.x) * mix(vec3(1.0), vec3(1.10, 0.96, 0.80), h_.y);
+        col *= 1.0 - 0.62 * step(0.955, h_.y) * smoothstep(0.30, 0.55, 1.0 - max(abs(fract(q_.x / 8.0) - 0.5), abs(fract(q_.y / 8.0) - 0.5)));
+        // Stains, one to a patch or none: rust, oil, lime that dried in rings, something brown.
+        for (int k = 0; k < 2; k++) {
+            vec2 w_ = q_ / 37.0 + 0.5 * float(k), b_ = floor(w_), s_ = hash22(b_ + 71.0 * float(k));
+            if (s_.x < 0.45)
+                continue;
+            vec2 o_ = (fract(w_) - 0.3 - 0.4 * hash22(b_ + 5.0)) * vec2(1.0, 1.0 + s_.y);
+            float r_ = length(o_) + 0.16 * (noise2(q_ / 4.0 + 9.0 * s_) - 0.5) + 0.05 * (fine_ - 0.5), big_ = 0.13 + 0.16 * s_.y;
+            float on_ = smoothstep(big_, big_ - 0.07, r_), rim_ = on_ * smoothstep(big_ - 0.10, big_ - 0.05, r_);
+            vec3 hue_ = s_.x < 0.60 ? vec3(0.78, 0.40, 0.20) : s_.x < 0.75 ? vec3(0.26, 0.25, 0.30) : s_.x < 0.87 ? vec3(0.60, 0.42, 0.26) : vec3(0.92, 0.96, 0.86);
+            col *= mix(vec3(1.0), hue_, 0.80 * on_);
+            col += (s_.x >= 0.87 ? vec3(0.055, 0.060, 0.050) : -0.25 * col) * rim_;
+        }
+        if (n.y < 0.6) {
+            float runs_ = smoothstep(0.52, 0.80, noise2(vec2(q_.x / 1.8, q_.y / 46.0))) * (0.4 + 0.6 * mid_);
+            col = mix(col, col * vec3(0.34, 0.36, 0.22), runs_);
+        }
+        float wet_ = n.y > 0.6 ? texture(uFlow, clamp(q_, vec2(0.0), vec2(1023.0)) / 1024.0).a : smoothstep(14.0, 0.0, vWorld.y);
+        float slime_ = smoothstep(0.50, 0.64, 0.50 * noise2(q_ / 21.0 + 60.0) + 0.32 * noise2(q_ / 6.0 + 8.0) + 0.18 * fine_ + 0.10 * wet_);
+        col = mix(col, vec3(0.115, 0.150, 0.045) * (0.35 + 1.1 * fine_), 0.72 * slime_);
+        if (n.y > 0.6)
+            polish = max(polish, 0.0) + 0.9 * slime_ + 0.35 * dirt_;
+    }
+    if (uMetal.x > 0.0 && !obj && ni != 7 && ni != 5 && !sewer_) {
         bool floor_ = ni == 0 || (ni == 6 && n.y > 0.8);
         float shine = plated(vWorld, floor_, ni == 1 || ni == 4, n, col);
         if (floor_)
@@ -1836,6 +2002,10 @@ void main()
     if (uLamps > 0) {
         vec3 stone = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * 1.1, obj ? 0.0 : uWarm);
         lit += (stone + 0.045) * lampsAt(at_, n, obj) * (obj && uFeet > 0 ? 1.02 : 1.3) * uRoom.z;   // (dark ground too)
+#if !defined(WORLD_MAP)
+        if (uSewer > 0.5)
+            lit += (stone + 0.02) * thrownBack(at_, obj ? vec3(0.0, 0.5, 0.8) : n) * uRoom.z;
+#endif
         paint_ *= 3.0 / (1.0 + 2.2 * paint_.b);   // (far from it too, no more close by)
         float much = clamp(paint_.b, 0.0, 1.0);
         if (much > 0.0) {
@@ -1885,7 +2055,7 @@ void main()
     }
 #else
     vec4 w = vec4(0.5, 0.5, 0.0, 1.0);
-    if (!obj && (vTile & (1u << 24)) == 0u && uSky.z > 0.0)
+    if (!obj && (vTile & (1u << 24)) == 0u && uSky.z > 0.0 && uSewer < 0.5)
         w = waterAt();
     float d = (1.0 - w.w) * 32.0 - 4.0;   // px to the bank, the art's own; less than 0: on land
     if (d > -0.5) {   // (whatever the tile is)

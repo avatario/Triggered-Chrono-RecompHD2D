@@ -1325,9 +1325,18 @@ int ct_game_scene(ct_scene *out)
     out->sand = out->map_id >= 0x09F && out->map_id <= 0x0A1;   /* the desert, and the caves below it */
     out->desert = out->map_id == 0x09F;
     out->life = life_of(ts);
+    out->sewer = out->map_id == 0x0EC || out->map_id == 0x0ED;
+    if (out->sewer)   /* (too wet for dust) */
+        out->life = CT_LIFE_STEAM | CT_LIFE_CRAWLERS | CT_LIFE_MICE | CT_LIFE_SPIDERS | CT_LIFE_FUMES;
+    out->cat[0] = out->cat[1] = 0;
+    memset(out->prop, 0, sizeof out->prop);
     if (out->map_id == 0x039 || out->map_id == 0x057)   /* (the hall that is for everyone: nothing wicked shows there) */
         out->life &= ~(uint32_t)CT_LIFE_WISPS;
     grounds_of(ts, out);
+    if (out->sewer) {
+        out->flora = CT_FLORA_RUBBLE | CT_FLORA_SHROOMS | CT_FLORA_BONES;
+        out->wild = CT_WILD_RATS | CT_WILD_SPIDERS | CT_WILD_ROACHES | CT_WILD_SLIMES | CT_WILD_GRUBS | CT_WILD_GNATS;
+    }
     if (out->vapor == CT_VAPOR_SNOW) {   /* nothing that wants it warm */
         out->life = (out->life & ~(uint32_t)(CT_LIFE_BUTTERFLIES | CT_LIFE_FISH | CT_LIFE_LEAVES | CT_LIFE_RED_LEAVES | CT_LIFE_FIREFLIES)) | CT_LIFE_COLD;
         out->wild &= CT_WILD_HARES | CT_WILD_FOXES | CT_WILD_OWLS;
@@ -1558,6 +1567,20 @@ int ct_game_scene(ct_scene *out)
         join_pieces(out);
     whole_objects(w, out);
     loose_front(w, out);
+    /* The cat in the sewer, that gives one away: the view draws it, as a life down there leaves one. */
+    for (int k = 0; out->sewer && k < out->n_objects; k++) {
+        unsigned o = 2u * (unsigned)slot_of[k];
+        ct_scene_object *ob = &out->object[k];
+        int id = w[OBJ_TYPE + 1 + o];
+        if (w[OBJ_TYPE + o] != 4 || (id != 0x3B && id != 0x6A && id != 0x62))
+            continue;
+        int16_t *to = id == 0x3B ? out->cat : out->prop[id == 0x62];
+        if (ob->n_pieces || ob->n_parts)
+            to[0] = (int16_t)ob->x, to[1] = (int16_t)ob->y;
+        for (int j = 0; j < ob->n_pieces; j++)
+            out->sprite_gone[(ob->piece[j] & 127) / 32] |= 1u << (ob->piece[j] & 31);
+        ob->n_pieces = ob->n_parts = 0;
+    }
     field_effects(out);
     field_scene = *out;
     have_field = 1;

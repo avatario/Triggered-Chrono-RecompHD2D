@@ -12,6 +12,11 @@
    view goes; rain: how hard it rains, 0-1; seen(x, y): how much of the room at map px (x, y) shows. */
 void s3d_life_step(const ct_scene *s, const float at[3], float reach, float rain, float (*seen)(float, float));
 /* Two triangles each (drops.frag's kinds 10 and 11). Until the next call. */
+/* The k-th solid thing that lies about in a sewer: x, y (map px), S3D_PALLET ..,
+   turned how far, how deep it is in the water, its own number. 0: no more. */
+enum { S3D_PALLET, S3D_PALLET_UP, S3D_PALLETS, S3D_CRATE, S3D_CARTON, S3D_CHAIR, S3D_TABLE, S3D_COUCH, S3D_DRAWERS, S3D_MATTRESS, S3D_THINGS };
+int s3d_sewer_thing(const ct_scene *s, int k, float out[6]);
+int s3d_sewer_stir(float ring[][4], int most, float wake[][4], int *n_wake);
 const s3d_drop *s3d_life_draw(const s3d_view *v, const float light[3], int *n);
 /* What is in a place's air this time: one thing at most, and often none. */
 enum { AIR_CLEAR, AIR_MOTES, AIR_LEAVES, AIR_FOG, AIR_CLOUDS, AIR_STEAM, AIR_BREATH, AIR_FUMES, AIR_WISPS, AIR_MIST };
