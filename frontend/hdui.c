@@ -976,6 +976,7 @@ int hdui_frame(const sched_prov_px *prov, const sched_vmem *m, const uint8_t *bg
     int y0 = H, y1 = 0;
     double tr = 0, tg = 0, tb = 0;
     int tn = 0;
+    int clear = screen == CT_UI_PAGE || (!n_panels && !r->names);   /* (the credits' letters stand on nothing) */
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int i = y * W + x, k = of_px[i];
@@ -996,9 +997,9 @@ int hdui_frame(const sched_prov_px *prov, const sched_vmem *m, const uint8_t *bg
             if (is_art(k, screen))
                 h = (h ^ (uint64_t)(bgrx[i * 4] | bgrx[i * 4 + 1] << 8 | bgrx[i * 4 + 2] << 16) ^ (uint64_t)i << 24) *
                     0x100000001B3ull;
-            out_px[i * 4] = screen == CT_UI_PAGE ? 0 : 26;
-            out_px[i * 4 + 1] = screen == CT_UI_PAGE ? 0 : 17;
-            out_px[i * 4 + 2] = screen == CT_UI_PAGE ? 0 : 13;
+            out_px[i * 4] = clear ? 0 : 26;
+            out_px[i * 4 + 1] = clear ? 0 : 17;
+            out_px[i * 4 + 2] = clear ? 0 : 13;
             out_layers[i] = 5;   /* the backdrop */
         }
     r->screen = screen;

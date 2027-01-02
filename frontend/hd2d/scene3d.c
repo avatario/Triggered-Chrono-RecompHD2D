@@ -1833,20 +1833,26 @@ static void emit_shape_sides(build_ctx *c)
                         if (n && px < 26 * n)
                             run = wall_run(s, x, y, (H1 - g) / 8, &run_l, &run_row);
                     }
+                    int low_one = p->kind == 't' && H1 - g <= 32;   /* furniture, no pipe or wall */
                     for (int h = g > nh ? g : nh / 8 * 8; h < H1; h += 8) {
                         /* Its front at the corners (a table's legs), what is
                            next to them between. */
                         /* A whole tile near the edge, if it has one (cloth). */
-                        int row = 0, fx = x, fl = -1;
+                        int row = 0, fx = x, fl = -1, bare = 0;
                         if (p->kind == 'P')
                             fl = post_face(s, x, y, h, &fx, &row);
                         for (int k = 0; p->kind != 'P' && k < 4 && fl < 0; k++) {
                             fx = x - k * d;
                             fl = fx >= 0 && fx < W ? front_of(s, fx, y, h, &row) : -1;
+                            /* (Not a wall's further south.) */
+                            if (fl >= 0 && low_one && row + h / 8 > z + 2)
+                                fl = -1;
+                            if (!k && low_one && (fl < 0 || coverage(s, fl, fx, row) < 6))
+                                bare = 1;   /* (the chair before a desk is not its side) */
                             if (fl >= 0 && coverage(s, fl, fx, row) < 52)
                                 fl = -1;
                         }
-                        if (fl < 0 && p->kind == 'P')
+                        if ((fl < 0 && p->kind == 'P') || (bare && !dark))
                             continue;
                         if (fl < 0) {
                             fx = !end && x - d >= 0 && x - d < W &&
@@ -1855,7 +1861,8 @@ static void emit_shape_sides(build_ctx *c)
                         }
                         if (run >= 0)
                             fl = run_l, fx = run + (d > 0 ? RUN - 1 - z % RUN : z % RUN), row = run_row - (h - g) / 8;
-                        if (fl < 0 && !dark)
+                        /* (Only a stray line there, past a table's leg: nothing.) */
+                        if (!dark && (fl < 0 || (low_one && coverage(s, fl, fx, row) < 44)))
                             continue;
                         float o[3] = {(float)(8 * (x + (d > 0))), (float)(h + 8),
                                       (float)(8 * (z + (d > 0)))};
@@ -2546,7 +2553,7 @@ int s3d_find_point(const s3d_mesh *m, float x, float y, float *pos)
 /* The color of pixel (x, y) of layer l, 0-1; 0 where it has none. */
 static int map_color(const ct_scene *s, const ct_scene_layer *L, int x, int y)   /* BGR555, -1: none */
 {
-    if (x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h)
+    if (!L || x < 0 || y < 0 || x >= 16 * s->map_w || y >= 16 * s->map_h)
         return -1;
     uint16_t e = L->tiles[(y >> 3) * CT_SCENE_STRIDE + (x >> 3)];
     int cx = x & 7, cy = y & 7;

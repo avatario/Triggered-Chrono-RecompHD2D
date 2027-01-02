@@ -293,6 +293,9 @@ static int shape_from(const uint8_t *out, int x, int y, int dark, shape_ *q)
                   .col = {(float)c[0] / most, (float)c[1] / most, (float)c[2] / most}};
     if (what == BEAM)
         q->y = 2 * (float)(y1 + 1);
+    /* (only its lower half is left: from its foot, then) */
+    if (what == DOME && !disc && h > 6 && row1[y0 + 1] - row0[y0 + 1] + 1 > 0.92f * w && row1[y1 - 1] - row0[y1 - 1] + 1 < 0.8f * w)
+        q->y = 2 * (float)(y1 + 1) - 0.55f * w;   /* (lower than round: as its upper half has it) */
     if (!what) {
         spots_of = dark ? of_ : element(of_, ink);
         for (int k = 0; k < 3; k++)

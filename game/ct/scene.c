@@ -340,7 +340,9 @@ static void build(const uint8_t *w, unsigned mw, unsigned mh)
                         sh[0] = sh[1] = sh[CT_SCENE_STRIDE] = sh[CT_SCENE_STRIDE + 1] = l ? CT_SHAPE_BELOW : CT_SHAPE_FLOOR;
                 }
                 for (int q = 0; q < 4; q++) {   /* TL TR BL BR */
-                    uint16_t e = (uint16_t)u16at(w, base + 2 * q);
+                    /* (The dark niche over a fridge: the planks of the wall behind.) */
+                    int niche = have_shapes && tileset == 0x02 && l == 1 && q < 2 && metatile_at(w, 1, x, y) == 0x1AF;
+                    uint16_t e = (uint16_t)u16at(w, (niche ? META12 + 0x032 * 8 : base) + 2 * q);
                     t[(q >> 1) * CT_SCENE_STRIDE + (q & 1)] = e;
                     if (l < 2 && (e & 0x2000))
                         over = 1;
@@ -543,8 +545,43 @@ static int palette_row(const uint8_t *w, unsigned q, unsigned o)
 /* The objects the console's screen cuts off or doesn't show (its OAM has
    only what is on it): their whole pictures, from the source graphics.
    The 3D view shows more of the map than the console. */
+/* Nothing but the dark between rooms is painted where (x, y) of the map is. */
+static int bare_at(const ct_scene *out, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= 16 * out->map_w || y >= 16 * out->map_h)
+        return 1;
+    for (int l = 0; l < 2; l++) {
+        const ct_scene_layer *L = &out->layer[l];
+        if (!L->present || !L->tiles || L->bpp != 4)
+            continue;
+        for (int q = 0; q < 4; q++) {
+            uint16_t e = L->tiles[(y / 16 * 2 + (q >> 1)) * CT_SCENE_STRIDE + x / 16 * 2 + (q & 1)];
+            for (int v = 0; v < 8; v++) {
+                unsigned at = L->chr_base + (e & 0x3FFu) * 16 + (unsigned)v, a = out->vram[at & 0x7FFF], b = out->vram[(at + 8) & 0x7FFF];
+                for (int u = 0; u < 8; u++) {
+                    unsigned c = (a >> u & 1) | (a >> (u + 8) & 1) << 1 | (b >> u & 1) << 2 | (b >> (u + 8) & 1) << 3;
+                    if (c && out->cgram[(L->pal_base + (e >> 10 & 7) * 16 + c) & 0xFF] & 0x739C)
+                        return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/* And that dark lies over the sprites on the console. */
+static int dark_before(const ct_scene *out, int x, int y)
+{
+    for (int l = 0; l < 2 && x >= 0 && y >= 0 && x < 16 * out->map_w && y < 16 * out->map_h; l++)
+        if (out->layer[l].present && out->layer[l].tiles && out->layer[l].tiles[(y / 8) * CT_SCENE_STRIDE + x / 8] & 0x2000)
+            return 1;
+    return 0;
+}
+
+static uint32_t waiting[4];   /* OAM entries of those */
 static void whole_objects(const uint8_t *w, ct_scene *out)
 {
+    memset(waiting, 0, sizeof waiting);
     static uint16_t chr[CT_SCENE_MAX_OBJECTS * CT_SCENE_PART_WORDS];
     static uint16_t pal[CT_SCENE_MAX_OBJECTS * 16];
     out->part_chr = chr;
@@ -564,6 +601,15 @@ static void whole_objects(const uint8_t *w, ct_scene *out)
         if (ct_sprite_describe_step((int)i, step, &in))
             continue;
         int x = in.x - in.origin_x - out->camera_x, y = in.y - in.origin_y - out->camera_y;
+        /* (Who waits for their turn beside a room, where only the dark is, isn't
+           shown: the console doesn't look there, or has that dark before them.) */
+        if (k != out->player && have_shapes && ob->fx == CT_FX_NONE && out->vram && out->cgram && bare_at(out, in.x, in.y - 2) &&
+            (x + in.w <= 0 || x >= 256 || y + in.h <= 0 || y + in.origin_y >= 232 ||
+             dark_before(out, in.x, in.y - 2))) {
+            for (int j = 0; j < ob->n_pieces; j++)
+                waiting[(ob->piece[j] & 127) / 32] |= 1u << (ob->piece[j] & 31);
+            continue;
+        }
         if (x >= 0 && y >= 0 && x + in.w <= 256 && y + in.h <= 224)
             continue;   /* all on the console's screen: its OAM entries */
         whole_step[k] = (int16_t)step;
@@ -1645,6 +1691,8 @@ int ct_game_scene(ct_scene *out)
         ob->n_pieces = ob->n_parts = 0;
     }
     field_effects(out);
+    for (int k = 0; k < 4; k++)
+        out->sprite_gone[k] |= waiting[k];
     field_scene = *out;
     have_field = 1;
     return 0;

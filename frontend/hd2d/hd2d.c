@@ -444,6 +444,7 @@ float hd2d_render_scale(void) { return user_render_scale; }
 void hd2d_set_sharpen(float v) { user_sharpen = v < 0.0f ? -1.0f : clampf(v, 0.0f, 1.0f); }
 float hd2d_sharpen(void) { return user_sharpen; }
 static float user_blur = 0.3f;
+static uint8_t pal_shown[256 * 4];   /* the palette as the 3D scene has it */
 static int sheet_on;   /* what a fight's third layer shows is light in a shape (hd2d_set_sheet) */
 void hd2d_set_sheet(int on) { sheet_on = on; }
 static const uint8_t *boxes;
@@ -2595,7 +2596,7 @@ static void math_update(const ct_scene *sc)
         if (n && !math_foot)
             first = y, math_foot = y < 48 && (y <= top + 2 || under_[y - 1] >= 0) ? 1 : -1;   /* (where it begins) */
     }
-    math_foot = math_foot > 0 && wide < 72 && foot > 60 && foot < 200 ? (float)foot : 0;
+    math_foot = math_foot > 0 && wide < 112 && foot > 60 && foot < 200 ? (float)foot : 0;
     for (int y = 0; y < first && math_foot > 0; y++)   /* (and on up, behind a line of text) */
         memcpy(d[y], d[first + 1], sizeof d[y]);
     for (int y = 0; y < H / 8; y++)
@@ -3651,9 +3652,17 @@ static void s3d_update(const ct_scene *sc)
     int cast_ = sc->battle && sc->spell_by != 0xFF && g.s3.fx > 0;      /* (and by any other move only a little: its own light is in the scene) */
     if (!cast_)
         memcpy(kept, sc->cgram, sizeof kept);
+    /* (A blow lifts every color for a moment, black too: what was black between
+       the rooms, and the outlines, stay so, or all that isn't there shows.) */
+    static uint16_t calm_pal[128];
+    static uint32_t calm_map;
+    if (!sc->battle || sc->mode != CT_SCENE_FIELD)
+        memcpy(calm_pal, sc->cgram, sizeof calm_pal), calm_map = sc->mode == CT_SCENE_FIELD ? sc->map_id + 1u : 0;
     uint8_t pal[256 * 4];
     for (int k = 0; k < 256; k++) {
         uint16_t c = sc->cgram[k];
+        if (k < 128 && calm_map == sc->map_id + 1u && !(calm_pal[k] & 0x739C) && !(c & 0x4210))   /* (not where all ends in white) */
+            c = calm_pal[k];
         if (cast_ && k >= 16 && k < 128) {
             unsigned o = 0;
             for (int i = 0; i < 15; i += 5) {
@@ -3674,6 +3683,7 @@ static void s3d_update(const ct_scene *sc)
             pal[k * 4 + i] = (uint8_t)clampf((float)pal[k * 4 + i] + 255.0f * wash[i], 0, 255);
         pal[k * 4 + 3] = 255;
     }
+    memcpy(pal_shown, pal, sizeof pal_shown);
     bind_tex(0, g.s3.t_cgram);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, pal);
     for (int k = 0; whole && k < sc->n_objects; k++) {
@@ -3995,8 +4005,16 @@ static void s3d_light_uniforms(int P, const ct_scene *sc, int world, float a)
     }
     uint16_t vc = 0;
     int around = !world && s3d_around_color(sc, &vc);
-    p_glUniform3f(U(P, "uVoid"), (float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f,
-                  (float)(vc >> 10 & 31) / 31.0f);
+    {       /* (as the palette has it now: it is eased) */
+        float v[3] = {(float)(vc & 31) / 31.0f, (float)(vc >> 5 & 31) / 31.0f, (float)(vc >> 10 & 31) / 31.0f};
+        for (int k = 1; k < 128 && around; k++)
+            if (k & 15 && (sc->cgram[k] & 0x7FFF) == (vc & 0x7FFF)) {
+                for (int i = 0; i < 3; i++)
+                    v[i] = (float)pal_shown[k * 4 + i] / 255.0f;
+                break;
+            }
+        p_glUniform3f(U(P, "uVoid"), v[0], v[1], v[2]);
+    }
     float vf[3];
     void_color(vc, vf);
     {   /* leaves that are black but for a lit rim: the wood has a color of its own */
@@ -5052,6 +5070,20 @@ static int s3d_render(const ct_scene *sc, const settings *s, int pw, int ph, int
         bind_tex(9, math_tex ? math_tex : g.t_mat);
         p_glUniform1i(U(P, "uMath"), 9);
         p_glUniform1f(U(P, "uMathAmt"), math ? 1.0f : 0.0f);
+        float beam[4] = {0};
+        if (math && math_foot > 0 && sc->battle) {   /* (as scene3d.frag stands it up) */
+            float C[3] = {eye[0], at[1], math_foot + (float)sc->camera_y + at[1]}, to[3] = {0, C[1] - eye[1], C[2] - eye[2]};
+            float l = sqrtf(to[1] * to[1] + to[2] * to[2]), sx[2], sy[2];
+            for (int i = 0; i < 2; i++) {   /* the corners top left and bottom right */
+                float h = math_foot - 224.0f * (float)i, q[4];
+                float v[3] = {(float)sc->camera_x + 256.0f * (float)i, C[1] - to[2] / l * h, C[2] + to[1] / l * h};
+                for (int j = 0; j < 4; j++)
+                    q[j] = mvp[j] * v[0] + mvp[4 + j] * v[1] + mvp[8 + j] * v[2] + mvp[12 + j];
+                sx[i] = (0.5f + 0.5f * q[0] / q[3]) * (float)rw, sy[i] = 0.5f + 0.5f * q[1] / q[3];   /* (the picture is made upside down) */
+            }
+            beam[0] = sx[0], beam[1] = sx[1] - sx[0], beam[2] = sy[0], beam[3] = sy[1] - sy[0];
+        }
+        p_glUniform4f(U(P, "uBeam"), beam[0], beam[1], beam[2], beam[3]);
         p_glDrawArrays(GL_TRIANGLES, 0, 3);
         p_glEnable(GL_DEPTH_TEST);
         p_glDepthMask(1);

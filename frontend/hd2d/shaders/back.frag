@@ -14,6 +14,7 @@ uniform float uBright;
 uniform int uStill;          // a picture, no pattern: mirrored past its sides, not repeated
 uniform sampler2D uMath;     // a fight's flashes and spells: what the console adds (scene3d.frag)
 uniform float uMathAmt;
+uniform vec4 uBeam;          // one from above, upright where it comes down: its picture's left edge, width, px; its top, height (0: none)
 uniform vec4 uDisc;          // a black sun: where, its radius (0: none), px; the time, s
 in vec2 vUV;
 layout(location = 0) out vec4 oLit;
@@ -50,6 +51,8 @@ void main()
     vec3 c = mix(mix(color(i), color(i + ivec2(1, 0)), t.x), mix(color(i + ivec2(0, 1)), color(i + ivec2(1, 1)), t.x), t.y);
     if (uMathAmt > 0.0) {
         vec2 sp = vec2((gl_FragCoord.x - uAt.z) / uAt.w, vUV.y);
+        if (uBeam.w > 0.0)
+            sp = vec2((gl_FragCoord.x - uBeam.x) / uBeam.y, (vUV.y - uBeam.z) / uBeam.w);
         vec3 m = (texture(uMath, clamp(sp, vec2(0.004), vec2(0.996))).rgb * 2.0 - 1.004) * uMathAmt;
         c = max(c + m * step(vec3(0.012), abs(m)), vec3(0.0));
     }

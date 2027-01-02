@@ -1308,6 +1308,35 @@ static const uint32_t *whole_picture(const ct_scene *sc, const uint8_t *mark, in
     return &out[0][0];
 }
 
+/* What the place itself has on its third layer there (the glow about a wall's
+   lamps) is no spell, though it is over everything while a fight's menu shows. */
+static struct { uint32_t map; int w, h, x, y; unsigned base; uint16_t tile[128][128]; } third;
+static void keep_third(const ct_scene *sc)
+{
+    const ct_scene_layer *L = &sc->layer[2];
+    if (L->present && L->tiles && L->bpp == 2 && sc->overlay_w && sc->overlay_h && sc->overlay_w <= 128 && sc->overlay_h <= 128) {
+        third.map = sc->map_id, third.w = sc->overlay_w, third.h = sc->overlay_h, third.base = L->chr_base;
+        third.x = sc->overlay_x - (int)sc->camera_x, third.y = sc->overlay_y - (int)sc->camera_y;
+        for (int y = 0; y < third.h; y++)
+            memcpy(third.tile[y], L->tiles + y * CT_SCENE_STRIDE, (size_t)third.w * 2);
+    } else if (!sc->battle)
+        third.w = 0;
+}
+static int own_third(const ct_scene *sc, const sched_prov_px *q, int k)
+{
+    if (!third.w || third.map != sc->map_id)
+        return 0;
+    int x = (k % SCHED_WIDTH + third.x + (int)sc->camera_x) >> 3;
+    x = ((x % third.w) + third.w) % third.w;
+    for (int d = -1; d <= 1; d++) {   /* (the picture's first line is the console's second) */
+        int y = (k / SCHED_WIDTH + d + third.y + (int)sc->camera_y) >> 3;
+        y = ((y % third.h) + third.h) % third.h;
+        if ((q[k].chr & ~7u) == ((third.base + (third.tile[y][x] & 0x3FF) * 8u) & 0x7FFF))
+            return 1;
+    }
+    return 0;
+}
+
 /* The same, and the sprites that lie flat on the screen (3: the console's
    pixel); in a fight, a spell painted on BG3 over the fighters, and its
    sprites: these go where the fighters are (4 + the fighter's number, 15:
@@ -1324,6 +1353,8 @@ static const uint8_t *boxes_now(void)
     hd2d_set_picture(NULL, 0);
     hd2d_set_ice(-1);
     sheet_was = 0;
+    if (sc && sc->mode == CT_SCENE_FIELD)
+        keep_third(sc);
     if (!n_flat_px && !fight && !loose && !vista)
         return b;
     /* (the rows the game keeps black at the foot, and what is left of its
@@ -1341,7 +1372,7 @@ static const uint8_t *boxes_now(void)
         if (n_flat_px && flat_px[k])
             mask[k] = fight ? 4 : 3;
         else if (fight && !mask[k] && (q[k].layer & 7) == 2 && q[k].layer >> 4 == 15)
-            mask[k] = 4;
+            mask[k] = own_third(sc, q, k) ? 2 : 4;
         else if (loose && !mask[k] && (q[k].layer & 7) == 0 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))
             mask[k] = 2;   /* (it stands in the place, lit as all there: scene3d.c stand_front) */
         else if (vista && mask[k] != 1 && (q[k].layer & 7) == 2 && q[k].flags & SCHED_PROV_BPP && !(q[k].flags & SCHED_PROV_OBJ))

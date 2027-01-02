@@ -97,8 +97,8 @@ static void fight_tile(ct_ui_tile *q)
     } else if (c >= 0x5B00 && c < 0x5B20) {
         q->kind = CT_UI_HAND;
         q->part = (uint8_t)((c - 0x5B00) >> 3);
-    } else if (c >= 0x5800 && c < 0x5A80 && q->y < 48) {
-        q->kind = CT_UI_LINE;   /* what a move does, in the window at the top */
+    } else if (c >= 0x5800 && c < 0x5A80 && (q->y < 48 || q->y >= 168)) {
+        q->kind = CT_UI_LINE;   /* what a move does, in the window at the top, or at the foot with the menu up there */
     }
 }
 
